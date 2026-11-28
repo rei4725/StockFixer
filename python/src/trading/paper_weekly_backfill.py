@@ -100,11 +100,17 @@ def write_week_file_unless_worse(
 
 
 def _is_old_basis(result: dict[str, Any]) -> bool:
-    """超過の騰落率が今の計算の印で書かれていないか、落ち込みの欄（#2209）の無い市場があれば True。"""
+    """超過の騰落率が今の計算の印で書かれていない市場があれば True。"""
     return any(
-        not isinstance(values, dict)
-        or values.get("excess_basis") != EXCESS_BASIS
-        or DRAWDOWN_KEY not in values
+        not isinstance(values, dict) or values.get("excess_basis") != EXCESS_BASIS
+        for values in result["markets"].values()
+    )
+
+
+def _lacks_drawdown(result: dict[str, Any]) -> bool:
+    """落ち込みの欄（#2209）の無い市場があれば True。切り替えの前の週には当てない（#1877）。"""
+    return any(
+        not isinstance(values, dict) or DRAWDOWN_KEY not in values
         for values in result["markets"].values()
     )
 
@@ -144,6 +150,7 @@ def _review_week(
         current is not None
         and not _week_defects(current)
         and not _is_old_basis(current)
+        and not _lacks_drawdown(current)
         and not _is_old_deposit_basis(current, week_end, deposit_days)
     ):
         return None
@@ -214,7 +221,11 @@ def _review_weeks(
             if current is None:
                 continue
             week_end = _week_end_of(week)
-            if _is_old_basis(current) or _is_old_deposit_basis(current, week_end, deposit_days):
+            if (
+                _is_old_basis(current)
+                or _lacks_drawdown(current)
+                or _is_old_deposit_basis(current, week_end, deposit_days)
+            ):
                 weeks[week] = week_end
     for week, week_end in sorted(weeks.items()):
         if frozen_before is not None and week_end < frozen_before:

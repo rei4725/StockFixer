@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from pathlib import Path
+from typing import Any
+from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
@@ -17,7 +20,11 @@ from src.trading.paper_drawdown import (
     max_drawdown,
 )
 from src.trading.paper_equity import compute_weekly_results
-from src.trading.paper_weekly_backfill import _is_old_basis
+from src.trading.paper_weekly_backfill import (
+    _is_old_basis,
+    _lacks_drawdown,
+    backfill_previous_weeks,
+)
 
 
 def _series(values: list[float]) -> pd.Series:
@@ -126,6 +133,42 @@ def test_compute_weekly_results_adds_fields_and_keeps_existing() -> None:
 
 def test_backfill_recomputes_weeks_without_drawdown() -> None:
     old = {"markets": {"jp": {"excess_basis": "exposure_scaled", "excess_return": 0.0}}}
-    assert _is_old_basis(old)
-    old["markets"]["jp"]["max_drawdown"] = None
+    # 落ち込みの欄の欠けは計算の印の古さとは別に見る（切り替えの前の週には当てない）
     assert not _is_old_basis(old)
+    assert _lacks_drawdown(old)
+    old["markets"]["jp"]["max_drawdown"] = None
+    assert not _lacks_drawdown(old)
+
+
+def _week_without_drawdown(week: str, start: str, end: str) -> dict[str, Any]:
+    return {
+        "week": week,
+        "start": start,
+        "end": end,
+        "initial_balance": 1_000_000.0,
+        "markets": {
+            "jp": {"weekly_return": 0.01, "excess_return": 0.0, "excess_basis": "exposure_scaled"}
+        },
+    }
+
+
+def test_backfill_fills_drawdown_only_after_switch(tmp_path: Path) -> None:
+    before = _week_without_drawdown("2026-W45", "2026-11-02", "2026-11-06")
+    after = _week_without_drawdown("2026-W47", "2026-11-16", "2026-11-20")
+    (tmp_path / "2026-W45.json").write_text(json.dumps(before), encoding="utf-8")
+    (tmp_path / "2026-W47.json").write_text(json.dumps(after), encoding="utf-8")
+    filled = json.loads(json.dumps(after))
+    filled["markets"]["jp"]["max_drawdown"] = 0.0
+    compute_week = MagicMock(return_value=filled)
+    backfill_previous_weeks(
+        date(2026, 11, 27),
+        compute_week,
+        str(tmp_path),
+        frozen_before=date(2026, 11, 16),
+        base_balance=1_000_000.0,
+    )
+    # 切り替えの後の週だけを計算し直し、前の週は書き直さない
+    compute_week.assert_called_once_with(date(2026, 11, 21))
+    assert json.loads((tmp_path / "2026-W45.json").read_text(encoding="utf-8")) == before
+    written = json.loads((tmp_path / "2026-W47.json").read_text(encoding="utf-8"))
+    assert written["markets"]["jp"]["max_drawdown"] == 0.0
