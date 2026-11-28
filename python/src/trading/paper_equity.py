@@ -27,6 +27,12 @@ from src.trading.paper_cash_events import (
     deposits_between,
     first_deposit_day,
     load_cash_events,
+    time_weighted_equity,
+)
+from src.trading.paper_drawdown import (
+    BenchmarkCloseLoader,
+    benchmark_closes,
+    drawdown_fields,
 )
 from src.trading.paper_weekly_backfill import (
     EXCESS_BASIS,
@@ -393,8 +399,12 @@ def compute_weekly_results(
     benchmark_fetcher: BenchmarkFetcher,
     split_loader: Optional[SplitLoader] = None,
     deposits: Sequence[Deposit] = (),
+    benchmark_close_loader: Optional[BenchmarkCloseLoader] = None,
 ) -> dict[str, Any]:
     """as_of より前に終わった直近の ISO 週（月〜金）の、市場ごとの紙の売買の成績を返す（純粋ロジック）。
+
+    始まりからの最大の落ち込みと Calmar の欄は paper_drawdown.drawdown_fields（#2209）。
+    評価額は入金の段差を外し、ベンチマークは benchmark_close_loader の終値で同じ日に並べる。
 
     as_of は日本時間の日付。金曜の当日はその週の引けがまだのため、前の週を対象にする（#919）。
     週の騰落率は前週の最終営業日の評価額から対象の週の金曜の評価額まで。
@@ -429,6 +439,7 @@ def compute_weekly_results(
         exposure: Optional[float] = 0.0
         valued_at_fill_price: list[str] = []
         missing_week_end_close: list[str] = []
+        curve: Optional[pd.Series] = None
         if not market_orders.empty:
             in_week = market_orders["filled_at"].between(week_start, week_end)
             fills = int(in_week.sum())
@@ -457,6 +468,7 @@ def compute_weekly_results(
             )
             end_value = float(equity.loc[week_end])
             weekly_return = end_value / base_value - 1 if base_value else None
+            curve = time_weighted_equity(equity, deposits)
 
         benchmark_return = _fetch_benchmark_return(
             benchmark_fetcher,
@@ -489,6 +501,14 @@ def compute_weekly_results(
             "valued_at_fill_price": valued_at_fill_price,
             "partial_week": bool(missing_week_end_close),
             "missing_week_end_close": missing_week_end_close,
+            **drawdown_fields(
+                curve,
+                (
+                    None
+                    if curve is None
+                    else benchmark_closes(benchmark_close_loader, ticker, curve.index)
+                ),
+            ),
         }
 
     result: dict[str, Any] = {
@@ -514,6 +534,7 @@ def write_paper_weekly_results(
     benchmark_fetcher: BenchmarkFetcher,
     output_dir: str,
     notify: Optional[Notify] = None,
+    benchmark_close_loader: Optional[BenchmarkCloseLoader] = None,
 ) -> Optional[str]:
     """紙の売買の週の成績を output_dir/YYYY-Www.json に書き、そのパスを返す。
 
@@ -526,6 +547,7 @@ def write_paper_weekly_results(
         benchmark_fetcher: ベンチマークの騰落率の取得
         output_dir: 週のファイルの置き場
         notify: 見直しても欠けが残る週の知らせを送り、送れたかを返す関数
+        benchmark_close_loader: ベンチマークの日次の終値の取得（#2209）。None なら落ち込みの欄を null
     """
     orders = _load_filled_orders()
     if orders.empty:
@@ -543,6 +565,7 @@ def write_paper_weekly_results(
             benchmark_fetcher,
             split_loader=_default_split_loader,
             deposits=deposits,
+            benchmark_close_loader=benchmark_close_loader,
         )
 
     result = compute_week(as_of)

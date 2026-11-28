@@ -104,6 +104,8 @@ def _seed(directory: Path, week: str, excess: Optional[float] = 0.123) -> Path:
         "exposure": 0.77,
         "excess_basis": "exposure_scaled",
         "partial_week": False,
+        # 落ち込みの欄（#2209）のある、今の形のファイルにする
+        "max_drawdown": None,
     }
     path = directory / f"{week}.json"
     path.write_text(

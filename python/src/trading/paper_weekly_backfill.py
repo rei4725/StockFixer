@@ -28,6 +28,9 @@ EXCESS_BASIS = "exposure_scaled"
 EXPOSURE_DEPOSIT_KEY = "exposure_deposit_basis"
 EXPOSURE_DEPOSIT_BASIS = "after_deposits"
 
+# 始まりからの最大の落ち込みの欄（#2209）。これの無い市場のある週は計算し直して埋める
+DRAWDOWN_KEY = "max_drawdown"
+
 ComputeWeek = Callable[[date], dict[str, Any]]
 Notify = Callable[[str], bool]
 
@@ -97,9 +100,11 @@ def write_week_file_unless_worse(
 
 
 def _is_old_basis(result: dict[str, Any]) -> bool:
-    """超過の騰落率が今の計算の印で書かれていない市場があれば True。"""
+    """超過の騰落率が今の計算の印で書かれていないか、落ち込みの欄（#2209）の無い市場があれば True。"""
     return any(
-        not isinstance(values, dict) or values.get("excess_basis") != EXCESS_BASIS
+        not isinstance(values, dict)
+        or values.get("excess_basis") != EXCESS_BASIS
+        or DRAWDOWN_KEY not in values
         for values in result["markets"].values()
     )
 
