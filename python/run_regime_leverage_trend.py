@@ -4,6 +4,8 @@
 regime_leverage_log を読み、日本時間の日付ごとに最後の action と reason・shares・評価額・
 建てたときからの増減率・維持率・損切りの値の表を CSV か Markdown で出す。読むだけで、DB にも
 ファイルにも書かない（--output を渡したときだけそのファイルに書く）。
+--trades を渡すと、建てた日・決済の日・決済の理由・評価額・損益の率・保有日数の1往復ごとの表を
+出す（#2222）。
 """
 
 import argparse
@@ -11,6 +13,7 @@ import sys
 from datetime import datetime
 
 from src.reporting.regime_leverage_trend import (
+    build_regime_leverage_round_trips,
     build_regime_leverage_trend,
     format_regime_leverage_trend_markdown,
 )
@@ -30,6 +33,11 @@ def parse_args():
         default=None,
         help="executed_at（UTC）がこの日時（YYYY-MM-DD）以後の行だけ読む",
     )
+    parser.add_argument(
+        "--trades",
+        action="store_true",
+        help="日ごとの表の代わりに、建ててから決済するまでの1往復ごとの表を出す",
+    )
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
     return parser.parse_args()
@@ -37,7 +45,12 @@ def parse_args():
 
 def main():
     args = parse_args()
-    df = build_regime_leverage_trend(load_regime_leverage_log(since=args.since))
+    rows = load_regime_leverage_log(since=args.since)
+    df = (
+        build_regime_leverage_round_trips(rows)
+        if args.trades
+        else build_regime_leverage_trend(rows)
+    )
 
     text = (
         df.to_csv(index=False)
