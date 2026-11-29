@@ -10,6 +10,9 @@
 prediction_accuracy の行を (market, symbol, predicted_at) で突き合わせたものとする。採点が 0 件の日も件数 0 で書く。
 challenger の欄は、今日と4週のどちらも今の challenger の版の境（challenger_window）より後の
 predicted_at の行だけで数え、境の時刻を version_since に書く（#1341）。
+production の欄も、今日と4週のどちらも production が最後に変わった時刻（challenger_window の
+current_production_changed_at）より後の predicted_at の行だけで数え、境の時刻を version_since に
+書く。時刻が分からなければ28日の窓のまま数え、version_since は None にする（#2228）。
 2.87.5 から daily_rank_corr と prediction_std は市場と取引日ごとに束ねる（前は predicted_at ごと。#2141）。
 
 設計: ai-company docs/superpowers/specs/2026-10-15-prediction-ops-design.md（土台の2）
@@ -25,16 +28,22 @@ from typing import Callable, Iterable
 
 import pandas as pd
 
+from src.prediction import challenger_window
 from src.prediction.base_bar_date import _base_bar_date
 from src.prediction.baseline_metrics import baseline_metrics
-from src.prediction.challenger_window import CHALLENGER_LABEL, filter_current_challenger
+from src.prediction.challenger_window import (
+    CHALLENGER_LABEL,
+    _rows_after,
+    filter_current_challenger,
+)
 from src.utils.data_path_utils import ensure_dir, get_results_dir
 from src.utils.japan_time import isoformat_utc, now_jst
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-ACCURACY_REPORT_MODELS: tuple[str, ...] = ("production", "challenger")
+PRODUCTION_LABEL = "production"
+ACCURACY_REPORT_MODELS: tuple[str, ...] = (PRODUCTION_LABEL, "challenger")
 ACCURACY_REPORT_HORIZONS: tuple[int, ...] = (1,)
 WINDOW_DAYS = 28
 TOP_MISSES_N = 10
@@ -260,6 +269,27 @@ def _today_rows(model_rows: pd.DataFrame, snapshot: pd.DataFrame, model: str) ->
     return model_rows.merge(keys[is_latest], on=_KEY, how="inner")
 
 
+def _filter_current_production(model_rows: pd.DataFrame) -> tuple[pd.DataFrame, str | None]:
+    """production の行を、production が最後に変わった時刻より後の predicted_at に絞る（#2228）。
+
+    採点の行は版にかかわらず model_name="production" なので、入れ替え・戻しの前の予想の行が
+    28日の窓に混ざる。時刻が分からなければ絞らない（28日の窓のまま）。境の時刻を返す。
+    """
+    changed_at = challenger_window.current_production_changed_at()
+    if changed_at is None:
+        logger.info("採点の JSON: production の版の境が分からないため28日の窓のまま数える")
+        return model_rows, None
+    version_since = changed_at.isoformat()
+    kept = _rows_after(model_rows, changed_at) if not model_rows.empty else model_rows
+    logger.info(
+        "採点の JSON: production の版の境=%s より前の行を %d件 除く（残り %d件）",
+        version_since,
+        len(model_rows) - len(kept),
+        len(kept),
+    )
+    return kept, version_since
+
+
 def _load_accuracy(horizon: int) -> pd.DataFrame:
     from src.prediction.db import load_prediction_accuracy
 
@@ -378,10 +408,13 @@ def prepare_daily_accuracy_report(
                 # 学び直す前の版の challenger の採点を混ぜない（#1341）
                 model_rows, chal_window = filter_current_challenger(model_rows)
                 version_since = chal_window.as_dict()["challenger_trained_at"]
+            elif model == PRODUCTION_LABEL:
+                # 入れ替え・戻しの前の production の採点を混ぜない（#2228）
+                model_rows, version_since = _filter_current_production(model_rows)
             window_rows = model_rows[_base_days(model_rows) >= since]
             today_rows = _today_rows(model_rows, snapshots[model], model)
             section = build_horizon_report(today_rows, window_rows, None)
-            if model == CHALLENGER_LABEL:
+            if model in (CHALLENGER_LABEL, PRODUCTION_LABEL):
                 section["version_since"] = version_since
             sections[model][str(horizon)] = section
             today_by_key[(model, str(horizon))] = today_rows

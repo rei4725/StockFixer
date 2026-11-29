@@ -81,7 +81,7 @@ def _assert_production_unchanged(report):
     assert prod["n_scored"] == 2
     assert prod["four_week"]["n_scored"] == 5
     assert prod["four_week"]["n_days"] == 3
-    assert "version_since" not in prod
+    assert prod["version_since"] is None
 
 
 def test_challenger_counts_only_rows_after_version_boundary(tmp_path):
