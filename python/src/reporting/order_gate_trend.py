@@ -17,6 +17,8 @@
   これらの列は足す前の列の並びを変えないよう、表の右端に置く
 - 連続損失の数と上限（consecutive_losses・consecutive_loss_limit）は、どれかの記録に片方でも
   鍵があるときだけ、2つそろえてゲートの列のさらに右に置く（#2240）。鍵の無い記録・null は欠け
+- 相関ゲートが ENC を数えた銘柄の数（correlation_n_symbols）は、どれかの記録に鍵があるときだけ、
+  8:50 と 16:30 の記録から同じ鍵で読み、連続損失の列のさらに右に置く（#2262）。鍵の無い記録・null は欠け
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -88,6 +90,8 @@ CONSECUTIVE_COLUMNS: tuple[str, ...] = (
     "consecutive_losses",
     "consecutive_loss_limit",
 )
+# 相関ゲートの銘柄の数の列（#2262）。どれかの記録に鍵があるときだけ、表の右端に置く
+N_SYMBOLS_COLUMN = "correlation_n_symbols"
 SKIP_PREFIX = "skip_"
 _KEY_COLUMNS = ["date", "route"]
 _BASE_COLUMNS = (
@@ -218,9 +222,19 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
         for row, record in zip(rows, records):
             for key in consecutive:
                 row[key] = _count(record.get(key))
-    columns = _BASE_COLUMNS + [SKIP_PREFIX + k for k in reason_keys] + _GATE_COLUMNS + consecutive
+    n_symbols = [N_SYMBOLS_COLUMN] if any(N_SYMBOLS_COLUMN in r for r in records) else []
+    for row, record in zip(rows, records):
+        for key in n_symbols:
+            row[key] = _count(record.get(key))
+    columns = (
+        _BASE_COLUMNS
+        + [SKIP_PREFIX + k for k in reason_keys]
+        + _GATE_COLUMNS
+        + consecutive
+        + n_symbols
+    )
     df = pd.DataFrame(rows, columns=columns)
-    for column in consecutive:
+    for column in consecutive + n_symbols:
         df[column] = df[column].astype("Int64")
     for column in list(COUNT_COLUMNS + HELD_COLUMNS) + [SKIP_PREFIX + k for k in reason_keys]:
         df[column] = df[column].astype("Int64")

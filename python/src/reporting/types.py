@@ -60,6 +60,17 @@ class MarketPredictionSnapshot:
 
 
 @dataclass
+class WfMarketKPI:
+    """Walk-Forward サマリーの1市場の平均（月報の市場ごとの内訳の1行、#2263）。"""
+
+    market: str
+    symbol_count: Optional[int]
+    net_return: Optional[float]
+    max_drawdown: Optional[float]
+    sharpe_ratio: Optional[float]
+
+
+@dataclass
 class MonthlyReportSummary:
     """月次KPIサマリー。
 
@@ -82,3 +93,6 @@ class MonthlyReportSummary:
     # メタ情報
     wf_snapshot_file: Optional[str] = None  # 参照したWFレポートCSVファイル名
     symbol_count: Optional[int] = None  # 集計対象銘柄数
+
+    # Walk-Forward の市場ごとの内訳（#2263）。None は WF サマリーに market の列が無いとき
+    wf_by_market: Optional[list[WfMarketKPI]] = field(default_factory=list)

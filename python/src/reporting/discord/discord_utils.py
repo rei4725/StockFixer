@@ -25,11 +25,7 @@ from src.reporting.discord.discord_notification_specs import (
     DB_MAINTENANCE_ERROR,
     get_daily_order_spec,
 )
-from src.reporting.discord.discord_text import (  # noqa: F401  # re-export（後方互換）
-    DISCORD_DATE_FORMAT,
-    DISCORD_DATETIME_FORMAT,
-    DISCORD_MINUTE_FORMAT,
-)
+from src.reporting.discord.discord_text import DISCORD_DATETIME_FORMAT, DISCORD_MINUTE_FORMAT
 from src.reporting.discord.notifications_drift import (  # noqa: F401  # re-export（#497 第3弾）
     send_accuracy_summary,
     send_correlation_alert,
