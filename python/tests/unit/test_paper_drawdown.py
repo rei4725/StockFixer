@@ -24,6 +24,7 @@ from src.trading.paper_weekly_backfill import (
     _is_old_basis,
     _lacks_drawdown,
     backfill_previous_weeks,
+    write_week_file_unless_worse,
 )
 
 
@@ -172,3 +173,109 @@ def test_backfill_fills_drawdown_only_after_switch(tmp_path: Path) -> None:
     assert json.loads((tmp_path / "2026-W45.json").read_text(encoding="utf-8")) == before
     written = json.loads((tmp_path / "2026-W47.json").read_text(encoding="utf-8"))
     assert written["markets"]["jp"]["max_drawdown"] == 0.0
+
+
+def test_rewrite_keeps_drawdown_when_close_loader_fails(tmp_path: Path) -> None:
+    orders = pd.DataFrame(
+        [("jp", "7203", int(OrderSide.BUY), 1000, 100.0, "2026-10-01")],
+        columns=["market", "symbol", "side", "qty", "fill_price", "filled_at"],
+    )
+
+    def fetcher(ticker: str, start: str, end: str) -> dict:
+        return {"total_return": 0.01, "start": start}
+
+    def bench(ticker: str, start: str, end: str) -> pd.Series:
+        idx = pd.bdate_range("2026-09-21", "2026-10-31")
+        return pd.Series(
+            [50.0 if day == pd.Timestamp("2026-10-05") else 100.0 for day in idx], index=idx
+        )
+
+    def failing(ticker: str, start: str, end: str) -> None:
+        return None
+
+    first = compute_weekly_results(
+        orders, _prices, 1_000_000.0, date(2026, 10, 10), fetcher, benchmark_close_loader=bench
+    )
+    write_week_file_unless_worse(str(tmp_path), first)
+    again = compute_weekly_results(
+        orders, _prices, 1_000_000.0, date(2026, 10, 10), fetcher, benchmark_close_loader=failing
+    )
+    assert again["markets"]["jp"]["benchmark_max_drawdown"] is None
+    _, kept = write_week_file_unless_worse(str(tmp_path), again)
+    written = json.loads((tmp_path / f"{first['week']}.json").read_text(encoding="utf-8"))
+    for data in (kept, written):
+        # 取得の失敗の回の null で、取れていた落ち込みの欄を消さない
+        assert data["markets"]["jp"]["benchmark_max_drawdown"] == pytest.approx(0.5)
+        assert data["markets"]["jp"]["max_drawdown"] == pytest.approx(0.01)
+
+
+def _week_with_null_benchmark(week: str, start: str, end: str) -> dict[str, Any]:
+    data = _week_without_drawdown(week, start, end)
+    data["markets"]["jp"].update(
+        {
+            "max_drawdown": 0.01,
+            "annualized_return": None,
+            "calmar": None,
+            "benchmark_max_drawdown": None,
+            "benchmark_annualized_return": None,
+            "benchmark_calmar": None,
+        }
+    )
+    return data
+
+
+def test_backfill_recomputes_null_benchmark_drawdown_only_after_switch(tmp_path: Path) -> None:
+    before = _week_with_null_benchmark("2026-W45", "2026-11-02", "2026-11-06")
+    after = _week_with_null_benchmark("2026-W47", "2026-11-16", "2026-11-20")
+    (tmp_path / "2026-W45.json").write_text(json.dumps(before), encoding="utf-8")
+    (tmp_path / "2026-W47.json").write_text(json.dumps(after), encoding="utf-8")
+    filled = json.loads(json.dumps(after))
+    filled["markets"]["jp"]["benchmark_max_drawdown"] = 0.5
+    compute_week = MagicMock(return_value=filled)
+    backfill_previous_weeks(
+        date(2026, 11, 27),
+        compute_week,
+        str(tmp_path),
+        frozen_before=date(2026, 11, 16),
+        base_balance=1_000_000.0,
+    )
+    # 切り替えの後の週だけを計算し直し、前の週は書き直さない
+    compute_week.assert_called_once_with(date(2026, 11, 21))
+    assert json.loads((tmp_path / "2026-W45.json").read_text(encoding="utf-8")) == before
+    written = json.loads((tmp_path / "2026-W47.json").read_text(encoding="utf-8"))
+    assert written["markets"]["jp"]["benchmark_max_drawdown"] == 0.5
+
+
+def test_backfill_recomputes_null_benchmark_drawdown_outside_review_range(
+    tmp_path: Path,
+) -> None:
+    week = _week_with_null_benchmark("2026-W43", "2026-10-19", "2026-10-23")
+    (tmp_path / "2026-W43.json").write_text(json.dumps(week), encoding="utf-8")
+    filled = json.loads(json.dumps(week))
+    filled["markets"]["jp"]["benchmark_max_drawdown"] = 0.5
+    filled["markets"]["jp"]["weekly_return"] = 0.99
+
+    def compute(day: date) -> dict[str, Any]:
+        # 見る範囲の中のファイルの無い週は、この試しでは計算が落ちたことにする
+        if day != date(2026, 10, 24):
+            raise RuntimeError("no data")
+        return filled
+
+    compute_week = MagicMock(side_effect=compute)
+    backfill_previous_weeks(date(2026, 11, 27), compute_week, str(tmp_path))
+    compute_week.assert_any_call(date(2026, 10, 24))
+    written = json.loads((tmp_path / "2026-W43.json").read_text(encoding="utf-8"))
+    # 落ち込みの欄だけを埋め、ほかの欄は今のファイルのまま
+    assert written["markets"]["jp"]["benchmark_max_drawdown"] == 0.5
+    assert written["markets"]["jp"]["weekly_return"] == 0.01
+
+
+def test_backfill_skips_null_benchmark_of_market_without_equity(tmp_path: Path) -> None:
+    # 評価額の無い市場（約定の無い市場）の null は取得の失敗ではないため計算し直さない
+    week = _week_with_null_benchmark("2026-W43", "2026-10-19", "2026-10-23")
+    week["markets"]["jp"]["max_drawdown"] = None
+    (tmp_path / "2026-W43.json").write_text(json.dumps(week), encoding="utf-8")
+    compute_week = MagicMock(return_value=week)
+    backfill_previous_weeks(date(2026, 11, 27), compute_week, str(tmp_path))
+    # 見る範囲の外の W43 は計算し直さない（範囲の中のファイルの無い週は計算する）
+    assert date(2026, 10, 24) not in [c.args[0] for c in compute_week.call_args_list]

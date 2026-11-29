@@ -30,6 +30,9 @@ EXPOSURE_DEPOSIT_BASIS = "after_deposits"
 
 # 始まりからの最大の落ち込みの欄（#2209）。これの無い市場のある週は計算し直して埋める
 DRAWDOWN_KEY = "max_drawdown"
+# 落ち込みの欄の組。接頭（口座は空・ベンチマークは benchmark_）ごとに同じ取得から計算する
+DRAWDOWN_PREFIXES = ("", "benchmark_")
+DRAWDOWN_FIELDS = ("max_drawdown", "annualized_return", "calmar")
 
 ComputeWeek = Callable[[date], dict[str, Any]]
 Notify = Callable[[str], bool]
@@ -83,6 +86,35 @@ def _week_defects(result: dict[str, Any]) -> dict[tuple[str, str], str]:
     return defects
 
 
+def _keep_drawdown_values(current: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """新しい結果で落ち込みの欄が null になった市場は、今のファイルの値を残した結果を返す。
+
+    終値の取得の失敗の回は max_drawdown が null になり、年率と Calmar も同じ回に null になる。
+    そのため、接頭の組（口座・benchmark_）ごとに max_drawdown を見て、3つの欄をまとめて残す。
+    """
+    kept = dict(result)
+    kept["markets"] = dict(result["markets"])
+    for market, values in result["markets"].items():
+        old = current["markets"].get(market)
+        if not isinstance(values, dict) or not isinstance(old, dict):
+            continue
+        merged = dict(values)
+        for prefix in DRAWDOWN_PREFIXES:
+            if values.get(f"{prefix}{DRAWDOWN_KEY}") is None and (
+                old.get(f"{prefix}{DRAWDOWN_KEY}") is not None
+            ):
+                logger.warning(
+                    "紙の週の成績の書き直しで落ち込みの欄が null のため今の値を残す: %s %s %s",
+                    result["week"],
+                    market,
+                    prefix or "account",
+                )
+                for field in DRAWDOWN_FIELDS:
+                    merged[f"{prefix}{field}"] = old.get(f"{prefix}{field}")
+        kept["markets"][market] = merged
+    return kept
+
+
 def write_week_file_unless_worse(
     output_dir: str, result: dict[str, Any]
 ) -> tuple[str, dict[str, Any]]:
@@ -90,12 +122,15 @@ def write_week_file_unless_worse(
 
     取れていた値を、取得の失敗の回の null で消さない（#1695・#1804）。今のファイルが
     無いか読めないとき、新しい結果の欠けが今のファイルの欠けと同じか少ないときは書く。
+    書くときも、今のファイルに値のある落ち込みの欄は null で消さない（#2249）。
     """
     path = os.path.join(output_dir, f"{result['week']}.json")
     current = _read_week_file(path)
     if current is not None and not _week_defects(result).keys() <= _week_defects(current).keys():
         logger.warning("紙の週の成績の書き直しで欠けが増えるため元のまま残す: %s", result["week"])
         return path, current
+    if current is not None:
+        result = _keep_drawdown_values(current, result)
     return write_week_file(output_dir, result), result
 
 
@@ -111,6 +146,21 @@ def _lacks_drawdown(result: dict[str, Any]) -> bool:
     """落ち込みの欄（#2209）の無い市場があれば True。切り替えの前の週には当てない（#1877）。"""
     return any(
         not isinstance(values, dict) or DRAWDOWN_KEY not in values
+        for values in result["markets"].values()
+    )
+
+
+def _null_benchmark_drawdown(result: dict[str, Any]) -> bool:
+    """評価額の落ち込みはあるのに、ベンチマークの落ち込みが null の市場があれば True（#2249）。
+
+    終値の取得に失敗した回の印。評価額の無い市場（約定の無い市場）は両方 null なので当てない。
+    切り替えの前の週には当てない（#1877）。
+    """
+    return any(
+        isinstance(values, dict)
+        and values.get(DRAWDOWN_KEY) is not None
+        and f"benchmark_{DRAWDOWN_KEY}" in values
+        and values[f"benchmark_{DRAWDOWN_KEY}"] is None
         for values in result["markets"].values()
     )
 
@@ -153,12 +203,43 @@ def _review_week(
         and not _lacks_drawdown(current)
         and not _is_old_deposit_basis(current, week_end, deposit_days)
     ):
+        if _null_benchmark_drawdown(current):
+            _fill_week_benchmark_drawdown(week, week_end, compute_week, output_dir)
         return None
 
     # 土曜を as_of にすると、直前に終わった週はその金曜の週になる
     result = compute_week(week_end + timedelta(days=1))
     _, kept = write_week_file_unless_worse(output_dir, result)
     return "、".join(_week_defects(kept).values()) or None
+
+
+def _fill_week_benchmark_drawdown(
+    week: str, week_end: date, compute_week: ComputeWeek, output_dir: str
+) -> None:
+    """ベンチマークの落ち込みの欄が null の市場だけを、計算し直した値で埋める（#2249）。
+
+    ほかの欄は今のファイルのまま残す。計算し直しても null なら書かない。
+    """
+    current = _read_week_file(os.path.join(output_dir, f"{week}.json"))
+    if current is None or not _null_benchmark_drawdown(current):
+        return
+    result = compute_week(week_end + timedelta(days=1))
+    filled = dict(current)
+    filled["markets"] = dict(current["markets"])
+    changed = False
+    for market, values in current["markets"].items():
+        new = result.get("markets", {}).get(market)
+        if not isinstance(values, dict) or not isinstance(new, dict):
+            continue
+        key = f"benchmark_{DRAWDOWN_KEY}"
+        if key in values and values[key] is None and new.get(key) is not None:
+            merged = dict(values)
+            for field in DRAWDOWN_FIELDS:
+                merged[f"benchmark_{field}"] = new.get(f"benchmark_{field}")
+            filled["markets"][market] = merged
+            changed = True
+    if changed:
+        write_week_file(output_dir, filled)
 
 
 def _review_frozen_week(
@@ -208,6 +289,7 @@ def _review_weeks(
 
     oldest = min(names)
     weeks: dict[str, date] = {}
+    fill_only: dict[str, date] = {}
     for back in range(WEEKS_TO_REVIEW, 0, -1):
         week_end = target_week_end - timedelta(weeks=back)
         week = week_name(week_end)
@@ -227,13 +309,24 @@ def _review_weeks(
                 or _is_old_deposit_basis(current, week_end, deposit_days)
             ):
                 weeks[week] = week_end
-    for week, week_end in sorted(weeks.items()):
+            elif _null_benchmark_drawdown(current):
+                # 落ち込みの欄の null だけなら、その欄だけを埋める（#2249）
+                fill_only[week] = week_end
+    for week, week_end in sorted({**weeks, **fill_only}.items()):
         if frozen_before is not None and week_end < frozen_before:
             # 元手の切り替えより前の週は、前の計算の印のファイルだけを計算し直す（#1877・#2202）
+            if week in fill_only:
+                continue
             try:
                 _review_frozen_week(week, week_end, compute_week, output_dir, base_balance)
             except Exception:
                 logger.error("切り替えの前の紙の週の成績の書き直し失敗: %s", week, exc_info=True)
+            continue
+        if week in fill_only:
+            try:
+                _fill_week_benchmark_drawdown(week, week_end, compute_week, output_dir)
+            except Exception:
+                logger.error("紙の週の落ち込みの欄の埋め直し失敗: %s", week, exc_info=True)
             continue
         checked.append(week)
         try:
