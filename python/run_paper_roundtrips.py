@@ -51,6 +51,12 @@ def main() -> None:
             f"  {g.route:<10} {g.key}  往復 {g.trips:>4}  勝ち {g.wins:>4}  損益 {g.pnl:>14,.0f}"
             f"{_pf_tail(g)}"
         )
+    print("\n=== 紙の往復 道別 出た道 ===")
+    for g in summary.by_route:
+        print(
+            f"  {g.route:<10} 同じ道で出た 往復 {g.same_exit_trips:>4}  損益 {g.same_exit_pnl:>14,.0f}"
+            f"  違う道で出た 往復 {g.cross_exit_trips:>4}  損益 {g.cross_exit_pnl:>14,.0f}"
+        )
     print(f"\n  往復の損益の合計: {summary.total_pnl:,.0f}")
     print(f"  開いたままの買い: {len(open_lots)} 件 {sum(lot.qty for lot in open_lots)} 株")
     print(f"  株数を動かさなかった売り（realized_pnl なし）: {count_phantom_sells(orders)} 件")
