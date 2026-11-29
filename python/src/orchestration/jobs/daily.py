@@ -420,8 +420,10 @@ def run_daily_settle_orders(notify_when_none: bool = True) -> int:
     except Exception as e:
         logger.error("約定処理失敗: %s", e, exc_info=True)
         raise
-    from src.orchestration.jobs.settle_notify import notify_settle_result
+    from src.orchestration.jobs.settle_notify import notify_settle_result, record_held_limit_count
 
+    # 締めの回は、引け待ちに数えるのをこの回が場中の足で据え置いた指値だけにする（#2307）
+    record_held_limit_count(broker.last_settle_held_limit)
     # 例外で約定できなかった件数を返す（締めの知らせで当日の行の無さと分ける #1088）
     return notify_settle_result(len(settled), broker.last_settle_errors, notify_when_none, settled)
 
