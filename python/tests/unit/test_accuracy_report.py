@@ -89,6 +89,15 @@ def test_report_fields_from_scored_rows(tmp_path):
 
     assert report["date"] == "2026-10-20"
     assert report["window_days"] == 28
+    # 全体の daily_rank_corr と prediction_std の束ね方の印（#2219）
+    assert report["daily_rank_corr_basis"] == "market_day"
+    assert list(report) == [
+        "date",
+        "generated_at",
+        "window_days",
+        "daily_rank_corr_basis",
+        "models",
+    ]
     prod = report["models"]["production"]["1"]
 
     assert prod["n_scored"] == 4

@@ -4,6 +4,7 @@
 外部依存（DuckDB・Broker）はすべて MagicMock で差し替える。
 """
 
+import os
 import unittest
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -116,6 +117,71 @@ class TestRiskManagerIsAllowed(unittest.TestCase):
         broker = _make_broker(positions=positions)
         risk = self._make_risk(broker)
         self.assertTrue(risk.is_trading_allowed())
+
+
+class TestRiskManagerDailyLossRateEnv(unittest.TestCase):
+    """_resolve_daily_loss_rate の環境変数の枝（#2214）。
+
+    両方の環境変数を毎回 patch.dict の中で明示して、ホストの値とほかのテストに漏らさない。
+    """
+
+    BALANCE = 1_000_000.0
+
+    def _gate(self, env: dict[str, str], daily_loss: float):
+        broker = _make_broker(balance=self.BALANCE)
+        risk = RiskManager(broker)
+        risk._get_daily_realized_loss = MagicMock(return_value=daily_loss)
+        risk._get_consecutive_losses = MagicMock(return_value=0)
+        with patch.dict("os.environ", env, clear=False):
+            return risk.evaluate_trading_gate()
+
+    def test_unreadable_or_empty_rate_falls_back_to_default(self):
+        loss = self.BALANCE * MAX_DAILY_LOSS_RATE
+        for raw in ("abc", "", "   "):
+            with self.subTest(raw=raw):
+                status = self._gate(
+                    {"MAX_DAILY_LOSS_RATE": raw, "DISABLE_DAILY_LOSS_GUARD": ""}, loss
+                )
+                self.assertEqual(status.daily_loss_limit, self.BALANCE * MAX_DAILY_LOSS_RATE)
+                self.assertFalse(status.is_allowed)
+                self.assertEqual(status.reason_code, "daily_loss_limit")
+
+    def test_zero_or_negative_rate_disables_guard(self):
+        loss = self.BALANCE * MAX_DAILY_LOSS_RATE * 3
+        for raw in ("0", "-0.01"):
+            with self.subTest(raw=raw):
+                status = self._gate(
+                    {"MAX_DAILY_LOSS_RATE": raw, "DISABLE_DAILY_LOSS_GUARD": ""}, loss
+                )
+                self.assertIsNone(status.daily_loss_limit)
+                self.assertTrue(status.is_allowed)
+
+    def test_disable_flag_truthy_values_disable_guard(self):
+        loss = self.BALANCE * MAX_DAILY_LOSS_RATE * 3
+        for raw in ("true", "YES", " on "):
+            with self.subTest(raw=raw):
+                status = self._gate(
+                    {"DISABLE_DAILY_LOSS_GUARD": raw, "MAX_DAILY_LOSS_RATE": ""}, loss
+                )
+                self.assertIsNone(status.daily_loss_limit)
+                self.assertTrue(status.is_allowed)
+
+    def test_disable_flag_falsy_values_keep_guard(self):
+        loss = self.BALANCE * MAX_DAILY_LOSS_RATE
+        for raw in ("0", "no"):
+            with self.subTest(raw=raw):
+                status = self._gate(
+                    {"DISABLE_DAILY_LOSS_GUARD": raw, "MAX_DAILY_LOSS_RATE": ""}, loss
+                )
+                self.assertEqual(status.daily_loss_limit, self.BALANCE * MAX_DAILY_LOSS_RATE)
+                self.assertFalse(status.is_allowed)
+                self.assertEqual(status.reason_code, "daily_loss_limit")
+
+    def test_env_is_restored_after_patch(self):
+        before = (os.environ.get("MAX_DAILY_LOSS_RATE"), os.environ.get("DISABLE_DAILY_LOSS_GUARD"))
+        self._gate({"MAX_DAILY_LOSS_RATE": "abc", "DISABLE_DAILY_LOSS_GUARD": "true"}, 0.0)
+        after = (os.environ.get("MAX_DAILY_LOSS_RATE"), os.environ.get("DISABLE_DAILY_LOSS_GUARD"))
+        self.assertEqual(before, after)
 
 
 class TestRiskManagerCalcPositionSize(unittest.TestCase):

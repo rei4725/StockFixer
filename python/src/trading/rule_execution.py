@@ -43,6 +43,20 @@ def _str_or_none(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _float_or_none(value: Any) -> float | None:
+    """ゲートの数の値を記録に写す。数でない値（未設定など）は None にする。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _int_or_none(value: Any) -> int | None:
+    """ゲートの回数の値を記録に写す。整数でない値（未設定など）は None にする。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return int(value)
+
+
 def _stopped_buy_reason(record: RuleGateRecord) -> str:
     """新規買いを手順の手前で止めた理由の名前（記録の skip_reasons の鍵）。"""
     if record.new_buy_step_error is not None:
@@ -157,6 +171,11 @@ def execute_rule_paper_trades(
         record.risk_gate_allowed = bool(gate.is_allowed)
         record.risk_gate_reason = _str_or_none(gate.reason)
         record.risk_gate_reason_code = _str_or_none(getattr(gate, "reason_code", None))
+        # 日次損失と上限・連続損失の数と上限を記録に写す（#2221）。判定には使わない
+        record.daily_loss = _float_or_none(getattr(gate, "daily_loss", None))
+        record.daily_loss_limit = _float_or_none(getattr(gate, "daily_loss_limit", None))
+        record.consecutive_losses = _int_or_none(getattr(gate, "consecutive_losses", None))
+        record.consecutive_loss_limit = _int_or_none(getattr(gate, "consecutive_loss_limit", None))
         if not gate.is_allowed:
             logger.warning(
                 "[rule] リスクゲート不合格のため新規買いを停止: %s",

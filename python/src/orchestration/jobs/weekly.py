@@ -157,6 +157,7 @@ def run_weekly_paper_results() -> bool:
 
         from src.backtest.metrics import fetch_benchmark_returns
         from src.reporting.discord.discord_utils import send_webhook_text
+        from src.trading.paper_drawdown import default_benchmark_close_loader
         from src.trading.paper_equity import write_paper_weekly_results
         from src.utils import japan_time
         from src.utils.data_path_utils import get_results_dir
@@ -167,6 +168,7 @@ def run_weekly_paper_results() -> bool:
             fetch_benchmark_returns,
             os.path.join(get_results_dir(), "paper"),
             notify=send_webhook_text,
+            benchmark_close_loader=default_benchmark_close_loader,
         )
         return True
     except Exception as e:

@@ -28,6 +28,9 @@ EXCESS_BASIS = "exposure_scaled"
 EXPOSURE_DEPOSIT_KEY = "exposure_deposit_basis"
 EXPOSURE_DEPOSIT_BASIS = "after_deposits"
 
+# 始まりからの最大の落ち込みの欄（#2209）。これの無い市場のある週は計算し直して埋める
+DRAWDOWN_KEY = "max_drawdown"
+
 ComputeWeek = Callable[[date], dict[str, Any]]
 Notify = Callable[[str], bool]
 
@@ -104,6 +107,14 @@ def _is_old_basis(result: dict[str, Any]) -> bool:
     )
 
 
+def _lacks_drawdown(result: dict[str, Any]) -> bool:
+    """落ち込みの欄（#2209）の無い市場があれば True。切り替えの前の週には当てない（#1877）。"""
+    return any(
+        not isinstance(values, dict) or DRAWDOWN_KEY not in values
+        for values in result["markets"].values()
+    )
+
+
 def has_deposit_in_week(week_end: date, deposit_days: Sequence[date]) -> bool:
     """前の週の金曜より後から week_end の金曜までに入金があれば True（土日の入金は次の週）。"""
     return any(week_end - timedelta(weeks=1) < day <= week_end for day in deposit_days)
@@ -139,6 +150,7 @@ def _review_week(
         current is not None
         and not _week_defects(current)
         and not _is_old_basis(current)
+        and not _lacks_drawdown(current)
         and not _is_old_deposit_basis(current, week_end, deposit_days)
     ):
         return None
@@ -209,7 +221,11 @@ def _review_weeks(
             if current is None:
                 continue
             week_end = _week_end_of(week)
-            if _is_old_basis(current) or _is_old_deposit_basis(current, week_end, deposit_days):
+            if (
+                _is_old_basis(current)
+                or _lacks_drawdown(current)
+                or _is_old_deposit_basis(current, week_end, deposit_days)
+            ):
                 weeks[week] = week_end
     for week, week_end in sorted(weeks.items()):
         if frozen_before is not None and week_end < frozen_before:
