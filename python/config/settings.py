@@ -21,6 +21,10 @@ from config.env_source import dotenv_path
 from config.feature_flags import flags
 from config.trading_policy import KELLY_CAP as _KELLY_CAP
 
+# リスクの上限のコードの既定。悪い値を受けたとき、環境から読んだ値ではなくここへ戻す（#2274）
+DEFAULT_MAX_DAILY_LOSS_RATE: float = 0.02
+DEFAULT_MAX_POSITION_RATE: float = 0.10
+
 
 class Settings(BaseSettings):
     """環境変数から読み込まれるアプリケーション設定。"""
@@ -33,8 +37,12 @@ class Settings(BaseSettings):
     )
 
     # ---------- リスク管理（risk_manager.py） ----------
-    MAX_DAILY_LOSS_RATE: float = Field(default=0.02)
-    MAX_POSITION_RATE: float = Field(default=0.10)
+    # 有限の 0 以下で日次損失ガードを無効にするため、範囲は risk_manager で見る（#2274）
+    MAX_DAILY_LOSS_RATE: float = Field(default=DEFAULT_MAX_DAILY_LOSS_RATE)
+    # nan・inf・0 以下・1 を超える値は起動時に落とす（#2274）
+    MAX_POSITION_RATE: float = Field(
+        default=DEFAULT_MAX_POSITION_RATE, gt=0.0, le=1.0, allow_inf_nan=False
+    )
     MAX_CONSECUTIVE_LOSSES: int = Field(default=3)
     MAX_POSITIONS: int = Field(default=10)
     HALF_KELLY: Optional[float] = Field(default=None)

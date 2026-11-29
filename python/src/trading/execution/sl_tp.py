@@ -46,6 +46,13 @@ def _sl_tp_risk(
         return risk
 
 
+def _is_rejected(result: Any) -> bool:
+    """送りの答えが断りか。dict でない答えは今までどおり受けられたものとして扱う（#2279）"""
+    if not isinstance(result, dict):
+        return False
+    return result.get("status") == "rejected" or not result.get("order_id")
+
+
 def _check_sl_tp_exits(
     broker: BrokerBase,
     market: str,
@@ -144,6 +151,18 @@ def _check_sl_tp_exits(
                 order_session=order_session,
                 trade_diff_sink=trade_diff_sink,
             )
+            if _is_rejected(result):
+                # 断られた損切りを売ったと数えず、予想の売りの候補にも残す（#2279）
+                logger.error(
+                    "[exec] SL/TP の決済が断られた (%s): status=%s reason_code=%s message=%s",
+                    symbol,
+                    result.get("status"),
+                    result.get("reason_code"),
+                    result.get("message"),
+                )
+                stats["errors"] += 1
+                stats.setdefault("sl_tp_rejected_symbols", []).append(symbol)
+                continue
             logger.info(
                 "[exec] SL/TP発動 → %s: %s %d株 @ %.1f (%s)",
                 "成行の空売り返済" if is_short else "成行売り",
