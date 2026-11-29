@@ -4,6 +4,8 @@
 
 道は買いの注文の時刻（UTC）で見分ける。8:50 JST の予想の道は 23 時台 UTC、
 16:30 JST のルールの道は 7 時台 UTC に注文を作る。ほかの時刻は「不明」にまとめる。
+売りの注文の時刻からも同じ決まりで出た道を取り、往復に持たせる（#2267）。まとめは
+入った道で分け、その中で出た道が同じ往復と違う往復の数と損益を足す。
 
 紙の約定（trading/brokers/paper/fill.py）は売りの実現損益を平均の取得値で計算するが、
 ここでは FIFO で買いの値段を当てる。銘柄ごとに売り切るまでの損益の合計は一致し、
@@ -61,6 +63,7 @@ class RoundTrip:
     exit_price: float
     entered_at: datetime
     exited_at: datetime
+    exit_route: str = ROUTE_UNKNOWN
 
     @property
     def pnl(self) -> float:
@@ -88,6 +91,7 @@ class RoundTripGroup:
 
     gross_profit は勝ち（損益 > 0）の損益の合計、gross_loss は負け（損益 < 0）の
     損益の合計の絶対値。損益が 0 の往復はどちらにも入れない（#2179）。
+    same_exit_* は出た道が入った道と同じ往復、cross_exit_* は違う往復の数と損益（#2267）。
     """
 
     route: str
@@ -100,6 +104,10 @@ class RoundTripGroup:
     gross_loss: float = 0.0
     avg_win_return: Optional[float] = None
     avg_loss_return: Optional[float] = None
+    same_exit_trips: int = 0
+    same_exit_pnl: float = 0.0
+    cross_exit_trips: int = 0
+    cross_exit_pnl: float = 0.0
 
     @property
     def win_rate(self) -> float:
@@ -215,11 +223,16 @@ def build_roundtrips(
             continue
         if int(row.side) != _SELL or _is_phantom_sell(row):
             continue
+        exit_route = classify_route(_ts(row.created_at))
         remaining = qty
         while remaining > 0 and queue:
             lot = queue[0]
             take = min(remaining, lot.qty)
-            trips.append(RoundTrip(symbol, take, lot.route, lot.price, price, lot.entered_at, when))
+            trips.append(
+                RoundTrip(
+                    symbol, take, lot.route, lot.price, price, lot.entered_at, when, exit_route
+                )
+            )
             remaining -= take
             if take == lot.qty:
                 queue.popleft()
@@ -241,6 +254,8 @@ def _group(route: str, key: str, trips: list[RoundTrip]) -> RoundTripGroup:
     n = len(trips)
     winners = [t for t in trips if t.pnl > 0]
     losers = [t for t in trips if t.pnl < 0]
+    same = [t for t in trips if t.exit_route == t.route]
+    cross = [t for t in trips if t.exit_route != t.route]
     return RoundTripGroup(
         route=route,
         key=key,
@@ -252,6 +267,10 @@ def _group(route: str, key: str, trips: list[RoundTrip]) -> RoundTripGroup:
         gross_loss=float(abs(sum(t.pnl for t in losers))),
         avg_win_return=_mean_return(winners),
         avg_loss_return=_mean_return(losers),
+        same_exit_trips=len(same),
+        same_exit_pnl=float(sum(t.pnl for t in same)),
+        cross_exit_trips=len(cross),
+        cross_exit_pnl=float(sum(t.pnl for t in cross)),
     )
 
 
