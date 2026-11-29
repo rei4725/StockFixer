@@ -28,6 +28,20 @@ def count_pending_paper_orders() -> int:
     return int(row[0]) if row else 0
 
 
+def count_held_paper_limit_orders() -> int:
+    """引けた足を待つ紙の指値（市場が us でない pending の指値）の件数を返す（#2108・#2287）。"""
+    from src.trading.brokers.base import OrderType
+    from src.utils.db._connection import _db_connection
+
+    with _db_connection() as con:
+        row = con.execute(
+            "SELECT COUNT(*) FROM paper_orders WHERE status = 'pending' "
+            "AND order_type <> %s AND COALESCE(market, '') <> 'us'",
+            [int(OrderType.MARKET)],
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def run_daily_settle_retry(now: datetime | None = None) -> None:
     """
     毎営業日 9:15〜9:55 実行: 据え置いた pending 注文の約定をやり直す。
@@ -35,6 +49,7 @@ def run_daily_settle_retry(now: datetime | None = None) -> None:
     注文は取り消さない（残った注文は翌営業日まで据え置く）。
     締めの回に例外の注文が残れば、知らせの後にジョブを失敗にする。締めより前の回は後の回が
     約定し直すので失敗にせず、当日の行が無いだけの据え置きも失敗にしない（#1565）。
+    引けた足を待つ紙の指値だけが残った回は、WARNING と知らせを出さず INFO にする（#2287）。
     """
     now_jst = (now or datetime.now(_JST)).astimezone(_JST)
     is_final = (now_jst.hour, now_jst.minute) >= SETTLE_RETRY_CUTOFF_JST
@@ -57,10 +72,21 @@ def run_daily_settle_retry(now: datetime | None = None) -> None:
 
     # 例外で残した分を、当日の行が無い据え置きと分けて出す（#1088）
     errors = min(errors, remaining)
+    # 引けた足を待つ紙の指値は欠けではないので、当日の行が無いから外して別に出す（#2287）
+    held_limit = min(count_held_paper_limit_orders(), remaining - errors)
+    missing = remaining - errors - held_limit
+    cutoff = f"{SETTLE_RETRY_CUTOFF_JST[0]}:{SETTLE_RETRY_CUTOFF_JST[1]:02d}"
+    held_note = f"指値の引け待ち {held_limit} 件（翌営業日の 9:05 に引けた足で判定）"
+    if missing == 0 and errors == 0:
+        logger.info(
+            "[paper] 締め %s の約定待ちの残りは%sだけ。翌営業日まで据え置く", cutoff, held_note
+        )
+        raise_if_settle_errors(errors)
+        return
     message = (
-        f"締め {SETTLE_RETRY_CUTOFF_JST[0]}:{SETTLE_RETRY_CUTOFF_JST[1]:02d} を過ぎても"
-        f"約定待ちの注文が {remaining} 件残った（当日の行が無い {remaining - errors} 件、"
-        f"約定処理の例外 {errors} 件）。翌営業日まで据え置く"
+        f"締め {cutoff} を過ぎても"
+        f"約定待ちの注文が {remaining} 件残った（当日の行が無い {missing} 件、"
+        f"約定処理の例外 {errors} 件、{held_note}）。翌営業日まで据え置く"
     )
     logger.warning("[paper] %s", message)
     try:
