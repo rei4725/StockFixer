@@ -11,6 +11,7 @@ OrderExecutionPipeline が注文を送信する前にゲートチェックを行
     4. 最大保有銘柄数 = 10 銘柄
 """
 
+import math
 import os
 from typing import Optional
 
@@ -457,12 +458,21 @@ class RiskManager:
         if raw_value is None or raw_value.strip() == "":
             return MAX_DAILY_LOSS_RATE
 
+        default_rate = f"{MAX_DAILY_LOSS_RATE:.2%}"
         try:
             rate = float(raw_value)
         except ValueError:
-            default_rate = f"{MAX_DAILY_LOSS_RATE:.2%}"
             logger.warning(
                 f"[risk] {DAILY_LOSS_RATE_ENV}={raw_value!r} を解釈できないため"
+                f"既定値 {default_rate} を使用します"
+            )
+            return MAX_DAILY_LOSS_RATE
+
+        # nan・inf は比べた結果がいつも偽で、1 以上は残高以上の上限になり、
+        # どちらも止めが記録なしに外れるので既定値に戻す（#2250）
+        if not math.isfinite(rate) or rate >= 1:
+            logger.warning(
+                f"[risk] {DAILY_LOSS_RATE_ENV}={raw_value!r} は有限で 1 未満の率でないため"
                 f"既定値 {default_rate} を使用します"
             )
             return MAX_DAILY_LOSS_RATE
