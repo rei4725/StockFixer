@@ -1145,6 +1145,10 @@ class TestRunWeeklyDbMaintenance(unittest.TestCase):
         patcher = patch("src.orchestration.jobs.weekly.run_symbol_master_refresh")
         patcher.start()
         self.addCleanup(patcher.stop)
+        # 指数の流れの戦略のバックテストの段は test_index_strategies_stage.py で確かめる（#2227）
+        stage = patch("src.orchestration.jobs.weekly.run_index_strategies_backtest_stage")
+        stage.start()
+        self.addCleanup(stage.stop)
 
     @staticmethod
     def _fake_conn(mock_con):
