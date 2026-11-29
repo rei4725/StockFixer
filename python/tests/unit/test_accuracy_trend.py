@@ -368,11 +368,12 @@ def test_daily_rank_corr_ma_does_not_cross_basis(tmp_path):
 def test_basis_column_is_rightmost_and_keeps_other_columns(tmp_path):
     base_columns = ["date", "model", "horizon", "market", "n_scored"] + list(TREND_METRICS)
     df = build_accuracy_trend(load_accuracy_reports(str(_basis_dir(tmp_path))))
-    assert list(df.columns) == base_columns + ["daily_rank_corr_basis"]
+    tail = ["daily_rank_corr_basis", "version_since"]
+    assert list(df.columns) == base_columns + tail
 
     ma = load_accuracy_trend(str(tmp_path), window=2)
-    assert list(ma.columns[: len(base_columns) + 1]) == base_columns + ["daily_rank_corr_basis"]
-    assert list(ma.columns[len(base_columns) + 1 :]) == [f"{m}_ma2" for m in TREND_METRICS]
+    assert list(ma.columns[: len(base_columns) + 2]) == base_columns + tail
+    assert list(ma.columns[len(base_columns) + 2 :]) == [f"{m}_ma2" for m in TREND_METRICS]
 
 
 def test_old_json_without_basis_is_read_as_old(accuracy_dir):
@@ -389,7 +390,7 @@ def test_four_week_has_basis_column(tmp_path):
     df = build_four_week_trend(load_accuracy_reports(str(_basis_dir(tmp_path))))
     assert list(df.columns) == ["date", "model", "horizon", "market", "n_scored"] + list(
         FOUR_WEEK_METRICS
-    ) + ["daily_rank_corr_basis"]
+    ) + ["daily_rank_corr_basis", "version_since"]
     all_rows = df[df["market"] == "ALL"]
     assert list(all_rows["daily_rank_corr_basis"]) == [
         "predicted_at",
@@ -398,6 +399,78 @@ def test_four_week_has_basis_column(tmp_path):
         "market_day",
     ]
     assert list(all_rows["daily_rank_corr"]) == pytest.approx([0.1, 0.2, 0.4, 0.6])
+
+
+def _version_dir(tmp_path):
+    """challenger の版が 11-24 から変わる並び（#2257）。production は版の鍵が None。"""
+    days = [
+        ("2026-11-22", "2026-11-16T16:20:00+00:00", 0.80),
+        ("2026-11-23", "2026-11-16T16:20:00+00:00", 0.90),
+        ("2026-11-24", "2026-11-23T20:25:00+00:00", 0.50),
+        ("2026-11-25", "2026-11-23T20:25:00+00:00", 0.70),
+    ]
+    for day, since, acc in days:
+        jp = _section(acc, 0.5, 0.1, 0.2, 0.7)
+        chal = _section(acc, 0.5, 0.1, 0.2, 0.7, {"jp": jp})
+        chal["four_week"] = _four_week(100, acc, 0.0, 18, {"jp": _four_week(50, acc, 0.0, None)})
+        chal["version_since"] = since
+        prod = _section(0.6, 0.5, 0.1, 0.2, 0.7)
+        prod["version_since"] = None
+        _write(tmp_path, day, {"production": {"1": prod}, "challenger": {"1": chal}})
+    return tmp_path
+
+
+def test_moving_average_does_not_cross_version_since(tmp_path):
+    df = load_accuracy_trend(str(_version_dir(tmp_path)), window=5)
+    chal = df[(df["model"] == "challenger") & (df["market"] == "ALL")].reset_index(drop=True)
+
+    assert list(chal["date"]) == ["2026-11-22", "2026-11-23", "2026-11-24", "2026-11-25"]
+    # 版の変わった後の最初の日（11-24）は、その日の値だけになり、前の版の日を入れない
+    assert list(chal["direction_accuracy_ma5"]) == pytest.approx([0.80, 0.85, 0.50, 0.60])
+    assert list(chal["version_since"]) == [
+        "2026-11-16T16:20:00+00:00",
+        "2026-11-16T16:20:00+00:00",
+        "2026-11-23T20:25:00+00:00",
+        "2026-11-23T20:25:00+00:00",
+    ]
+    jp = df[(df["model"] == "challenger") & (df["market"] == "jp")].reset_index(drop=True)
+    assert list(jp["direction_accuracy_ma5"]) == pytest.approx([0.80, 0.85, 0.50, 0.60])
+    # 版の鍵が None の行どうしは1つの組のまま
+    prod = df[(df["model"] == "production") & (df["market"] == "ALL")]
+    assert set(prod["version_since"]) == {""}
+    assert list(prod["direction_accuracy_ma5"]) == pytest.approx([0.6, 0.6, 0.6, 0.6])
+
+
+def test_version_since_column_is_rightmost_on_both_tables(tmp_path):
+    from src.reporting.accuracy_trend import FOUR_WEEK_METRICS, build_four_week_trend
+
+    reports = load_accuracy_reports(str(_version_dir(tmp_path)))
+    head = ["date", "model", "horizon", "market", "n_scored"]
+    trend = build_accuracy_trend(reports)
+    assert list(trend.columns) == head + list(TREND_METRICS) + [
+        "daily_rank_corr_basis",
+        "version_since",
+    ]
+    four = build_four_week_trend(reports)
+    assert list(four.columns) == head + list(FOUR_WEEK_METRICS) + [
+        "daily_rank_corr_basis",
+        "version_since",
+    ]
+    chal = four[(four["model"] == "challenger") & (four["market"] == "jp")]
+    assert list(chal["version_since"]) == [
+        "2026-11-16T16:20:00+00:00",
+        "2026-11-16T16:20:00+00:00",
+        "2026-11-23T20:25:00+00:00",
+        "2026-11-23T20:25:00+00:00",
+    ]
+    assert list(chal["direction_accuracy"]) == pytest.approx([0.8, 0.9, 0.5, 0.7])
+
+
+def test_old_json_without_version_since_is_empty(accuracy_dir):
+    df = load_accuracy_trend(str(accuracy_dir), window=2)
+    assert set(df["version_since"]) == {""}
+    prod = df[(df["model"] == "production") & (df["market"] == "ALL")]
+    assert list(prod["direction_accuracy_ma2"]) == pytest.approx([0.5, 0.6, 0.65])
 
 
 def test_missing_dir_and_empty(tmp_path):
@@ -454,10 +527,10 @@ def test_four_week_rows_per_day_model_market(tmp_path):
 
     assert "n_days" in FOUR_WEEK_METRICS
     assert "hit_rate_minus_majority" in FOUR_WEEK_METRICS
-    # 束ね方の印の列は右端に足す（#2219）
+    # 束ね方の印の列（#2219）と版の境の列（#2257）は右端に足す
     assert list(df.columns) == ["date", "model", "horizon", "market", "n_scored"] + list(
         FOUR_WEEK_METRICS
-    ) + ["daily_rank_corr_basis"]
+    ) + ["daily_rank_corr_basis", "version_since"]
     keys = list(zip(df["date"], df["market"]))
     assert keys == [
         ("2026-11-17", "ALL"),
