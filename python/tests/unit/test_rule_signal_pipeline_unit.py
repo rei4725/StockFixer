@@ -149,6 +149,41 @@ class TestGetTodaySignal(unittest.TestCase):
         self.assertEqual(_count_weekdays_behind(date(2026, 11, 2), date(2026, 11, 3), "jp"), 0)
         self.assertEqual(_count_weekdays_behind(date(2026, 10, 30), date(2026, 11, 3), "jp"), 1)
 
+    def test_stale_line_is_settings_value_and_default_three(self):
+        """足の止まりの線は config.settings の STALE_BARS_MAX_WEEKDAYS で、既定は 3（#2268）。
+
+        線ちょうどの遅れの足はシグナルを出し、線を1日超えた足は足の停止で None にする。
+        """
+        import config.settings as settings
+        import src.rule_engine.pipeline as pipeline
+
+        self.assertIs(pipeline.STALE_BARS_MAX_WEEKDAYS, settings.STALE_BARS_MAX_WEEKDAYS)
+        self.assertEqual(pipeline.STALE_BARS_MAX_WEEKDAYS, 3)
+
+        signal_date = date(2026, 10, 6)  # 火
+        # 2026-10-01（木）の足: 10-02・10-05・10-06 の3平日遅れ（線ちょうど）
+        self.assertEqual(pipeline._count_weekdays_behind(date(2026, 10, 1), signal_date, "us"), 3)
+        df = _make_ohlcv()
+        df.index = pd.bdate_range(end="2026-10-01", periods=len(df))
+        reasons: list[str] = []
+        result = pipeline._get_today_signal(
+            "us", "AAPL", "rsi_contrarian", _MockMarketDataPort(df), signal_date, reasons
+        )
+        self.assertIsNotNone(result)
+        self.assertEqual(reasons, [])
+
+        # 2026-09-30（水）の足: 4平日遅れ（線を1日超える）
+        df = _make_ohlcv()
+        df.index = pd.bdate_range(end="2026-09-30", periods=len(df))
+        reasons = []
+        with self.assertLogs("src.rule_engine.pipeline", level="WARNING") as logs:
+            result = pipeline._get_today_signal(
+                "us", "AAPL", "rsi_contrarian", _MockMarketDataPort(df), signal_date, reasons
+            )
+        self.assertIsNone(result)
+        self.assertEqual(reasons, ["足の停止"])
+        self.assertIn("平日で 4日 > 3日 古い", "\n".join(logs.output))
+
     def test_us_counts_only_weekends_out(self):
         """us は今までどおり土日だけを除く（#1164）。"""
         from src.rule_engine.pipeline import _count_weekdays_behind
