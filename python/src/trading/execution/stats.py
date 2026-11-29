@@ -44,6 +44,9 @@ class OrderExecutionStats(TypedDict):
     threshold_scale: float | None
     order_record_written: bool  # その回の記録を書きに行ったか。二重に書かない（#1548）
     order_details: list[OrderDetail]  # 出した注文の明細（#1876）
+    # リスクゲートの連続損失の数と上限。ゲートを評価できなかった朝は None（#2239）
+    consecutive_losses: int | None
+    consecutive_loss_limit: int | None
 
 
 def _new_stats() -> OrderExecutionStats:
@@ -75,6 +78,8 @@ def _new_stats() -> OrderExecutionStats:
         "threshold_scale": None,
         "order_record_written": False,
         "order_details": [],
+        "consecutive_losses": None,
+        "consecutive_loss_limit": None,
     }
 
 

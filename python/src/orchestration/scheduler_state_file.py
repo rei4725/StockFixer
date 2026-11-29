@@ -10,12 +10,11 @@ from __future__ import annotations
 import json
 import logging
 import os
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from src.utils.data_path_utils import ensure_dir
+from src.utils.atomic_json import write_json_atomic
 
 logger = logging.getLogger("scheduler")
 
@@ -74,18 +73,4 @@ def quarantine_state_file(path: str, detail: str) -> Optional[str]:
 
 def write_state_file(path: str, state: dict[str, Any]) -> None:
     """一時ファイルに書いてから置き換える。失敗したら一時ファイルを消して投げ直す。"""
-    state_dir = os.path.dirname(os.path.abspath(path))
-    ensure_dir(state_dir)
-    fd, tmp_path = tempfile.mkstemp(
-        dir=state_dir, prefix=f"{os.path.basename(path)}.", suffix=".tmp"
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as file:
-            json.dump(state, file, ensure_ascii=False, indent=2)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(tmp_path, path)
-    except BaseException:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise
+    write_json_atomic(path, state)
