@@ -54,7 +54,7 @@ _DETAIL_COUNT_COLUMNS: list[str] = [
 _DATE_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
 
-def _triggered_entries(data: dict) -> list[dict] | None:
+def triggered_entries(data: dict) -> list[dict] | None:
     """記録の超えた銘柄の一覧（無い・形が違うなら None）。"""
     entries = data.get("triggered_symbols")
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
@@ -80,10 +80,9 @@ def _detail_counts(entries: list[dict] | None, previous: list[dict] | None) -> d
     return counts
 
 
-def load_drift_check_records(record_dir: str) -> list[dict]:
-    """record_dir の YYYY-MM-DD.json を日の順に読む（読めないものは飛ばす）。"""
-    rows: list[dict] = []
-    previous: list[dict] | None = None
+def read_drift_check_files(record_dir: str) -> list[tuple[str, dict]]:
+    """record_dir の YYYY-MM-DD.json を日の順に読み、(日付, 中身) を返す（読めないものは飛ばす）。"""
+    records: list[tuple[str, dict]] = []
     for path in sorted(glob.glob(os.path.join(record_dir, "*.json"))):
         match = _DATE_PATTERN.match(os.path.basename(path))
         if match is None:
@@ -98,9 +97,18 @@ def load_drift_check_records(record_dir: str) -> list[dict]:
         if not isinstance(data, dict):
             logger.warning("ドリフトチェックの記録の形が違うため飛ばす: %s", path)
             continue
+        records.append((match.group(1), data))
+    return records
+
+
+def load_drift_check_records(record_dir: str) -> list[dict]:
+    """record_dir の YYYY-MM-DD.json を日の順に読む（読めないものは飛ばす）。"""
+    rows: list[dict] = []
+    previous: list[dict] | None = None
+    for date, data in read_drift_check_files(record_dir):
         row = {column: data.get(column) for column in TREND_COLUMNS}
-        row["date"] = match.group(1)
-        entries = _triggered_entries(data)
+        row["date"] = date
+        entries = triggered_entries(data)
         row.update(_detail_counts(entries, previous))
         previous = entries
         rows.append(row)

@@ -86,6 +86,77 @@ class TestRunDailySettleRetry(unittest.TestCase):
         mock_error.assert_called_once()
 
 
+class TestSettleRetryHeldLimit(unittest.TestCase):
+    """締めの数えで、引けた足を待つ紙の指値を当日の行が無いと分ける（#2287）"""
+
+    def _run(self, pending_counts, held_count, now, errors=0):
+        from src.orchestration.jobs import settle_retry
+
+        with (
+            patch.object(settle_retry, "count_pending_paper_orders", side_effect=pending_counts),
+            patch.object(
+                settle_retry, "count_held_paper_limit_orders", return_value=held_count, create=True
+            ),
+            patch.object(settle_retry, "run_daily_settle_orders", return_value=errors),
+            patch.object(settle_retry, "raise_if_settle_errors") as mock_raise,
+            patch("src.reporting.discord.discord_utils.send_webhook_notification") as mock_notify,
+            patch.object(settle_retry.logger, "warning") as mock_warning,
+            patch.object(settle_retry.logger, "info") as mock_info,
+        ):
+            settle_retry.run_daily_settle_retry(now=now)
+        return mock_notify, mock_warning, mock_info, mock_raise
+
+    def test_market_and_held_limit_are_counted_apart(self):
+        """成行の据え置き1件と指値の引け待ち1件が残ると、当日の行が無いは1件で指値と別に出す"""
+        now = datetime(2026, 10, 22, 9, 55, tzinfo=_JST)
+        notify, warning, _, raise_ = self._run([2, 2], 1, now)
+        notify.assert_called_once()
+        warning.assert_called_once()
+        message = notify.call_args.args[1]
+        self.assertIn("当日の行が無い 1 件", message)
+        self.assertIn("指値の引け待ち 1 件", message)
+        raise_.assert_called_once_with(0)
+
+    def test_only_held_limit_does_not_warn(self):
+        """指値の引け待ちだけが残る日は、WARNING と知らせを出さず INFO にする"""
+        now = datetime(2026, 10, 22, 9, 55, tzinfo=_JST)
+        notify, warning, info, raise_ = self._run([1, 1], 1, now)
+        notify.assert_not_called()
+        warning.assert_not_called()
+        logged = " ".join(str(a) for c in info.call_args_list for a in c.args)
+        self.assertIn("指値の引け待ち", logged)
+        raise_.assert_called_once_with(0)
+
+    def test_errors_still_raise_with_held_limit(self):
+        """例外の件数と raise_if_settle_errors の動きは変えない（#1565）"""
+        now = datetime(2026, 10, 22, 9, 55, tzinfo=_JST)
+        notify, warning, _, raise_ = self._run([2, 2], 1, now, errors=1)
+        notify.assert_called_once()
+        warning.assert_called_once()
+        message = notify.call_args.args[1]
+        self.assertIn("約定処理の例外 1 件", message)
+        self.assertIn("当日の行が無い 0 件", message)
+        raise_.assert_called_once_with(1)
+
+
+class TestCountHeldPaperLimitOrders(unittest.TestCase):
+    """count_held_paper_limit_orders のテスト（#2287）"""
+
+    def test_counts_pending_non_us_limit(self):
+        from src.orchestration.jobs import settle_retry
+        from src.trading.brokers.base import OrderType
+
+        with patch("src.utils.db._connection._db_connection") as mock_conn:
+            con = mock_conn.return_value.__enter__.return_value
+            con.execute.return_value.fetchone.return_value = (2,)
+            self.assertEqual(settle_retry.count_held_paper_limit_orders(), 2)
+        sql = con.execute.call_args.args[0]
+        self.assertIn("status = 'pending'", sql)
+        self.assertIn("order_type <> %s", sql)
+        self.assertIn("'us'", sql)
+        self.assertEqual(con.execute.call_args.args[1], [int(OrderType.MARKET)])
+
+
 class TestSettleCompletionNotifyOnce(unittest.TestCase):
     """約定待ちがある日の完了の知らせの回数（#1047）"""
 
