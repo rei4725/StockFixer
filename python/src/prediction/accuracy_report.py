@@ -37,6 +37,8 @@ logger = get_logger(__name__)
 ACCURACY_REPORT_MODELS: tuple[str, ...] = ("production", "challenger")
 ACCURACY_REPORT_HORIZONS: tuple[int, ...] = (1,)
 WINDOW_DAYS = 28
+# 全体の daily_rank_corr と prediction_std の束ね方の印（#2219）。印の無い古い JSON は predicted_at ごと
+DAILY_RANK_CORR_BASIS = "market_day"
 TOP_MISSES_N = 10
 UNKNOWN_SECTOR = "UNKNOWN"
 # 予想の動きの大きさの内訳（by_magnitude）の分位の数
@@ -312,6 +314,7 @@ class DailyAccuracyReport:
             "date": self.report_date.isoformat(),
             "generated_at": isoformat_utc(),
             "window_days": WINDOW_DAYS,
+            "daily_rank_corr_basis": DAILY_RANK_CORR_BASIS,
             "models": self.sections,
         }
 

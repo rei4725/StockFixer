@@ -4,8 +4,17 @@ import json
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from src.market_data.symbol_master import SymbolMasterBuildResult
 from src.market_data.types import SymbolName
+
+
+@pytest.fixture(autouse=True)
+def _skip_index_strategies_stage():
+    """指数の流れの戦略のバックテストの段は test_index_strategies_stage.py で確かめる（#2227）。"""
+    with patch("src.orchestration.jobs.weekly.run_index_strategies_backtest_stage"):
+        yield
 
 
 @contextmanager

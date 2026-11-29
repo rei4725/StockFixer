@@ -13,6 +13,9 @@
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 - 4週の窓（各欄の four_week とその by_market、#2013）は別の表（build_four_week_trend）にする。
   four_week の無い古い JSON・空の窓は値を空にした行を残す
+- daily_rank_corr_basis の列（両方の表の右端、#2219）は、JSON の頭の印で、daily_rank_corr と
+  prediction_std をどう束ねたか（market_day は市場と取引日ごと、印の無い古い JSON は predicted_at
+  ごと）を表す。この2つの移動平均は束ね方ごとに分けて取り、古い値と新しい値を同じ平均に入れない
 """
 
 import glob
@@ -46,13 +49,18 @@ TREND_METRICS: tuple[str, ...] = (
 ALL_MARKETS = "ALL"
 _KEY_COLUMNS = ["date", "model", "horizon", "market"]
 _GROUP_COLUMNS = ["model", "horizon", "market"]
-_BASE_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(TREND_METRICS)
+# 束ね方の印の列（#2219）。印の無い古い JSON は predicted_at ごとに束ねた値とみなす
+BASIS_COLUMN = "daily_rank_corr_basis"
+LEGACY_BASIS = "predicted_at"
+# 束ね方で値が変わり、移動平均を束ね方ごとに分ける物差し
+BASIS_METRICS: tuple[str, ...] = ("daily_rank_corr", "prediction_std")
+_BASE_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(TREND_METRICS) + [BASIS_COLUMN]
 # 4週の窓（four_week、#2013）の表の列。鍵の無い欄（古い JSON・by_market の n_days など）は空
 FOUR_WEEK_METRICS: tuple[str, ...] = TREND_METRICS + (
     "n_days",
     "daily_direction_accuracy_mean",
 )
-_FOUR_WEEK_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(FOUR_WEEK_METRICS)
+_FOUR_WEEK_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(FOUR_WEEK_METRICS) + [BASIS_COLUMN]
 
 
 def load_accuracy_reports(accuracy_dir: str) -> list[dict]:
@@ -80,6 +88,12 @@ def _number(value: Any) -> float | None:
     return None if math.isnan(number) else number
 
 
+def _basis(report: dict) -> str:
+    """JSON の頭の束ね方の印。無い（古い）JSON は predicted_at ごとの束ね方とする。"""
+    basis = report.get(BASIS_COLUMN)
+    return basis if isinstance(basis, str) and basis else LEGACY_BASIS
+
+
 def _row(day: str, model: str, horizon: str, market: str, section: dict) -> dict:
     row: dict[str, Any] = {
         "date": day,
@@ -99,6 +113,7 @@ def _report_rows(report: dict) -> list[dict]:
     if not isinstance(models, dict):
         logger.warning("採点の JSON %s に models が無いため飛ばす", day)
         return []
+    basis = _basis(report)
     rows: list[dict] = []
     for model, by_horizon in models.items():
         if not isinstance(by_horizon, dict):
@@ -113,6 +128,8 @@ def _report_rows(report: dict) -> list[dict]:
             for market, market_section in sorted(by_market.items()):
                 if isinstance(market_section, dict):
                     rows.append(_row(day, str(model), str(horizon), str(market), market_section))
+    for row in rows:
+        row[BASIS_COLUMN] = basis
     return rows
 
 
@@ -144,6 +161,7 @@ def _four_week_report_rows(report: dict) -> list[dict]:
     if not isinstance(models, dict):
         logger.warning("採点の JSON %s に models が無いため飛ばす", day)
         return []
+    basis = _basis(report)
     rows: list[dict] = []
     for model, by_horizon in models.items():
         if not isinstance(by_horizon, dict):
@@ -163,6 +181,8 @@ def _four_week_report_rows(report: dict) -> list[dict]:
                     rows.append(
                         _four_week_row(day, str(model), str(horizon), str(market), market_window)
                     )
+    for row in rows:
+        row[BASIS_COLUMN] = basis
     return rows
 
 
@@ -187,13 +207,16 @@ def add_moving_average(df: pd.DataFrame, window: int) -> pd.DataFrame:
     """モデル・ホライズン・市場の組ごとに、日付の順の直近 window 行の平均の列を足す。
 
     列の名前は <物差し>_ma<window>。値の無い日は平均から外す（窓に値が1つも無ければ NaN）。
+    BASIS_METRICS は組をさらに束ね方の印で分け、同じ束ね方の直近 window 行で平均する（#2219）。
     """
     if window < 1:
         raise ValueError(f"window は1以上: {window}")
     out = df.sort_values(_KEY_COLUMNS, kind="stable").reset_index(drop=True)
     grouped = out.groupby(_GROUP_COLUMNS, sort=False)
+    by_basis = out.groupby(_GROUP_COLUMNS + [BASIS_COLUMN], sort=False)
     for metric in TREND_METRICS:
-        out[f"{metric}_ma{window}"] = grouped[metric].transform(
+        groups = by_basis if metric in BASIS_METRICS else grouped
+        out[f"{metric}_ma{window}"] = groups[metric].transform(
             lambda s: s.rolling(window, min_periods=1).mean()
         )
     return out
