@@ -1,0 +1,203 @@
+"""指数の流れの戦略の長い期間のバックテストの週の段と結果のファイル（#2227）。取得は差し替える。"""
+
+import json
+import math
+import os
+from contextlib import contextmanager
+from datetime import date
+from unittest.mock import MagicMock, patch
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src.backtest.index_strategies import simulate_regime_leverage
+from src.backtest.index_strategies_report import (
+    LEVERAGE_SWEEP,
+    STRATEGY_KEYS,
+    build_index_strategies_report,
+    is_report_fresh,
+    spliced_bond_returns,
+    spliced_leveraged_returns,
+)
+from src.backtest.index_strategies_stop import simulate_regime_leverage_with_stop, wilder_atr
+from src.orchestration.jobs.index_strategies_stage import run_index_strategies_backtest_stage
+
+_STAGE = "src.orchestration.jobs.index_strategies_stage"
+_TODAY = date(2026, 12, 5)
+
+
+def _ohlc(start: str, days: int, seed: int) -> pd.DataFrame:
+    index = pd.bdate_range(start, periods=days)
+    rng = np.random.default_rng(seed)
+    trend = np.linspace(0, 1.0, days) + 0.3 * np.sin(np.linspace(0, 12, days))
+    close = 100 * np.exp(trend + rng.normal(0, 0.01, days).cumsum())
+    return pd.DataFrame(
+        {"Open": close * 0.999, "High": close * 1.01, "Low": close * 0.99, "Close": close},
+        index=index,
+    )
+
+
+def _fake_fetch(ticker: str, start: str, end: str) -> pd.DataFrame:
+    if ticker == "^IRX":
+        frame = _ohlc("2000-01-03", 900, 5)
+        frame["Close"] = 4.0
+        return frame
+    starts = {"QQQ": "2000-01-03", "SPY": "2000-01-03", "TQQQ": "2001-06-01", "SHY": "2001-01-01"}
+    return _ohlc(starts[ticker], 900, sum(map(ord, ticker)))
+
+
+_STAT_KEYS = {"cagr", "max_drawdown", "max_recovery_days", "calmar"}
+
+
+def test_report_has_all_keys():
+    report = build_index_strategies_report(_fake_fetch, "1999-03-10", "2026-12-06")
+
+    assert set(report["strategies"]) == set(STRATEGY_KEYS)
+    for stats in report["strategies"].values():
+        assert set(stats) == _STAT_KEYS
+    assert report["period"]["start"] == "2000-01-03"
+    assert report["period"]["trading_days"] == 900
+    assert set(report["synthesis"]) == {"leveraged", "bond", "regime", "regime_atr_stop"}
+    assert "2001-06-01" in report["synthesis"]["leveraged"]
+    assert report["rows"]["QQQ"] == 900
+    assert [row["leverage"] for row in report["regime_leverage_sweep"]] == list(LEVERAGE_SWEEP)
+    for row in report["regime_leverage_sweep"]:
+        assert 0 <= row["max_drawdown"] <= 1
+        assert 0 <= row["atr_stop_max_drawdown"] <= 1
+        assert set(row["regime"]) == _STAT_KEYS
+        assert set(row["regime_atr_stop"]) == _STAT_KEYS
+
+
+def test_report_raises_without_qqq():
+    def fetch(ticker, start, end):
+        return pd.DataFrame() if ticker == "QQQ" else _fake_fetch(ticker, start, end)
+
+    with pytest.raises(ValueError, match="QQQ"):
+        build_index_strategies_report(fetch, "1999-03-10", "2026-12-06")
+
+
+def test_stage_writes_file(tmp_path):
+    path = run_index_strategies_backtest_stage(_TODAY, _fake_fetch, str(tmp_path))
+
+    assert path == os.path.join(str(tmp_path), "2026-12-05.json")
+    with open(path, encoding="utf-8") as f:
+        written = json.load(f)
+    assert written["as_of"] == "2026-12-05"
+    assert set(written["strategies"]) == set(STRATEGY_KEYS)
+    assert written["params"]["regime_symbol"] == "SPY"
+
+
+def test_stage_failure_warns_and_writes_nothing(tmp_path):
+    fetch = MagicMock(side_effect=RuntimeError("取得失敗"))
+    with patch(f"{_STAGE}.logger") as mock_logger:
+        assert run_index_strategies_backtest_stage(_TODAY, fetch, str(tmp_path)) is None
+
+    mock_logger.warning.assert_called_once()
+    assert os.listdir(tmp_path) == []
+
+
+def test_stage_skips_when_recent_file_exists(tmp_path):
+    (tmp_path / "2026-11-28.json").write_text("{}", encoding="utf-8")
+    fetch = MagicMock()
+
+    assert run_index_strategies_backtest_stage(_TODAY, fetch, str(tmp_path)) is None
+    fetch.assert_not_called()
+
+
+def test_stage_runs_when_file_is_old(tmp_path):
+    (tmp_path / "2026-10-31.json").write_text("{}", encoding="utf-8")
+
+    path = run_index_strategies_backtest_stage(_TODAY, _fake_fetch, str(tmp_path))
+
+    assert path is not None and path.endswith("2026-12-05.json")
+
+
+def test_freshness_boundary(tmp_path):
+    (tmp_path / "2026-11-05.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "note.txt").write_text("", encoding="utf-8")
+    assert is_report_fresh(str(tmp_path), _TODAY)  # 30日
+    assert not is_report_fresh(str(tmp_path), date(2026, 12, 6))  # 31日
+    assert not is_report_fresh(str(tmp_path / "none"), _TODAY)
+
+
+@contextmanager
+def _fake_conn():
+    con = MagicMock()
+    con.execute.return_value.fetchone.return_value = (10 * 1024 * 1024,)
+    yield con
+
+
+@patch("src.orchestration.jobs.weekly.run_symbol_master_refresh")
+@patch("src.utils.db.retention.purge_old_training_logs", return_value={})
+@patch("src.reporting.discord.discord_utils.send_db_maintenance_completion")
+@patch("src.utils.db._db_connection", side_effect=_fake_conn)
+def test_weekly_path_continues_when_fetch_fails(_conn, mock_send, _purge, _master, tmp_path):
+    from src.orchestration.scheduler import run_weekly_db_maintenance
+
+    with (
+        patch(f"{_STAGE}._fetch_daily", side_effect=RuntimeError("取得失敗")) as fetch,
+        patch("src.utils.data_path_utils.get_results_dir", return_value=str(tmp_path)),
+        patch(f"{_STAGE}.logger") as mock_logger,
+    ):
+        run_weekly_db_maintenance()  # 例外が外に出ないこと
+
+    fetch.assert_called_once()
+    mock_logger.warning.assert_called_once()
+    mock_send.assert_called_once()
+    assert not (tmp_path / "backtest" / "index_strategies").exists() or not os.listdir(
+        tmp_path / "backtest" / "index_strategies"
+    )
+
+
+def test_stop_far_away_matches_plain_regime():
+    ohlc = _ohlc("2000-01-03", 600, 1)
+
+    with_stop = simulate_regime_leverage_with_stop(ohlc, 2.0, atr_mult=1e9, annual_interest=0.03)
+    plain = simulate_regime_leverage(ohlc["Close"], 2.0, annual_interest=0.03)
+
+    pd.testing.assert_series_equal(with_stop, plain, check_names=False)
+
+
+def test_stop_exits_at_open_when_gapped_below():
+    index = pd.bdate_range("2024-01-01", periods=24)  # 月曜から。index[19] は金曜
+    close = np.array([100.0] * 19 + [110, 111, 112, 113, 114])
+    ohlc = pd.DataFrame(
+        {"Open": close, "High": close + 1, "Low": close - 1, "Close": close}, index=index
+    )
+    ohlc.loc[index[21], ["Open", "Low"]] = [90.0, 89.0]  # 入った後の火曜に線の下で寄る
+
+    equity = simulate_regime_leverage_with_stop(ohlc, 1.0, atr_mult=1.0, ma_window=2)
+
+    # 金曜（index[19]）の終値110で入る（線は 110−ATR14 の約107.4）。月曜は111、火曜は寄り90で出る
+    assert math.isclose(equity.iloc[19], 1.0)
+    assert math.isclose(equity.iloc[20], 111 / 110)
+    assert math.isclose(equity.iloc[21], 90 / 110)
+    assert math.isclose(equity.iloc[23], equity.iloc[21])
+
+
+def test_wilder_atr_seed_and_smoothing():
+    index = pd.bdate_range("2024-01-01", periods=16)
+    ohlc = pd.DataFrame({"High": 2.0, "Low": 0.0, "Close": 1.0, "Open": 1.0}, index=index)
+    atr = wilder_atr(ohlc)
+    assert atr.iloc[:13].isna().all()
+    assert atr.iloc[13] == pytest.approx(2.0)
+    assert atr.iloc[15] == pytest.approx(2.0)
+
+
+def test_splices_use_real_series_after_first_day():
+    index = pd.bdate_range("2024-01-01", periods=4)
+    qqq = pd.Series([100.0, 101.0, 102.0, 103.0], index=index)
+    tqqq = pd.Series([10.0, 11.0, 11.0], index=index[1:])
+    lev = spliced_leveraged_returns(qqq, tqqq)
+    assert lev.iloc[1] == pytest.approx(0.03 - 0.0095 / 252)  # TQQQ の初日は合成
+    assert lev.iloc[2] == pytest.approx(0.1)
+    assert lev.iloc[3] == pytest.approx(0.0)
+
+    irx = pd.Series(5.04, index=index)
+    shy = pd.Series([80.0, 88.0], index=index[2:])
+    bond = spliced_bond_returns(pd.DatetimeIndex(index), shy, irx)
+    assert bond.iloc[0] == 0.0
+    assert bond.iloc[1] == pytest.approx(5.04 / 100 / 252)
+    assert bond.iloc[2] == pytest.approx(5.04 / 100 / 252)
+    assert bond.iloc[3] == pytest.approx(0.1)

@@ -1,0 +1,233 @@
+"""指数の流れの2つの戦略の長い期間のバックテストを、結果のファイルにまとめる（#2227）。
+
+値動きの取得は引数の関数で受け取り（本番は週の段が yfinance の取得を渡す）、計算は
+index_strategies と index_strategies_stop の関数を使う。発注・予想・学習の道からは呼ばれない。
+
+- TQQQ が出る前の日は QQQ の騰落×3−年の費用で合成し、出た後は TQQQ の騰落を使う
+- 短期債（SHY）が出る前の日は、前の日の ^IRX（年率の%）÷100÷252 を日々の利回りにする
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import os
+import re
+from dataclasses import asdict, dataclass
+from datetime import date
+from typing import Any, Callable, Optional
+
+import pandas as pd
+
+from src.backtest.index_strategies import (
+    TRADING_DAYS_PER_YEAR,
+    DrawdownStats,
+    buy_and_hold,
+    drawdown_stats,
+    simulate_allocation,
+    simulate_regime_leverage,
+    synthetic_leveraged_returns,
+)
+from src.backtest.index_strategies_stop import simulate_regime_leverage_with_stop
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+# 取得の関数: (ticker, start, end) を受け取り、Open・High・Low・Close の列を持つ日次の表を返す
+FetchFn = Callable[[str, str, str], pd.DataFrame]
+
+HISTORY_START = "1999-03-10"
+TICKERS = ("QQQ", "SPY", "TQQQ", "SHY", "^IRX")
+TQQQ_PROXY_ANNUAL_COST = 0.0095
+LEVERAGE_SWEEP = (1.0, 1.5, 2.0, 3.0)
+FRESH_DAYS = 30
+STRATEGY_KEYS = (
+    "allocation",
+    "regime",
+    "regime_atr_stop",
+    "buy_and_hold_qqq",
+    "buy_and_hold_spy",
+)
+_FILE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
+
+
+@dataclass(frozen=True)
+class IndexStrategyParams:
+    """計算の値。本番の値（config/settings.py）は週の段が渡す。"""
+
+    lev_ratio: float = 0.8
+    rebalance_days: int = 2 * TRADING_DAYS_PER_YEAR
+    regime_symbol: str = "SPY"
+    regime_leverage: float = 2.0
+    atr_mult: float = 3.0
+    annual_interest: float = 0.03
+
+
+def _stats_dict(stats: DrawdownStats) -> dict[str, Any]:
+    """成績を JSON に書ける形にする（落ち込みが無いときの Calmar の無限大は None）。"""
+    out = asdict(stats)
+    if not math.isfinite(out["calmar"]):
+        out["calmar"] = None
+    return out
+
+
+def _ohlc(frame: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """取れた表を日の順にし、終値の無い行を除く。取れなかったら空の表を返す。"""
+    if frame is None or frame.empty or "Close" not in frame.columns:
+        return pd.DataFrame(columns=["Open", "High", "Low", "Close"])
+    frame = frame.dropna(subset=["Close"]).sort_index()
+    frame.index = pd.DatetimeIndex(frame.index)
+    return frame
+
+
+def spliced_leveraged_returns(qqq_close: pd.Series, tqqq_close: pd.Series) -> pd.Series:
+    """QQQ の日の並びで、TQQQ が出る前は QQQ×3−費用の合成、出た次の日からは TQQQ の騰落を返す。"""
+    synthetic = synthetic_leveraged_returns(qqq_close.pct_change(), 3.0, TQQQ_PROXY_ANNUAL_COST)
+    if tqqq_close.empty:
+        return synthetic.fillna(0.0)
+    actual = tqqq_close.pct_change().reindex(qqq_close.index)
+    use_actual = (qqq_close.index > tqqq_close.index[0]) & actual.notna().to_numpy()
+    return synthetic.where(~use_actual, actual).fillna(0.0)
+
+
+def spliced_bond_returns(
+    index: pd.DatetimeIndex, shy_close: pd.Series, irx_close: pd.Series
+) -> pd.Series:
+    """SHY が出る前は前の日の ^IRX からの日々の利回り、出た次の日からは SHY の騰落を返す。"""
+    from_irx = (irx_close / 100 / TRADING_DAYS_PER_YEAR).reindex(index).ffill().shift(1)
+    if shy_close.empty:
+        return from_irx.fillna(0.0)
+    actual = shy_close.pct_change().reindex(index)
+    use_actual = (index > shy_close.index[0]) & actual.notna().to_numpy()
+    return from_irx.where(~use_actual, actual).fillna(0.0)
+
+
+def _first_date(frame: pd.DataFrame) -> Optional[str]:
+    return frame.index[0].date().isoformat() if not frame.empty else None
+
+
+def build_index_strategies_report(
+    fetch: FetchFn,
+    start: str,
+    end: str,
+    params: IndexStrategyParams = IndexStrategyParams(),
+) -> dict[str, Any]:
+    """値動きを取り、戦略ごとの年率・最大の落ち込み・戻るまでの日数・Calmar をまとめて返す。
+
+    Raises:
+        ValueError: QQQ・SPY・レジームの銘柄の値動きが取れないか、重なる日が2日未満のとき
+    """
+    tickers = TICKERS + (() if params.regime_symbol in TICKERS else (params.regime_symbol,))
+    frames = {ticker: _ohlc(fetch(ticker, start, end)) for ticker in tickers}
+    for required in ("QQQ", "SPY", params.regime_symbol):
+        if frames[required].empty:
+            raise ValueError(f"{required} の値動きが取れない")
+    index = frames["QQQ"].index.intersection(frames["SPY"].index)
+    index = index.intersection(frames[params.regime_symbol].index)
+    if len(index) < 2:
+        raise ValueError(f"QQQ と SPY の重なる日が足りない（{len(index)} 日）")
+
+    qqq = frames["QQQ"]["Close"].reindex(index)
+    spy = frames["SPY"]["Close"].reindex(index)
+    regime_ohlc = frames[params.regime_symbol].reindex(index)
+    lev_returns = spliced_leveraged_returns(qqq, frames["TQQQ"]["Close"])
+    bond_returns = spliced_bond_returns(index, frames["SHY"]["Close"], frames["^IRX"]["Close"])
+
+    def regime(leverage: float) -> DrawdownStats:
+        return drawdown_stats(
+            simulate_regime_leverage(regime_ohlc["Close"], leverage, params.annual_interest)
+        )
+
+    def regime_stop(leverage: float) -> DrawdownStats:
+        return drawdown_stats(
+            simulate_regime_leverage_with_stop(
+                regime_ohlc, leverage, params.atr_mult, params.annual_interest
+            )
+        )
+
+    strategies = {
+        "allocation": drawdown_stats(
+            simulate_allocation(lev_returns, bond_returns, params.lev_ratio, params.rebalance_days)
+        ),
+        "regime": regime(params.regime_leverage),
+        "regime_atr_stop": regime_stop(params.regime_leverage),
+        "buy_and_hold_qqq": drawdown_stats(buy_and_hold(qqq)),
+        "buy_and_hold_spy": drawdown_stats(buy_and_hold(spy)),
+    }
+    sweep = []
+    for leverage in LEVERAGE_SWEEP:
+        plain = regime(leverage)
+        stopped = regime_stop(leverage)
+        sweep.append(
+            {
+                "leverage": leverage,
+                "max_drawdown": plain.max_drawdown,
+                "atr_stop_max_drawdown": stopped.max_drawdown,
+                "regime": _stats_dict(plain),
+                "regime_atr_stop": _stats_dict(stopped),
+            }
+        )
+    return {
+        "period": {
+            "requested_start": start,
+            "requested_end": end,
+            "start": index[0].date().isoformat(),
+            "end": index[-1].date().isoformat(),
+            "trading_days": len(index),
+        },
+        "rows": {ticker: len(frame) for ticker, frame in frames.items()},
+        "synthesis": {
+            "leveraged": (
+                f"TQQQ の初日（{_first_date(frames['TQQQ'])}）までは QQQ の日次の騰落×3−"
+                f"年{TQQQ_PROXY_ANNUAL_COST:.2%}、その後は TQQQ の騰落"
+            ),
+            "bond": (
+                f"SHY の初日（{_first_date(frames['SHY'])}）までは前の日の ^IRX÷100÷"
+                f"{TRADING_DAYS_PER_YEAR}、その後は SHY の騰落"
+            ),
+            "regime": (
+                f"{params.regime_symbol} の週の最後の終値と200日線で決め、次の営業日から持つ。"
+                f"借りた分に年{params.annual_interest:.2%}の金利"
+            ),
+            "regime_atr_stop": (
+                f"regime に、入る日の終値−{params.atr_mult}×ATR14 の初期損切りを足す"
+                "（寄りが線より下なら始値で出る）"
+            ),
+        },
+        "params": asdict(params),
+        "strategies": {key: _stats_dict(strategies[key]) for key in STRATEGY_KEYS},
+        "regime_leverage_sweep": sweep,
+    }
+
+
+def latest_report_date(output_dir: str) -> Optional[date]:
+    """output_dir の YYYY-MM-DD.json のうち、いちばん新しい日付を返す（無ければ None）。"""
+    if not os.path.isdir(output_dir):
+        return None
+    dates = []
+    for name in os.listdir(output_dir):
+        match = _FILE_NAME.match(name)
+        if match:
+            try:
+                dates.append(date.fromisoformat(match.group(1)))
+            except ValueError:
+                logger.warning("結果のファイルの名前の日付が読めない: %s", name)
+    return max(dates) if dates else None
+
+
+def is_report_fresh(output_dir: str, today: date, fresh_days: int = FRESH_DAYS) -> bool:
+    """いちばん新しいファイルが fresh_days 日以内なら True（流し直さない）。"""
+    latest = latest_report_date(output_dir)
+    return latest is not None and (today - latest).days <= fresh_days
+
+
+def write_index_strategies_report(report: dict[str, Any], as_of: date, output_dir: str) -> str:
+    """結果を output_dir/YYYY-MM-DD.json に書き、そのパスを返す。"""
+    os.makedirs(output_dir, exist_ok=True)
+    path = os.path.join(output_dir, f"{as_of.isoformat()}.json")
+    temporary = f"{path}.tmp"
+    with open(temporary, "w", encoding="utf-8") as f:
+        json.dump({"as_of": as_of.isoformat(), **report}, f, ensure_ascii=False, indent=2)
+    os.replace(temporary, path)
+    logger.info("指数の流れの戦略の長い期間のバックテストを書いた: %s", path)
+    return path

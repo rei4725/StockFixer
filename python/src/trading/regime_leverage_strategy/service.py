@@ -163,6 +163,13 @@ def decide_weekly_entry(
     notional_target_usd = (cash_jpy / usdjpy_rate) * REGIME_LEVERAGE_RATIO
     shares = float(int(notional_target_usd // entry_price_usd))
     if shares <= 0:
+        # レジームが下の回と同じ weekly_noop を返すため、株数0の道に入ったことをログで分ける(#2220)
+        logger.info(
+            "レジームレバレッジ戦略(週次): 株数が0のため建てません"
+            "(notional_target_usd=%.4f, entry_price_usd=%.4f)",
+            notional_target_usd,
+            entry_price_usd,
+        )
         return _cash_preserved_noop(cash_jpy, week_close_usd, usdjpy_rate)
 
     commission_jpy = _calc_commission_usd(entry_price_usd * shares) * usdjpy_rate
@@ -340,6 +347,25 @@ def _load_latest_usdjpy(market_data_port: MarketDataPort) -> float:
     return usdjpy_rate
 
 
+def _log_weekly_material(
+    week_close_usd: float, ma200_usd: float, atr14_usd: float, cash_jpy: Optional[float]
+) -> None:
+    """週次の判定の材料を INFO の1行で出す。cash_jpy が None なら保有中の回(#2220)。
+
+    建てなかった週に、終値が線からどれだけ離れていたかと現金を後から読み返せるようにする。
+    """
+    logger.info(
+        "レジームレバレッジ戦略(週次): 判定の材料(week_close_usd=%.4f, ma200_usd=%.4f,"
+        " atr14_usd=%.4f, distance_from_ma200=%.4f, held=%s, cash_jpy=%s)",
+        week_close_usd,
+        ma200_usd,
+        atr14_usd,
+        week_close_usd / ma200_usd - 1,
+        cash_jpy is None,
+        f"{cash_jpy:.0f}" if cash_jpy is not None else None,
+    )
+
+
 def run_regime_leverage_weekly_check(
     market_data_port: MarketDataPort,
 ) -> RegimeLeverageDecision:
@@ -398,10 +424,12 @@ def run_regime_leverage_weekly_check(
         cash_jpy = (
             snapshot.equity_now_jpy if snapshot is not None else REGIME_LEVERAGE_INITIAL_CAPITAL_JPY
         )
+        _log_weekly_material(week_close_usd, ma200_usd, atr14_usd, cash_jpy)
         decision = decide_weekly_entry(
             cash_jpy, week_close_usd, ma200_usd, atr14_usd, usdjpy_rate, now
         )
     else:
+        _log_weekly_material(week_close_usd, ma200_usd, atr14_usd, None)
         decision = decide_weekly_exit(snapshot, week_close_usd, ma200_usd, usdjpy_rate, now)
 
     insert_snapshot(decision)
