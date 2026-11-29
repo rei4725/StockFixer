@@ -149,6 +149,8 @@ class RuleGateRecord:
     correlation_gate_allowed: Optional[bool] = None
     correlation_gate_reason: Optional[str] = None
     enc: Optional[float] = None
+    # 相関ゲートの平均相関（#2241）。相関ゲートを評価しなかった日は None
+    avg_correlation: Optional[float] = None
     new_buy_step_error: Optional[str] = None
     skip_reasons: dict[str, int] = field(default_factory=dict)
     buy_orders: int = 0
