@@ -287,7 +287,6 @@ def predict_with_unified_model(
     market: str,
     symbol: str,
     model_types: List[str] = None,
-    lookback_days: int = 90,
     horizon: int = 1,
     on_stale: Optional[Callable[[str, str], None]] = None,
     base_price: Optional[float] = None,
@@ -299,7 +298,6 @@ def predict_with_unified_model(
         market: 市場名
         symbol: 銘柄コード
         model_types: 使用するモデル名のリスト
-        lookback_days: データ取得日数（未使用、互換性のため残す）
         horizon: 予測ホライズン（営業日）。1=翌日, 3=3日後, 5=5日後, 10=10日後。
         on_stale: 特徴量が古いため予想を出さなかったときに (market, symbol) で呼ぶ
         base_price: 特徴量の最後の行の日の終値。夜間の道の一致の検査だけが渡す（#1675）。
