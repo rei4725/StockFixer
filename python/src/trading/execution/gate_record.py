@@ -38,6 +38,7 @@ _GATE_KEYS = (
     "correlation_blocked",
     "enc",
     "avg_correlation",
+    "correlation_n_symbols",  # ENC を数えた銘柄の数（#2261。16:30 の #2262 と同じ鍵）
     "stale_prediction_reason",
     "params_unreadable_reason",
     "threshold_scale",
