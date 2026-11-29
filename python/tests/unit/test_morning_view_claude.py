@@ -6,7 +6,7 @@ from datetime import date
 from src.market_data.morning_quotes import CloseQuote
 from src.orchestration.jobs import morning_view_job
 from src.reporting.morning_view import IndexMove
-from src.reporting.morning_view_claude import ask_claude_view, parse_stream
+from src.reporting.morning_view_claude import ask_claude_view, parse_stream, parse_view
 
 TOOL_URL = "https://news.example.com/a"
 FAKE_URL = "https://made-up.example.com/b"
@@ -71,6 +71,57 @@ def test_ask_returns_none_when_cli_fails():
     assert ask_claude_view(MOVES, run=boom) is None
     assert ask_claude_view(MOVES, run=lambda p: _stream("x", is_error=True)) is None
     assert ask_claude_view(MOVES, run=lambda p: _stream("not json")) is None
+
+
+def test_parse_view_strips_code_fence():
+    plain = _result_json({"^GSPC": "up"})
+    fenced = f"```json\n{plain}\n```"
+    expected = parse_view(plain, {TOOL_URL})
+    assert expected is not None
+    assert parse_view(fenced, {TOOL_URL}) == expected
+
+
+def test_parse_view_returns_none_for_non_dict_json():
+    assert parse_view("[1, 2]", {TOOL_URL}) is None
+    assert parse_view("42", {TOOL_URL}) is None
+
+
+def test_parse_view_skips_non_dict_news_items():
+    text = json.dumps(
+        {
+            "view": "up",
+            "news": ["文字列", 3, {"title": "本物", "direction": "up", "url": TOOL_URL}],
+        },
+        ensure_ascii=False,
+    )
+    view = parse_view(text, {TOOL_URL})
+    assert view is not None
+    assert [(n.title, n.url) for n in view.news] == [("本物", TOOL_URL)]
+
+
+def test_parse_stream_takes_urls_from_tool_use_result_key():
+    other = "https://news.example.com/only-in-tool-use-result"
+    events = [
+        {"type": "user", "tool_use_result": {"results": [{"url": other}]}},
+        {"type": "result", "is_error": False, "result": "x"},
+    ]
+    text, urls = parse_stream([json.dumps(e) for e in events])
+    assert text == "x"
+    assert urls == {other}
+
+
+def test_trailing_dot_url_matches_without_dot():
+    url = "https://news.example.com/c"
+    events = [
+        {"type": "user", "tool_use_result": f"記事は {url}. を見よ"},
+        {"type": "result", "is_error": False, "result": "x"},
+    ]
+    _, urls = parse_stream([json.dumps(e, ensure_ascii=False) for e in events])
+    assert urls == {url}
+    text = json.dumps({"news": [{"title": "t", "direction": "up", "url": url}]})
+    view = parse_view(text, urls)
+    assert view is not None
+    assert [n.url for n in view.news] == [url]
 
 
 def _quotes() -> list[CloseQuote]:
