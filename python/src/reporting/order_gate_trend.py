@@ -15,6 +15,8 @@
   理由の列 reason_code は 8:50 の reason_code と 16:30 の risk_gate_reason_code をそろえ、
   stale_prediction_reason は有無にする。片方の道にしか無い鍵は他方の行で欠け。
   これらの列は足す前の列の並びを変えないよう、表の右端に置く
+- 連続損失の数と上限（consecutive_losses・consecutive_loss_limit）は、どれかの記録に片方でも
+  鍵があるときだけ、2つそろえてゲートの列のさらに右に置く（#2240）。鍵の無い記録・null は欠け
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -80,6 +82,11 @@ _GATE_COLUMNS = (
     + list(GATE_COUNT_COLUMNS)
     + list(GATE_FLAG_COLUMNS)
     + [REASON_CODE_COLUMN, STALE_COLUMN]
+)
+# 連続損失の数と上限の列（#2240）。どれかの記録に鍵があるときだけ、表の右端に置く
+CONSECUTIVE_COLUMNS: tuple[str, ...] = (
+    "consecutive_losses",
+    "consecutive_loss_limit",
 )
 SKIP_PREFIX = "skip_"
 _KEY_COLUMNS = ["date", "route"]
@@ -205,8 +212,16 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
         for key in reason_keys:
             row[SKIP_PREFIX + key] = pd.NA if reasons is None else reasons.get(key, 0)
         row.update(gate)
-    columns = _BASE_COLUMNS + [SKIP_PREFIX + k for k in reason_keys] + _GATE_COLUMNS
+    has_consecutive = any(key in r for r in records for key in CONSECUTIVE_COLUMNS)
+    consecutive = list(CONSECUTIVE_COLUMNS) if has_consecutive else []
+    if consecutive:
+        for row, record in zip(rows, records):
+            for key in consecutive:
+                row[key] = _count(record.get(key))
+    columns = _BASE_COLUMNS + [SKIP_PREFIX + k for k in reason_keys] + _GATE_COLUMNS + consecutive
     df = pd.DataFrame(rows, columns=columns)
+    for column in consecutive:
+        df[column] = df[column].astype("Int64")
     for column in list(COUNT_COLUMNS + HELD_COLUMNS) + [SKIP_PREFIX + k for k in reason_keys]:
         df[column] = df[column].astype("Int64")
     for column in FLAG_COLUMNS + ERROR_COLUMNS:
