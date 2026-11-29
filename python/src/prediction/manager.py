@@ -34,9 +34,20 @@ def _get_git_sha() -> str:
             text=True,
             timeout=5,
         )
-        return result.stdout.strip() if result.returncode == 0 else ""
-    except Exception:
+    except Exception as e:
+        # 学習のたびに出るので INFO に留め、1行に収めるため exc_info は付けない
+        logger.info("git_sha を取得できない: %s: %s", type(e).__name__, e)
         return ""
+    if result.returncode != 0:
+        stderr_lines = (result.stderr or "").strip().splitlines()
+        stderr_head = stderr_lines[0][:200] if stderr_lines else ""
+        logger.info(
+            "git_sha を取得できない: returncode=%s stderr=%s",
+            result.returncode,
+            stderr_head,
+        )
+        return ""
+    return result.stdout.strip()
 
 
 class ModelManager:
