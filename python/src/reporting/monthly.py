@@ -27,7 +27,8 @@ from src.reporting.kpi import (
     window_start_jst,
 )
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
-from src.reporting.types import MonthlyReportSummary
+from src.reporting.monthly_wf_market import wf_market_lines
+from src.reporting.types import MonthlyReportSummary, WfMarketKPI
 from src.utils.data_path_utils import get_results_dir
 from src.utils.logger import get_logger
 from src.utils.wf_summary import load_latest_wf_summary
@@ -67,6 +68,22 @@ def _count_success_symbols(df: pd.DataFrame) -> Optional[int]:
     keys = [c for c in ("market", "symbol") if c in ok.columns]
     count = len(ok.drop_duplicates(subset=keys)) if keys else len(ok)
     return count or None
+
+
+def _wf_by_market(df: pd.DataFrame) -> Optional[list[WfMarketKPI]]:
+    """市場ごとの銘柄数と平均を、KPI サマリーと同じ数え方で返す（market の列なしは None）。"""
+    if "market" not in df.columns:
+        return None
+    return [
+        WfMarketKPI(
+            market=str(market),
+            symbol_count=_count_success_symbols(group),
+            net_return=_mean_metric(group, "total_return"),
+            max_drawdown=_mean_metric(group, "max_drawdown"),
+            sharpe_ratio=_mean_metric(group, "sharpe_ratio"),
+        )
+        for market, group in df.groupby("market", sort=True)
+    ]
 
 
 def _load_window_accuracy(analytics: AnalyticsQuery, days: int = _REPORT_DAYS) -> pd.DataFrame:
@@ -143,12 +160,14 @@ def run_monthly_report(
     max_drawdown: Optional[float] = None
     sharpe_ratio: Optional[float] = None
     symbol_count: Optional[int] = None
+    wf_by_market: Optional[list[WfMarketKPI]] = []
 
     if wf_df is not None and not wf_df.empty:
         net_return = _mean_metric(wf_df, "total_return")
         max_drawdown = _mean_metric(wf_df, "max_drawdown")
         sharpe_ratio = _mean_metric(wf_df, "sharpe_ratio")
         symbol_count = _count_success_symbols(wf_df)
+        wf_by_market = _wf_by_market(wf_df)
 
     # ---- 補助KPI ----
     kpi = _load_monthly_kpis(analytics)
@@ -165,6 +184,7 @@ def run_monthly_report(
         avg_slippage=avg_slippage,
         wf_snapshot_file=wf_file,
         symbol_count=symbol_count,
+        wf_by_market=wf_by_market,
     )
     logger.info(
         f"月次レポート生成: {target_month} "
@@ -270,6 +290,7 @@ def save_monthly_report_to_file(
         f"| 集計銘柄数 | {summary.symbol_count or 'N/A'} |",
         f"| WF スナップショット | {summary.wf_snapshot_file or 'N/A'} |",
         "",
+        *wf_market_lines(summary.wf_by_market),
         *market_baseline_lines(accuracy_df, baseline_fn),
         *weekly_lines,
         "## paper/real 乖離（直近30日）",

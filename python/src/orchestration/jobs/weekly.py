@@ -11,7 +11,6 @@ from src.orchestration.jobs.scoring_stage import weekly_rule_scoring_stage
 from src.orchestration.jobs.symbol_master_job import run_symbol_master_refresh
 from src.orchestration.jobs.unavailable_gates import raise_if_optimization_mostly_failed
 from src.orchestration.jobs.weekly_training import (  # noqa: F401  re-export（#1295）
-    _challengers_trained_this_week,
     run_weekly_training,
 )
 from src.orchestration.scheduler_cap_notice import OPTIMIZATION_SKIP_DAYS
