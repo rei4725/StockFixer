@@ -48,6 +48,25 @@ def _evaluate_entry_gate(
     return gate_status, None
 
 
+def _stopped_buy_key(
+    stats: OrderExecutionStats, risk_allowed: bool, entry_error: Exception | None
+) -> str:
+    """新規買いを止めた朝の skip_reasons の鍵（16:30 の rule_execution とそろえる、#2248）。
+
+    手順の失敗は new_buy_step_error、リスクのゲートは risk_gate、params が読めない朝は
+    params_unreadable、予測が古い朝は stale_predictions、残りは相関ゲートの correlation_gate。
+    """
+    if entry_error is not None:
+        return "new_buy_step_error"
+    if not risk_allowed:
+        return "risk_gate"
+    if stats.get("params_unreadable_reason"):
+        return "params_unreadable"
+    if stats.get("stale_prediction_reason"):
+        return "stale_predictions"
+    return "correlation_gate"
+
+
 def _block_entries(
     gate_status: TradingGateStatus,
 ) -> tuple[TradingGateStatus, CorrelationGateResult]:
