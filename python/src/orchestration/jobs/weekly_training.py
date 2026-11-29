@@ -3,6 +3,7 @@
 weekly.py から分けた（#1295）。weekly.py から re-export している。
 """
 
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from src.orchestration.job_errors import LockWaitExpiredJobError
@@ -105,6 +106,61 @@ def _record_no_comparison(record: dict, result: dict) -> None:
         )
 
 
+def _parse_utc(value) -> Optional[datetime]:
+    """ISO 形式の時刻を UTC の datetime にする。読めなければ None を返す。"""
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _window_emptied_by_production_change(result: dict) -> bool:
+    """production が challenger の学習より後に変わり、窓が0日になった週なら True（#2229）。"""
+    trained_at = _parse_utc(result.get("challenger_trained_at"))
+    changed_at = _parse_utc(result.get("production_changed_at"))
+    if trained_at is None or changed_at is None:
+        return False
+    return changed_at > trained_at and result.get("window_days") == 0
+
+
+def _retrain_skipped_last_week() -> bool:
+    """先週の記録が、入れ替えのために学び直しを飛ばした週なら True（#2229）。"""
+    try:
+        from src.prediction.shadow_record import load_weekly_shadow_record
+
+        last = load_weekly_shadow_record(now=datetime.now(timezone.utc) - timedelta(days=7))
+    except Exception as e:
+        _handle_stage_error(PipelineStage.NON_CRITICAL, "先週の影の比べの記録の読み込み", e)
+        return False
+    if last is None:
+        return False
+    return last.get("gate_skipped_reason") == "production_changed" and bool(
+        last.get("retrain_skipped")
+    )
+
+
+def _record_production_changed(record: dict, result: dict) -> None:
+    """入れ替えで窓が空の週を production_changed と記録し、学び直しを飛ばすかを決める（#2229）。
+
+    飛ばすのは続けて1週まで。先週も飛ばしていれば、challenger が古くなりすぎないよう学び直す。
+    """
+    skip = not _retrain_skipped_last_week()
+    record["gate_skipped_reason"] = "production_changed"
+    record["retrain_skipped"] = skip
+    logger.warning(
+        "[2/4] challenger の学習より後に production が変わり影の比べの窓が空になった"
+        " challenger_trained_at=%s production_changed_at=%s 学び直しを飛ばす=%s",
+        result.get("challenger_trained_at"),
+        result.get("production_changed_at"),
+        skip,
+    )
+
+
 def run_weekly_training():
     """
     週次実行: Shadow 評価 → 昇格ゲート → Challenger 再学習 → 精度チェック → Discord通知
@@ -158,6 +214,8 @@ def _run_weekly_training_locked():
     1・2 の失敗は Discord へ1回知らせて 4 へ進む（勝った challenger が知られずに
     再学習で上書きされないようにする。#1295）。指標が欠けて比べられなかった週は負けと記録せず、
     challenger のファイルが在れば1回知らせて 4 へ進む（#1589）。
+    challenger の学習より後に production が変わって窓が空の週は production_changed と記録し、
+    知らせず 4 を飛ばす。飛ばすのは続けて1週までで、2週目は学び直す（#2229）。
     """
     logger.info("=== 週次モデル学習開始 ===")
 
@@ -265,7 +323,9 @@ def _run_weekly_training_locked():
         record["gate_skipped_reason"] = "challenger_constant"
     elif shadow_results and _shadow_metrics_missing(shadow_results[0][2]):
         earlier = _earlier_compared_record(fresh_challengers)
-        if earlier is None:
+        if earlier is None and _window_emptied_by_production_change(shadow_results[0][2]):
+            _record_production_changed(record, shadow_results[0][2])
+        elif earlier is None:
             _record_no_comparison(record, shadow_results[0][2])
         else:
             # やり直しの空の窓で、前の回の比べ・昇格ゲート・昇格の事実を消さない（#1798）
@@ -289,10 +349,17 @@ def _run_weekly_training_locked():
     _save_shadow_record(record)
 
     # 4. Challenger 再学習（CRITICAL: 失敗時はパイプライン停止）
-    logger.info("[4/4] Challenger 再学習開始")
-    for model_type, challenger_name in zip(
-        ["XGBoostModel", "LightGBMModel"], _UNIFIED_CHALLENGER_NAMES
-    ):
+    # 入れ替えで窓が空の週は、今の challenger のまま新しい production と比べ続ける（#2229）
+    if record.get("retrain_skipped"):
+        logger.warning(
+            "[4/4] Challenger 再学習を飛ばす: 入れ替えで影の比べの窓が空のため今の challenger を"
+            "来週まで残す（続けて1週まで）"
+        )
+        retrain_pairs: list[tuple[str, str]] = []
+    else:
+        logger.info("[4/4] Challenger 再学習開始")
+        retrain_pairs = list(zip(["XGBoostModel", "LightGBMModel"], _UNIFIED_CHALLENGER_NAMES))
+    for model_type, challenger_name in retrain_pairs:
         try:
             logger.info("Challenger 学習開始: %s", challenger_name)
             train_unified_model(model_type=model_type, model_name=challenger_name)
