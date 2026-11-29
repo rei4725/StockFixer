@@ -28,6 +28,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -53,7 +54,7 @@ _KEY_COLUMNS = ["date", "model", "horizon", "market"]
 _GROUP_COLUMNS = ["model", "horizon", "market"]
 # 束ね方の印の列（#2219）。印の無い古い JSON は predicted_at ごとに束ねた値とみなす
 BASIS_COLUMN = "daily_rank_corr_basis"
-LEGACY_BASIS = "predicted_at"
+LEGACY_BASIS = LEGACY_DAILY_RANK_CORR_BASIS
 # 束ね方で値が変わり、移動平均を束ね方ごとに分ける物差し
 BASIS_METRICS: tuple[str, ...] = ("daily_rank_corr", "prediction_std")
 # 各欄の版の境の列（#2257）。鍵の無い古い JSON・None は空の文字列にし、空どうしは1つの組にする

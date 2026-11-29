@@ -172,3 +172,21 @@ def test_markdown_and_csv(promotion_dir):
     assert len(csv_lines) == 4
     assert csv_lines[0].startswith("file,evaluated_at,shadow_model,current_model,eligible")
     assert "null" in csv_lines[-1]
+
+
+def test_basis_column_old_and_new_weeks(tmp_path):
+    # 印の無い古い週は predicted_at ごと、印のある新しい週は JSON の印（#2247）
+    _write(
+        tmp_path,
+        "20261116_030000_promotion_result.json",
+        _result("2026-11-16T03:00:00", True, _criteria()),
+    )
+    new = _result("2026-11-23T03:00:00", True, _criteria())
+    new["daily_rank_corr_basis"] = "market_day"
+    _write(tmp_path, "20261123_030000_promotion_result.json", new)
+    df = load_promotion_gate_trend(str(tmp_path))
+    assert df.columns[-1] == "daily_rank_corr_basis"
+    assert list(df["daily_rank_corr_basis"]) == ["predicted_at", "market_day"]
+    assert "daily_rank_corr_basis" in format_promotion_gate_markdown(df).splitlines()[0]
+    header = format_promotion_gate_csv(df).strip().splitlines()[0]
+    assert header.endswith("prediction_spread_fail_streak,daily_rank_corr_basis")
