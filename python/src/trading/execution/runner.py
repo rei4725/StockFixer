@@ -171,6 +171,7 @@ def run_order_steps(
             "correlation_blocked": not corr_gate.is_allowed,
             "enc": corr_gate.enc,
             "avg_correlation": corr_gate.avg_correlation,
+            "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）
             "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
         }
     )
