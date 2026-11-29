@@ -153,6 +153,8 @@ class RuleGateRecord:
     enc: Optional[float] = None
     # 相関ゲートの平均相関（#2241）。相関ゲートを評価しなかった日は None
     avg_correlation: Optional[float] = None
+    # 相関ゲートが ENC を数えた銘柄の数（#2262）。相関ゲートを評価しなかった日は None
+    correlation_n_symbols: Optional[int] = None
     new_buy_step_error: Optional[str] = None
     skip_reasons: dict[str, int] = field(default_factory=dict)
     buy_orders: int = 0
