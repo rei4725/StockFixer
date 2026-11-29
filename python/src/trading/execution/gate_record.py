@@ -124,6 +124,8 @@ class RuleGateRecord:
     """16:30 のルールの道で新規買いを止めた判定（#1514）。
 
     risk_gate_allowed・correlation_gate_allowed は判定しなかったとき None。
+    daily_loss・daily_loss_limit・consecutive_losses・consecutive_loss_limit はリスクゲートの
+    日次損失と上限・連続損失の数と上限で、ゲートを判定しなかったとき None（#2221）。
     skip_reasons は skipped に数えた銘柄の理由ごとの数で、シグナルの無い銘柄は no_signal に分ける。
     株数0の新規買いは理由で分ける（#1748）。zero_qty_budget_cap は calc_position_size が
     0 でない株数を出したのに 1銘柄の予算の上限（initial_budget_per_trade）で 0 になったもの。
@@ -140,6 +142,10 @@ class RuleGateRecord:
     risk_gate_allowed: Optional[bool] = None
     risk_gate_reason: Optional[str] = None
     risk_gate_reason_code: Optional[str] = None
+    daily_loss: Optional[float] = None
+    daily_loss_limit: Optional[float] = None
+    consecutive_losses: Optional[int] = None
+    consecutive_loss_limit: Optional[int] = None
     correlation_gate_allowed: Optional[bool] = None
     correlation_gate_reason: Optional[str] = None
     enc: Optional[float] = None
