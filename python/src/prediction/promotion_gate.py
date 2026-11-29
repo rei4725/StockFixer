@@ -46,7 +46,7 @@ from src.prediction.challenger_window import (
 )
 from src.prediction.constant_prediction import CONSTANT_PREDICTION_STD, is_constant_prediction
 from src.prediction.db import load_prediction_accuracy
-from src.prediction.shadow_evaluation import DEFAULT_EVALUATION_DAYS
+from src.prediction.shadow_evaluation import DEFAULT_EVALUATION_DAYS, _with_market_day
 from src.utils.data_path_utils import get_results_dir
 from src.utils.db.experiment import load_experiment_runs
 from src.utils.logger import get_logger
@@ -69,6 +69,10 @@ _SHARPE_TOLERANCE = 0.05  # 5% 劣化まで許容
 
 # Hit Rate: shadow の方向正解率が _HIT_RATE_FLOOR 以上
 _HIT_RATE_FLOOR = 0.50
+
+# 基準4の daily_rank_corr と基準6の prediction_std の束ね方の印（#2235。採点の JSON と同じ値）。
+# 印の無い古い JSON は predicted_at ごと
+DAILY_RANK_CORR_BASIS = "market_day"
 
 
 # ---------------------------------------------------------------------------
@@ -118,6 +122,8 @@ class PromotionResult:
     wf_source_file: Optional[str] = None
     # 判定には使わない物差し（#1309）: {"shadow": {...}, "current": {...}}
     baseline_metrics: dict = field(default_factory=dict)
+    # baseline_metrics の日ごとの物差しの束ね方（#2235）
+    daily_rank_corr_basis: str = DAILY_RANK_CORR_BASIS
 
 
 # ---------------------------------------------------------------------------
@@ -213,11 +219,15 @@ def _compute_prediction_mae(
 def _compute_baseline_metrics(
     model_name: str, horizon: int, window: Optional[ChallengerWindow] = None
 ) -> dict:
-    """prediction_accuracy から基準の的中率・MAE・順位相関を返す（判定には使わない、#1309）。"""
+    """prediction_accuracy から基準の的中率・MAE・順位相関・予想のばらつきを返す（#1309）。
+
+    日ごとの物差し（prediction_std・daily_rank_corr）は、影の比べと同じく市場と取引日で
+    束ねる（#2235）。1回の予想は jp と us を同じ predicted_at で書くため。
+    """
     df = _load_model_window(model_name, horizon, window)
     if not df.empty and "model_name" in df.columns:
         df = df[df["model_name"] == model_name]
-    return baseline_metrics(df)
+    return baseline_metrics(_with_market_day(df))
 
 
 def _hit_rate_criterion(
