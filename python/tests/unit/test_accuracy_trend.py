@@ -317,6 +317,89 @@ def test_four_week_rank_metrics(tmp_path):
     assert jp_row["actual_up_rate"] == pytest.approx(0.40)
 
 
+def _basis_dir(tmp_path):
+    """11-23 と 11-24 は印の無い古い束ね方、11-25 と 11-26 は印のある新しい束ね方（#2219）。"""
+    days = [
+        ("2026-11-23", None, 0.10, 0.010, 0.5),
+        ("2026-11-24", None, 0.20, 0.020, 0.6),
+        ("2026-11-25", "market_day", 0.40, 0.040, 0.7),
+        ("2026-11-26", "market_day", 0.60, 0.060, 0.8),
+    ]
+    for day, basis, corr, std, acc in days:
+        jp = _rank(_magnitude(_section(acc, 0.5, 0.1, 0.2, 0.7), 0.05, 0.02, std), 0.3, 0.1, corr)
+        section = _rank(
+            _magnitude(_section(acc, 0.5, 0.1, 0.2, 0.7, {"jp": jp}), 0.05, 0.02, std),
+            0.3,
+            0.1,
+            corr,
+        )
+        section["four_week"] = _rank(
+            _magnitude(_four_week(100, acc, 0.0, 18), 0.05, 0.02, std), 0.3, 0.1, corr
+        )
+        report = {"date": day, "generated_at": f"{day}T09:00:00+00:00", "window_days": 28}
+        if basis is not None:
+            report["daily_rank_corr_basis"] = basis
+        report["models"] = {"production": {"1": section}}
+        (tmp_path / f"{day}.json").write_text(json.dumps(report), encoding="utf-8")
+    return tmp_path
+
+
+def test_daily_rank_corr_ma_does_not_cross_basis(tmp_path):
+    df = load_accuracy_trend(str(_basis_dir(tmp_path)), window=3)
+    prod = df[(df["model"] == "production") & (df["market"] == "ALL")].reset_index(drop=True)
+
+    assert list(prod["date"]) == ["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-26"]
+    # 11-25 の平均は 11-23・11-24 の古い値を入れない
+    assert list(prod["daily_rank_corr_ma3"]) == pytest.approx([0.10, 0.15, 0.40, 0.50])
+    assert list(prod["prediction_std_ma3"]) == pytest.approx([0.010, 0.015, 0.040, 0.050])
+    assert list(prod["daily_rank_corr_basis"]) == [
+        "predicted_at",
+        "predicted_at",
+        "market_day",
+        "market_day",
+    ]
+    # ほかの物差しの移動平均は束ね方で分けない
+    assert list(prod["direction_accuracy_ma3"]) == pytest.approx([0.5, 0.55, 0.6, 0.7])
+    assert list(prod["abs_rank_corr_ma3"]) == pytest.approx([0.1, 0.1, 0.1, 0.1])
+    jp = df[(df["model"] == "production") & (df["market"] == "jp")].reset_index(drop=True)
+    assert list(jp["daily_rank_corr_ma3"]) == pytest.approx([0.10, 0.15, 0.40, 0.50])
+
+
+def test_basis_column_is_rightmost_and_keeps_other_columns(tmp_path):
+    base_columns = ["date", "model", "horizon", "market", "n_scored"] + list(TREND_METRICS)
+    df = build_accuracy_trend(load_accuracy_reports(str(_basis_dir(tmp_path))))
+    assert list(df.columns) == base_columns + ["daily_rank_corr_basis"]
+
+    ma = load_accuracy_trend(str(tmp_path), window=2)
+    assert list(ma.columns[: len(base_columns) + 1]) == base_columns + ["daily_rank_corr_basis"]
+    assert list(ma.columns[len(base_columns) + 1 :]) == [f"{m}_ma2" for m in TREND_METRICS]
+
+
+def test_old_json_without_basis_is_read_as_old(accuracy_dir):
+    df = load_accuracy_trend(str(accuracy_dir), window=2)
+    assert len(df) == 5
+    assert set(df["daily_rank_corr_basis"]) == {"predicted_at"}
+    prod = df[(df["model"] == "production") & (df["market"] == "ALL")]
+    assert list(prod["direction_accuracy_ma2"]) == pytest.approx([0.5, 0.6, 0.65])
+
+
+def test_four_week_has_basis_column(tmp_path):
+    from src.reporting.accuracy_trend import FOUR_WEEK_METRICS, build_four_week_trend
+
+    df = build_four_week_trend(load_accuracy_reports(str(_basis_dir(tmp_path))))
+    assert list(df.columns) == ["date", "model", "horizon", "market", "n_scored"] + list(
+        FOUR_WEEK_METRICS
+    ) + ["daily_rank_corr_basis"]
+    all_rows = df[df["market"] == "ALL"]
+    assert list(all_rows["daily_rank_corr_basis"]) == [
+        "predicted_at",
+        "predicted_at",
+        "market_day",
+        "market_day",
+    ]
+    assert list(all_rows["daily_rank_corr"]) == pytest.approx([0.1, 0.2, 0.4, 0.6])
+
+
 def test_missing_dir_and_empty(tmp_path):
     df = load_accuracy_trend(str(tmp_path / "none"), window=5)
     assert df.empty
@@ -371,9 +454,10 @@ def test_four_week_rows_per_day_model_market(tmp_path):
 
     assert "n_days" in FOUR_WEEK_METRICS
     assert "hit_rate_minus_majority" in FOUR_WEEK_METRICS
+    # 束ね方の印の列は右端に足す（#2219）
     assert list(df.columns) == ["date", "model", "horizon", "market", "n_scored"] + list(
         FOUR_WEEK_METRICS
-    )
+    ) + ["daily_rank_corr_basis"]
     keys = list(zip(df["date"], df["market"]))
     assert keys == [
         ("2026-11-17", "ALL"),

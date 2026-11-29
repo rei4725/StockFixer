@@ -1,0 +1,82 @@
+"""週の段: 指数の流れの2つの戦略の長い期間のバックテストを results/ の JSON に書く（#2227）。
+
+土曜の週の DB の手入れの最後に呼ぶ。結果のファイルが無いか30日より古いときだけ、
+1999-03-10 からの日次の値動きを取って計算する。発注・予想・学習の道には触れない。
+失敗は warning で飛ばし、週の道を止めない。
+"""
+
+from __future__ import annotations
+
+import os
+from datetime import date
+from typing import Optional
+
+import pandas as pd
+
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+RESULTS_SUBDIR = os.path.join("backtest", "index_strategies")
+
+
+def _fetch_daily(ticker: str, start: str, end: str) -> pd.DataFrame:
+    """yfinance から日次の OHLC を取る（取れなければ空の表）。"""
+    from src.market_data import yf_client
+
+    return yf_client.download(ticker, start=start, end=end, auto_adjust=True)
+
+
+def _default_params():
+    from config.settings import (
+        ALLOCATION_STRATEGY_REBALANCE_YEARS,
+        ALLOCATION_STRATEGY_TQQQ_RATIO,
+        REGIME_LEVERAGE_INITIAL_STOP_ATR_MULT,
+        REGIME_LEVERAGE_INTEREST_ANNUAL,
+        REGIME_LEVERAGE_RATIO,
+        REGIME_LEVERAGE_SYMBOL,
+    )
+    from src.backtest.index_strategies import TRADING_DAYS_PER_YEAR
+    from src.backtest.index_strategies_report import IndexStrategyParams
+
+    return IndexStrategyParams(
+        lev_ratio=ALLOCATION_STRATEGY_TQQQ_RATIO,
+        rebalance_days=ALLOCATION_STRATEGY_REBALANCE_YEARS * TRADING_DAYS_PER_YEAR,
+        regime_symbol=REGIME_LEVERAGE_SYMBOL,
+        regime_leverage=REGIME_LEVERAGE_RATIO,
+        atr_mult=REGIME_LEVERAGE_INITIAL_STOP_ATR_MULT,
+        annual_interest=REGIME_LEVERAGE_INTEREST_ANNUAL,
+    )
+
+
+def run_index_strategies_backtest_stage(
+    today: Optional[date] = None,
+    fetch=None,
+    output_dir: Optional[str] = None,
+) -> Optional[str]:
+    """結果のファイルを書いたらそのパス、流さなかったか失敗したら None を返す。例外は出さない。"""
+    try:
+        from src.backtest.index_strategies_report import (
+            HISTORY_START,
+            build_index_strategies_report,
+            is_report_fresh,
+            write_index_strategies_report,
+        )
+        from src.utils.data_path_utils import get_results_dir
+        from src.utils.japan_time import now_jst
+
+        # コンテナは UTC のため、日本時間の日付でファイルの名前と古さを決める
+        today = today or now_jst().date()
+        output_dir = output_dir or os.path.join(get_results_dir(), RESULTS_SUBDIR)
+        if is_report_fresh(output_dir, today):
+            logger.info("指数の流れの戦略のバックテスト: 30日以内の結果があるので流さない")
+            return None
+        # yfinance の end は含まないので、次の日を渡して今日までにする
+        end = (pd.Timestamp(today) + pd.Timedelta(days=1)).date().isoformat()
+        report = build_index_strategies_report(
+            fetch or _fetch_daily, HISTORY_START, end, _default_params()
+        )
+        return write_index_strategies_report(report, today, output_dir)
+    except Exception as e:
+        logger.warning("指数の流れの戦略のバックテストを飛ばした: %s", e, exc_info=True)
+        return None

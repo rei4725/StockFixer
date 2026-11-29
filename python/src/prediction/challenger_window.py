@@ -8,8 +8,9 @@ challenger が一部の銘柄に欠けた日は、production もその銘柄の�
 
 production の行も版にかかわらず model_name="production" で書かれ、仮の入れ替え・見張りの戻し・
 昇格で週の途中に中身が変わる。影の比べと昇格ゲートは、今の challenger の更新時刻と production が
-最後に変わった時刻の遅い方より後の行だけで比べる（#1559）。challenger だけを見る採点の JSON は
-filter_current_challenger のまま、production の変わり目では絞らない。
+最後に変わった時刻の遅い方より後の行だけで比べる（#1559）。採点の JSON の challenger の欄は
+filter_current_challenger のまま production の変わり目では絞らず、production の欄は
+current_production_changed_at と _rows_after で production の変わり目より後に絞る（#2228）。
 """
 
 from __future__ import annotations
