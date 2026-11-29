@@ -22,6 +22,7 @@ from filelock import FileLock
 
 from src.prediction.types import BacktestPromotionState
 from src.utils import data_path_utils
+from src.utils.atomic_json import write_json_atomic
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
@@ -64,18 +65,7 @@ def _features_version_path() -> Path:
 
 def _write_json_atomic(path: Path, data: dict) -> None:
     """同じ置き場の一時ファイルに書いてから置き換える。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{path.stem}_", suffix=".json.tmp", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.remove(tmp)
-        raise
+    write_json_atomic(path, data)
 
 
 # ---------------------------------------------------------------------------

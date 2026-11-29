@@ -43,7 +43,7 @@ from src.trading.risk_manager import RiskManager
 from src.trading.signal_generator import apply_multi_horizon_score_column
 from src.utils.logger import get_logger
 
-from .entry_gates import _block_entries, _evaluate_entry_gate
+from .entry_gates import _block_entries, _evaluate_entry_gate, _stopped_buy_key
 from .entry_sizing import _sized_entry_qty, _skip_small_change
 from .freshness import _block_new_if_stale, _note_no_predictions
 from .gate_record import finish_order_run, held_without_prediction
@@ -115,6 +115,7 @@ def run_order_steps(
     lot = get_lot_size(market)
     # 新規にだけ使う手順が落ちたら、新規は止め決済は出してから投げ直す（#1281。#1221 と同じ形）
     gate_status, entry_error = _evaluate_entry_gate(risk, stats)
+    risk_allowed = gate_status.is_allowed  # 後の止めで上書きする前の、リスクのゲートの判定
     held_symbols: set[str] | None = None  # 予測が空の日は None のまま（#1049）
     # 予測・保有が読めなければ、新規は止め SL/TP の決済だけ行い、ジョブは失敗にする（#932・#1179）
     try:
@@ -266,18 +267,22 @@ def run_order_steps(
     short_held_symbols = {p["symbol"] for p in short_positions if p.get("qty", 0) > 0}
 
     # --- 新規買いシグナル（前の回の約定待ちの BUY も保有と業種の上限に数える、#1137） ---
+    buy_candidates = predictions[
+        (~predictions["symbol"].isin(held_or_pending))
+        & (~predictions["symbol"].isin(short_held_symbols))
+        & (predictions["multi_horizon_score"] >= predictions["effective_buy_threshold"])
+    ]
     if gate_status.is_allowed and corr_gate.is_allowed:
-        buy_candidates = predictions[
-            (~predictions["symbol"].isin(held_or_pending))
-            & (~predictions["symbol"].isin(short_held_symbols))
-            & (predictions["multi_horizon_score"] >= predictions["effective_buy_threshold"])
-        ]
         buy_signals = _select_buy_signals(buy_candidates, held_or_pending, market, stats)
     else:
         logger.warning(
             "[exec] リスク・相関ゲートにより新規買いをスキップ: %s",
             gate_status.reason or corr_gate.reason or "ENC閾値未満",
         )
+        # 止めた候補も 16:30 と同じ鍵で数え、候補の無い朝と見分ける（#2248）
+        stopped_key = _stopped_buy_key(stats, risk_allowed, entry_error)
+        for _ in range(len(buy_candidates)):
+            count_skip(stats, stopped_key)
         buy_signals = predictions.iloc[0:0]  # 空 DataFrame
 
     # 1ラン内で増える建玉数を数え、ラン途中でも MAX_POSITIONS を超えないようにする（ゲートは
