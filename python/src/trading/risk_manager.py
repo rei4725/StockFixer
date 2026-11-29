@@ -16,6 +16,7 @@ import os
 from typing import Optional
 
 from config.settings import (
+    DEFAULT_MAX_DAILY_LOSS_RATE,
     DEFAULT_STOP_LOSS_PCT,
     HALF_KELLY,
     MAX_CONSECUTIVE_LOSSES,
@@ -454,11 +455,19 @@ class RiskManager:
             )
             return None
 
+        # 戻す先は環境から読んだ settings の値ではなくコードの既定（#2274）
+        default_rate = f"{DEFAULT_MAX_DAILY_LOSS_RATE:.2%}"
         raw_value = os.getenv(DAILY_LOSS_RATE_ENV)
         if raw_value is None or raw_value.strip() == "":
+            # .env にだけ書かれた値は os の環境に無く、settings を通って来る（#2274）
+            if not math.isfinite(MAX_DAILY_LOSS_RATE) or MAX_DAILY_LOSS_RATE >= 1:
+                logger.warning(
+                    f"[risk] settings の {DAILY_LOSS_RATE_ENV}={MAX_DAILY_LOSS_RATE!r} は"
+                    f"有限で 1 未満の率でないため既定値 {default_rate} を使用します"
+                )
+                return DEFAULT_MAX_DAILY_LOSS_RATE
             return MAX_DAILY_LOSS_RATE
 
-        default_rate = f"{MAX_DAILY_LOSS_RATE:.2%}"
         try:
             rate = float(raw_value)
         except ValueError:
@@ -466,7 +475,7 @@ class RiskManager:
                 f"[risk] {DAILY_LOSS_RATE_ENV}={raw_value!r} を解釈できないため"
                 f"既定値 {default_rate} を使用します"
             )
-            return MAX_DAILY_LOSS_RATE
+            return DEFAULT_MAX_DAILY_LOSS_RATE
 
         # nan・inf は比べた結果がいつも偽で、1 以上は残高以上の上限になり、
         # どちらも止めが記録なしに外れるので既定値に戻す（#2250）
@@ -475,7 +484,7 @@ class RiskManager:
                 f"[risk] {DAILY_LOSS_RATE_ENV}={raw_value!r} は有限で 1 未満の率でないため"
                 f"既定値 {default_rate} を使用します"
             )
-            return MAX_DAILY_LOSS_RATE
+            return DEFAULT_MAX_DAILY_LOSS_RATE
 
         if rate <= 0:
             logger.info(f"[risk] {DAILY_LOSS_RATE_ENV}<=0 のため日次損失ガードを無効化します")
