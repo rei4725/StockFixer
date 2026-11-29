@@ -47,6 +47,8 @@ _GATE_KEYS = (
     "skipped",
     "skipped_min_change",
     "errors",
+    "consecutive_losses",  # リスクゲートの連続損失の数と上限（#2239。16:30 の #2221 と同じ鍵）
+    "consecutive_loss_limit",
 )
 
 
@@ -149,6 +151,8 @@ class RuleGateRecord:
     correlation_gate_allowed: Optional[bool] = None
     correlation_gate_reason: Optional[str] = None
     enc: Optional[float] = None
+    # 相関ゲートの平均相関（#2241）。相関ゲートを評価しなかった日は None
+    avg_correlation: Optional[float] = None
     new_buy_step_error: Optional[str] = None
     skip_reasons: dict[str, int] = field(default_factory=dict)
     buy_orders: int = 0

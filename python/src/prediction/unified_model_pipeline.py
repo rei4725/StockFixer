@@ -117,12 +117,9 @@ def _mask_earnings_rows_for_unified(df: pd.DataFrame) -> pd.DataFrame:
     return masked
 
 
-def load_all_stock_data(data_dir: str = None) -> pd.DataFrame:
+def load_all_stock_data() -> pd.DataFrame:
     """
     全銘柄のデータをDBから読み込み、結合して返す
-
-    Args:
-        data_dir: 後方互換のため残置（未使用、DBから直接取得）
 
     Returns:
         pd.DataFrame: 全銘柄の結合データ（market, symbol列付き）
@@ -282,7 +279,6 @@ def prepare_unified_features(
 def train_unified_model(
     model_type: str = "XGBoostModel",
     model_name: str = "UnifiedStockModel",
-    data_dir: str = None,
     save_dir: str = None,
     horizon: int = 1,
     train_end_date: Optional[pd.Timestamp] = None,
@@ -295,7 +291,6 @@ def train_unified_model(
     Args:
         model_type: モデルタイプ ("XGBoostModel" or "LightGBMModel")
         model_name: 保存するモデル名
-        data_dir: データディレクトリ（未使用、後方互換）
         save_dir: モデル保存ディレクトリ
         horizon: 予測ホライズン（営業日）。1=翌日（デフォルト）。
         train_end_date: 締め日。渡すと、y が締め日以降の終値に届く行を学習から外す（horizon=1 のみ）。
@@ -318,7 +313,7 @@ def train_unified_model(
     if horizon == 1:
         # 既存パス: stock_features の y 列（翌日変化率）を使用
         logger.info("1. データ読み込み中...")
-        df = load_all_stock_data(data_dir)
+        df = load_all_stock_data()
         if df.empty:
             # 読み込みの失敗も空で返るため、学習の失敗として投げ、呼び出し元に成功と見せない（#1243）
             raise RuntimeError("stock_features が空か読み込みに失敗したため学習できません")
