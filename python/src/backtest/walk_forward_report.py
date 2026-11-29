@@ -153,17 +153,21 @@ def _to_markdown_summary(comparison_df: pd.DataFrame, previous_path: Optional[Pa
             lines.append(bottom[bottom_cols].to_string(index=False))
             lines.append("")
 
-    overall_current_cols = [
-        c
-        for c in ["total_return", "sharpe_ratio", "max_drawdown", "cost_impact_return"]
-        if c in comparison_df.columns
-    ]
+    # 前の回があると列名に _current が付くので、そちらを先に探す（#2308）
+    overall_current_cols: dict[str, str] = {}
+    for metric in ["total_return", "sharpe_ratio", "max_drawdown", "cost_impact_return"]:
+        found = next(
+            (c for c in [f"{metric}_current", metric] if c in comparison_df.columns),
+            None,
+        )
+        if found is not None:
+            overall_current_cols[metric] = found
     if overall_current_cols:
-        overall = _numeric_mean(comparison_df, overall_current_cols)
+        overall = _numeric_mean(comparison_df, list(overall_current_cols.values()))
         lines.append("## 全体平均（current）")
         lines.append("")
-        for key, value in overall.items():
-            lines.append(f"- {key}: {value:.6f}")
+        for metric, col in overall_current_cols.items():
+            lines.append(f"- {metric}: {overall[col]:.6f}")
         lines.append("")
 
     # ロング単独 vs ロング+ショートの比較セクション
