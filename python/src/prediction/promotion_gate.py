@@ -37,6 +37,7 @@ from typing import Optional
 
 import pandas as pd
 
+from src.domain.daily_rank_corr_basis import DAILY_RANK_CORR_BASIS
 from src.prediction.baseline_metrics import baseline_metrics
 from src.prediction.challenger_window import (
     CHALLENGER_LABEL,
@@ -70,9 +71,9 @@ _SHARPE_TOLERANCE = 0.05  # 5% 劣化まで許容
 # Hit Rate: shadow の方向正解率が _HIT_RATE_FLOOR 以上
 _HIT_RATE_FLOOR = 0.50
 
-# 基準4の daily_rank_corr と基準6の prediction_std の束ね方の印（#2235。採点の JSON と同じ値）。
+# 基準4の daily_rank_corr と基準6の prediction_std の束ね方の印 DAILY_RANK_CORR_BASIS（#2235）は、
+# 採点の JSON と同じ値を src.domain.daily_rank_corr_basis の1か所で持つ（#2247）。
 # 印の無い古い JSON は predicted_at ごと
-DAILY_RANK_CORR_BASIS = "market_day"
 
 
 # ---------------------------------------------------------------------------

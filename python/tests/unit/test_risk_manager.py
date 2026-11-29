@@ -146,6 +146,25 @@ class TestRiskManagerDailyLossRateEnv(unittest.TestCase):
                 self.assertFalse(status.is_allowed)
                 self.assertEqual(status.reason_code, "daily_loss_limit")
 
+    def test_non_finite_or_too_large_rate_falls_back_to_default(self):
+        """nan・inf・1 以上の率は既定値に戻し、WARNING を1行出す（#2250）。"""
+        loss = self.BALANCE * MAX_DAILY_LOSS_RATE
+        for raw in ("nan", "inf", "2"):
+            with self.subTest(raw=raw):
+                with patch("src.trading.risk_manager.logger") as mock_logger:
+                    status = self._gate(
+                        {"MAX_DAILY_LOSS_RATE": raw, "DISABLE_DAILY_LOSS_GUARD": ""}, loss
+                    )
+                self.assertEqual(status.daily_loss_limit, self.BALANCE * MAX_DAILY_LOSS_RATE)
+                self.assertFalse(status.is_allowed)
+                self.assertEqual(status.reason_code, "daily_loss_limit")
+                rate_warnings = [
+                    c
+                    for c in mock_logger.warning.call_args_list
+                    if "MAX_DAILY_LOSS_RATE" in str(c.args[0])
+                ]
+                self.assertEqual(len(rate_warnings), 1)
+
     def test_zero_or_negative_rate_disables_guard(self):
         loss = self.BALANCE * MAX_DAILY_LOSS_RATE * 3
         for raw in ("0", "-0.01"):
