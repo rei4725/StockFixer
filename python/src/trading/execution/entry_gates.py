@@ -5,6 +5,7 @@ DD の基準の更新・リスクのゲート・相関ゲートが落ちた日�
 """
 
 from dataclasses import replace
+from typing import Any
 
 from config.settings import CORRELATION_ENC_THRESHOLD
 from src.trading.risk_manager import RiskManager
@@ -16,6 +17,13 @@ from .stats import OrderExecutionStats
 logger = get_logger(__name__)
 
 _GATE_ERROR_REASON = "新規にだけ使うゲートを評価できない"
+
+
+def _int_or_none(value: Any) -> int | None:
+    """ゲートの回数の値を記録に写す。整数でない値（未設定など）は None にする。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return int(value)
 
 
 def _evaluate_entry_gate(
@@ -32,6 +40,13 @@ def _evaluate_entry_gate(
         )
         gate = TradingGateStatus(is_allowed=False, stop_active=False, reason=_GATE_ERROR_REASON)
         return gate, exc
+    # 連続損失の数と上限を記録に写す（#2239）。鍵と None の扱いは 16:30 の記録（#2221）とそろえる
+    stats.update(
+        {
+            "consecutive_losses": _int_or_none(gate_status.consecutive_losses),
+            "consecutive_loss_limit": _int_or_none(gate_status.consecutive_loss_limit),
+        }
+    )
     # --- 当日取引可否: 不合格なら新規（買い・ショート）だけ止め、決済は続ける（#874） ---
     if not gate_status.is_allowed:
         logger.warning(

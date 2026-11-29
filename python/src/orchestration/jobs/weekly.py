@@ -6,6 +6,7 @@
 
 from src.orchestration.job_errors import NonRetryableJobError
 from src.orchestration.jobs.common import _is_first_week_of_month
+from src.orchestration.jobs.index_strategies_stage import run_index_strategies_backtest_stage
 from src.orchestration.jobs.scoring_stage import weekly_rule_scoring_stage
 from src.orchestration.jobs.symbol_master_job import run_symbol_master_refresh
 from src.orchestration.jobs.unavailable_gates import raise_if_optimization_mostly_failed
@@ -425,6 +426,10 @@ def run_weekly_db_maintenance() -> None:
             )
     except Exception as e:
         logger.error("DB メンテナンス通知失敗: %s", e, exc_info=True)
+
+    # 指数の流れの戦略の長い期間のバックテスト。30日以内の結果があれば流さず、落ちても
+    # WARNING で戻る（#2227）
+    run_index_strategies_backtest_stage()
 
 
 def run_weekly_shadow_evaluation() -> None:

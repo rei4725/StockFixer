@@ -47,6 +47,8 @@ _GATE_KEYS = (
     "skipped",
     "skipped_min_change",
     "errors",
+    "consecutive_losses",  # リスクゲートの連続損失の数と上限（#2239。16:30 の #2221 と同じ鍵）
+    "consecutive_loss_limit",
 )
 
 
