@@ -89,6 +89,106 @@ class TestGetLastDailyCheckAt(unittest.TestCase):
         self.assertIn("ORDER BY id DESC", sql)
 
 
+class TestLoadRegimeLeverageLog(unittest.TestCase):
+    def _run(self, rows, since=None):
+        from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
+
+        mock_con = MagicMock()
+        mock_con.execute.return_value.fetchall.return_value = rows
+        with patch("src.trading.regime_leverage_strategy.repository._db_connection") as mock_ctx:
+            mock_ctx.return_value.__enter__ = MagicMock(return_value=mock_con)
+            mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+            result = load_regime_leverage_log(since=since)
+        mock_con.execute.assert_called_once()
+        call = mock_con.execute.call_args
+        return result, call[0][0], call[0][1]
+
+    def test_without_since_reads_all_rows_ordered_by_id(self):
+        _, sql, params = self._run([])
+        self.assertNotIn("WHERE", sql)
+        self.assertEqual(params, [])
+        self.assertIn("FROM regime_leverage_log", sql)
+        self.assertTrue(sql.rstrip().endswith("ORDER BY id"))
+
+    def test_with_since_filters_by_executed_at(self):
+        since = datetime(2026, 10, 1, 0, 0)
+        _, sql, params = self._run([], since=since)
+        self.assertIn("WHERE executed_at >= %s", sql)
+        self.assertEqual(params, [since])
+        self.assertLess(sql.index("WHERE"), sql.index("ORDER BY id"))
+        self.assertTrue(sql.rstrip().endswith("ORDER BY id"))
+
+    def test_returns_empty_list_when_no_rows(self):
+        result, _, _ = self._run([])
+        self.assertEqual(result, [])
+
+    def test_maps_14_columns_in_row_order(self):
+        from src.trading.regime_leverage_strategy.types import RegimeLeverageSnapshot
+
+        # 列ごとに違う値を入れ、列の取り違えで赤になるようにする
+        row_a = (
+            11,
+            datetime(2026, 10, 1, 7, 30),
+            "entry",
+            "regime_entry",
+            561.25,
+            149.75,
+            3501.5,
+            datetime(2026, 9, 2),
+            83170.0,
+            510.0,
+            1000100.0,
+            78970.0,
+            1005100.0,
+            0.42,
+        )
+        row_b = (
+            7,
+            datetime(2026, 10, 2, 7, 30),
+            "exit",
+            "stop_loss",
+            555.5,
+            150.25,
+            3499.0,
+            datetime(2026, 9, 3),
+            83180.0,
+            520.0,
+            1000200.0,
+            78980.0,
+            995200.0,
+            0.37,
+        )
+        fields = [
+            "id",
+            "executed_at",
+            "action",
+            "reason",
+            "spy_price_usd",
+            "usdjpy_rate",
+            "shares",
+            "entry_date",
+            "entry_price_jpy",
+            "entry_commission_jpy",
+            "equity_at_entry_jpy",
+            "stop_price_jpy",
+            "equity_now_jpy",
+            "maintenance_ratio",
+        ]
+        for row in (row_a, row_b):
+            self.assertEqual(len(row), 14)
+            self.assertEqual(len(set(map(repr, row))), 14)
+
+        result, _, _ = self._run([row_a, row_b])
+
+        self.assertEqual(len(result), 2)
+        for snapshot, row in zip(result, (row_a, row_b)):
+            self.assertIsInstance(snapshot, RegimeLeverageSnapshot)
+            for i, name in enumerate(fields):
+                self.assertEqual(getattr(snapshot, name), row[i], name)
+        # 返す順は行の順のまま（id の大小で並べ替えない）
+        self.assertEqual([s.id for s in result], [11, 7])
+
+
 class TestInsertSnapshot(unittest.TestCase):
     def test_executes_insert_with_expected_params(self):
         from src.trading.regime_leverage_strategy.repository import insert_snapshot
