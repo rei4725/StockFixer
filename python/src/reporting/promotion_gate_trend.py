@@ -11,6 +11,9 @@
 - 閾値は threshold を、無ければ floor を <基準>_threshold の列に入れる
 - <基準>_fail_streak は、その回までに passed が False の続いた回数である。True で 0 に戻る。
   passed が欠けの回は、その回の列を欠けにし、数は戻さずに次の回へ持ち越す
+- daily_rank_corr_basis の列（右端、#2247）は、JSON の頭の印で、基準4の daily_rank_corr と
+  基準6の prediction_spread をどう束ねたか（market_day は市場と取引日ごと、印の無い古い JSON は
+  predicted_at ごと）を表す。accuracy_trend の BASIS_COLUMN（#2219）と同じ形にそろえる
 """
 
 import json
@@ -20,6 +23,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -41,6 +45,9 @@ VALUE_COLUMNS: tuple[str, ...] = tuple(
     f"{name}_{field}" for name in CRITERIA for field in VALUE_FIELDS
 )
 STREAK_COLUMNS: tuple[str, ...] = tuple(f"{name}_fail_streak" for name in CRITERIA)
+# 束ね方の印の列（#2247）。印の無い古い JSON は predicted_at ごとに束ねた値とみなす
+BASIS_COLUMN = "daily_rank_corr_basis"
+LEGACY_BASIS = LEGACY_DAILY_RANK_CORR_BASIS
 # 値の欄の別名（mdd は絶対値で書かれ、hit_rate の閾値は floor で書かれる）
 _FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "shadow": ("shadow", "shadow_abs"),
@@ -91,6 +98,12 @@ def _text(value: Any) -> Any:
     return value if isinstance(value, str) else pd.NA
 
 
+def _basis(record: dict) -> str:
+    """JSON の頭の束ね方の印。無い（古い）JSON は predicted_at ごとの束ね方とする。"""
+    basis = record.get(BASIS_COLUMN)
+    return basis if isinstance(basis, str) and basis else LEGACY_BASIS
+
+
 def _field(criterion: dict, field: str) -> Any:
     for key in _FIELD_ALIASES[field]:
         if key in criterion:
@@ -113,6 +126,7 @@ def _row(record: dict) -> dict[str, Any]:
         for field in VALUE_FIELDS:
             row[f"{name}_{field}"] = _field(criterion, field)
     row["wf_source_file"] = _text(record.get("wf_source_file"))
+    row[BASIS_COLUMN] = _basis(record)
     return row
 
 
@@ -135,7 +149,7 @@ def build_promotion_gate_trend(records: list[dict]) -> pd.DataFrame:
     columns: list[str] = ["file"] + list(RUN_COLUMNS)
     for name in CRITERIA:
         columns += [f"{name}_passed"] + [f"{name}_{field}" for field in VALUE_FIELDS]
-    columns += ["wf_source_file"] + list(STREAK_COLUMNS)
+    columns += ["wf_source_file"] + list(STREAK_COLUMNS) + [BASIS_COLUMN]
     df = pd.DataFrame(rows, columns=columns)
     for column in ("eligible",) + PASSED_COLUMNS:
         df[column] = df[column].astype("boolean")

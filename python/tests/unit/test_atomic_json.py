@@ -1,0 +1,53 @@
+"""write_json_atomic の単体テスト（#2243）。"""
+
+import json
+
+import pytest
+
+from src.utils import atomic_json
+from src.utils.atomic_json import write_json_atomic
+
+
+def test_writes_json_with_ensure_ascii_false_and_indent_2(tmp_path):
+    path = tmp_path / "state.json"
+    data = {"名前": "トヨタ", "events": [1, 2]}
+
+    write_json_atomic(path, data)
+
+    text = path.read_text(encoding="utf-8")
+    assert text == json.dumps(data, ensure_ascii=False, indent=2)
+    assert json.loads(text) == data
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_accepts_str_path_and_overwrites(tmp_path):
+    path = tmp_path / "state.json"
+    write_json_atomic(str(path), {"a": 1})
+    write_json_atomic(str(path), {"a": 2})
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 2}
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+
+
+def test_creates_missing_parent_dirs(tmp_path):
+    path = tmp_path / "a" / "b" / "state.json"
+
+    write_json_atomic(path, {"ok": True})
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"ok": True}
+
+
+def test_replace_failure_removes_temp_and_keeps_old(tmp_path, monkeypatch):
+    path = tmp_path / "state.json"
+    write_json_atomic(path, {"old": 1})
+
+    def _boom(*_args, **_kwargs):
+        raise OSError("replace failed")
+
+    monkeypatch.setattr(atomic_json.os, "replace", _boom)
+
+    with pytest.raises(OSError, match="replace failed"):
+        write_json_atomic(path, {"new": 2})
+
+    assert [p.name for p in tmp_path.iterdir()] == ["state.json"]
+    assert json.loads(path.read_text(encoding="utf-8")) == {"old": 1}

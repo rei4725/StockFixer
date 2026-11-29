@@ -28,6 +28,7 @@ from typing import Callable, Iterable
 
 import pandas as pd
 
+from src.domain.daily_rank_corr_basis import DAILY_RANK_CORR_BASIS
 from src.prediction import challenger_window
 from src.prediction.base_bar_date import _base_bar_date
 from src.prediction.baseline_metrics import baseline_metrics
@@ -46,8 +47,8 @@ PRODUCTION_LABEL = "production"
 ACCURACY_REPORT_MODELS: tuple[str, ...] = (PRODUCTION_LABEL, "challenger")
 ACCURACY_REPORT_HORIZONS: tuple[int, ...] = (1,)
 WINDOW_DAYS = 28
-# 全体の daily_rank_corr と prediction_std の束ね方の印（#2219）。印の無い古い JSON は predicted_at ごと
-DAILY_RANK_CORR_BASIS = "market_day"
+# 全体の daily_rank_corr と prediction_std の束ね方の印 DAILY_RANK_CORR_BASIS（#2219）は
+# src.domain.daily_rank_corr_basis に置く（#2247）。印の無い古い JSON は predicted_at ごと
 TOP_MISSES_N = 10
 UNKNOWN_SECTOR = "UNKNOWN"
 # 予想の動きの大きさの内訳（by_magnitude）の分位の数
