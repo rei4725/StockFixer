@@ -14,6 +14,7 @@ from typing import Any
 
 import pandas as pd
 
+from config.settings import STALE_BARS_MAX_WEEKDAYS
 from src.domain.business_days import count_business_days_behind
 from src.domain.generated_rules import GENERATED_RULES
 from src.rule_engine.ports import OHLCVWithIndicatorsPort
@@ -45,9 +46,8 @@ _RULE_INSTANCES: dict[str, TradingRule] = {
 
 _LOOKBACK_DAYS = 90
 
-# 最後の足が signal_date の直近の営業日より平日でこの日数を超えて古ければ、足が止まったとみなす。
-# PR 828 の config.settings.STALE_BARS_MAX_WEEKDAYS と同じ値。828 のマージ後に1つにまとめる
-_STALE_BARS_MAX_WEEKDAYS = 3
+# 最後の足が signal_date の直近の営業日より平日で STALE_BARS_MAX_WEEKDAYS を超えて古ければ、
+# 足が止まったとみなす（線は config.settings の1か所で持つ #2268）
 
 
 def _count_weekdays_behind(last_bar: date, signal_date: date, market: str = "us") -> int:
@@ -98,10 +98,10 @@ def _get_today_signal(
     if signal_date is not None and isinstance(df.index, pd.DatetimeIndex):
         last_bar = pd.Timestamp(df.index[-1]).date()
         behind = _count_weekdays_behind(last_bar, signal_date, market)
-        if behind > _STALE_BARS_MAX_WEEKDAYS:
+        if behind > STALE_BARS_MAX_WEEKDAYS:
             logger.warning(
                 f"足が止まったためシグナルを出さない: {market}/{symbol} "
-                f"（最後の足 {last_bar}、平日で {behind}日 > {_STALE_BARS_MAX_WEEKDAYS}日 古い。"
+                f"（最後の足 {last_bar}、平日で {behind}日 > {STALE_BARS_MAX_WEEKDAYS}日 古い。"
                 "取得の失敗か上場廃止の可能性）"
             )
             reasons.append("足の停止")
