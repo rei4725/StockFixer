@@ -104,21 +104,32 @@ _BASE_COLUMNS = (
 )
 
 
-def _load_dir(dir_path: str, route: str) -> list[dict]:
+def read_order_records(dir_path: str, label: str = "発注の記録") -> list[dict]:
+    """dir_path の日ごとの記録 *.json をファイル名の順に読む（#2371）。
+
+    読めないファイル・dict でない JSON は label を頭にした WARNING を出して飛ばす。
+    date の鍵が無い記録にはファイル名の語幹を date に足す（ある記録は上書きしない）。
+    """
     records: list[dict] = []
     for path in sorted(glob.glob(os.path.join(dir_path, "*.json"))):
         try:
             with open(path, encoding="utf-8") as f:
                 record = json.load(f)
         except (OSError, ValueError) as e:
-            logger.warning("発注の記録の JSON を読めず飛ばす: %s (%s)", path, e)
+            logger.warning("%sの JSON を読めず飛ばす: %s (%s)", label, path, e)
             continue
         if not isinstance(record, dict):
-            logger.warning("発注の記録の JSON の形が違うため飛ばす: %s", path)
+            logger.warning("%sの JSON の形が違うため飛ばす: %s", label, path)
             continue
         record.setdefault("date", os.path.splitext(os.path.basename(path))[0])
-        record["route"] = route
         records.append(record)
+    return records
+
+
+def _load_dir(dir_path: str, route: str) -> list[dict]:
+    records = read_order_records(dir_path)
+    for record in records:
+        record["route"] = route
     return records
 
 
