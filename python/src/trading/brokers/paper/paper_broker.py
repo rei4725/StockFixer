@@ -82,6 +82,8 @@ class PaperBroker(BrokerBase):
         self._trade_diff_sink = trade_diff_sink
         # 直前の settle_pending_orders で、例外のため pending に残した注文の件数（#1088）
         self.last_settle_errors = 0
+        # 直前の settle_pending_orders で、場中の足で指値未達のため引け待ちに据え置いた件数（#2307）
+        self.last_settle_held_limit = 0
 
     def get_token(self) -> str:
         """ペーパートレードはトークン不要。ダミー文字列を返す"""
@@ -196,6 +198,7 @@ class PaperBroker(BrokerBase):
 
         settled = []
         errors = 0  # 例外で約定できず pending に残した件数
+        held_limit = 0  # 場中の足で指値未達のため引け待ちに据え置いた件数（#2307）
         for (
             order_id,
             market,
@@ -290,6 +293,7 @@ class PaperBroker(BrokerBase):
                             f"[paper] {symbol}: 指値未達（場中の足={bar_date}）、"
                             "引けた足で判定するため pending 据え置き"
                         )
+                        held_limit += 1
                         continue
                     else:
                         logger.info(f"[paper] {symbol}: 指値未達、失効")
@@ -360,6 +364,7 @@ class PaperBroker(BrokerBase):
                 logger.error(f"[paper] 約定処理エラー ({symbol}): {e}", exc_info=True)
 
         self.last_settle_errors = errors
+        self.last_settle_held_limit = held_limit
         if errors:
             logger.error(
                 f"[paper] 約定処理の例外で pending に据え置いた注文: {errors} 件"
