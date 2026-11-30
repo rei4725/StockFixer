@@ -10,6 +10,23 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# 直前の紙の約定の回で、場中の足で指値未達のため引け待ちに据え置いた件数（#2307）。
+# 約定の回が走っていなければ None
+_last_held_limit: Optional[int] = None
+
+
+def record_held_limit_count(count: Optional[int]) -> None:
+    """約定の回が引け待ちに据え置いた指値の件数を残す（None で消す）"""
+    global _last_held_limit
+    _last_held_limit = None if count is None else int(count)
+
+
+def take_held_limit_count() -> Optional[int]:
+    """残した引け待ちの指値の件数を取り出して消す。残っていなければ None"""
+    global _last_held_limit
+    count, _last_held_limit = _last_held_limit, None
+    return count
+
 
 def notify_settle_result(
     settled_count: int,
