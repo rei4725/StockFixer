@@ -56,6 +56,7 @@ from .params import (
 )
 from .pending import _load_pending_exits, _log_pending_skips
 from .recording import _record_order, _recorder, _sync_live_execution_diffs
+from .rejected import note_if_rejected
 from .selection import (
     _cap_per_run,
     _compute_ml_exit_signals,
@@ -249,6 +250,8 @@ def run_order_steps(
                 order_session=order_session,
                 trade_diff_sink=trade_diff_sink,
             )
+            if note_if_rejected(stats, symbol, "売り", result):
+                continue
             logger.info(
                 f"[exec] 売り発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                 f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
@@ -357,6 +360,8 @@ def run_order_steps(
                 horizon=_determine_entry_horizon(row),
                 trade_diff_sink=trade_diff_sink,
             )
+            if note_if_rejected(stats, symbol, "買い", result):
+                continue  # 保有の上限の枠を使わず、後ろの候補を送る
             logger.info(
                 f"[exec] 買い発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                 f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
@@ -418,6 +423,8 @@ def run_order_steps(
                     order_session=order_session,
                     trade_diff_sink=trade_diff_sink,
                 )
+                if note_if_rejected(stats, symbol, "SHORT_COVER", result):
+                    continue
                 logger.info(
                     f"[exec] SHORT_COVER発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                     f"(統合スコア={row['multi_horizon_score']:.3%})"
@@ -512,6 +519,8 @@ def run_order_steps(
                     horizon=_determine_entry_horizon(row),
                     trade_diff_sink=trade_diff_sink,
                 )
+                if note_if_rejected(stats, symbol, "ショート", result):
+                    continue
                 logger.info(
                     f"[exec] ショート発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                     f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "

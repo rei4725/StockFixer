@@ -40,6 +40,7 @@ class OrderExecutionStats(TypedDict):
     held_symbols_list: list[str]
     sl_tp_unevaluable_symbols: list[str]
     sl_tp_rejected_symbols: list[str]  # SL/TP の決済を送ったが断られた銘柄（#2279）
+    order_rejected_symbols: list[str]  # 予想の売り・新規・SHORT_COVER を送ったが断られた（#2297）
     held_without_prediction_symbols: list[str] | None  # 判定をしなかった日は None（#1530）
     stale_prediction_reason: str | None
     # optimal_params.json が読めず新規を止めた朝の理由。読めた朝は None（#2191）
@@ -77,6 +78,7 @@ def _new_stats() -> OrderExecutionStats:
         "held_symbols_list": [],
         "sl_tp_unevaluable_symbols": [],
         "sl_tp_rejected_symbols": [],
+        "order_rejected_symbols": [],
         "held_without_prediction_symbols": None,
         "stale_prediction_reason": None,
         "params_unreadable_reason": None,

@@ -45,7 +45,8 @@ class Settings(BaseSettings):
     )
     MAX_CONSECUTIVE_LOSSES: int = Field(default=3)
     MAX_POSITIONS: int = Field(default=10)
-    HALF_KELLY: Optional[float] = Field(default=None)
+    # None は KELLY_CAP の半分。nan・inf・0 以下・1 を超える値は起動時に落とす（#2288）
+    HALF_KELLY: Optional[float] = Field(default=None, gt=0.0, le=1.0, allow_inf_nan=False)
     # optimal_params.json の stop_loss_pct が無い・null の銘柄の損切りの線（#880）。0 で使わない
     DEFAULT_STOP_LOSS_PCT: float = Field(default=0.08, ge=0.0, lt=1.0)
 
@@ -53,7 +54,8 @@ class Settings(BaseSettings):
     MIN_CHANGE_RATIO: float = Field(default=0.003)
     BUY_THRESHOLD: float = Field(default=0.005)
     SELL_THRESHOLD: float = Field(default=-0.005)
-    MAX_ORDERS_PER_RUN: int = Field(default=5)
+    # 0 で新規を出さない。負の値は head(-n) で上限が外れるため起動時に落とす（#2288）
+    MAX_ORDERS_PER_RUN: int = Field(default=5, ge=0)
     MAX_SECTOR_POSITIONS: int = Field(default=3)
     LIMIT_ORDER_AVG_VOLUME_THRESHOLD: int = Field(default=500_000)
     LIMIT_ORDER_SPREAD_PROXY_THRESHOLD: float = Field(default=0.01)
