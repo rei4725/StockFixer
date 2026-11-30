@@ -218,6 +218,20 @@ class MacroMissingSkip:
 
 
 @dataclass
+class StaleBarLag:
+    """差分の足が空で、東証の営業日の足が欠けたまま特徴量を作った jp の1銘柄（#2320）。
+
+    last_bar: DB の最新の足の日（YYYY-MM-DD）
+    days: 引けた最後の足の日までの、休場日を除いた営業日の遅れ（1以上）
+    """
+
+    market: str
+    symbol: str
+    last_bar: str
+    days: int
+
+
+@dataclass
 class BatchResult:
     """run_parallel() の集約結果。
 
@@ -226,6 +240,7 @@ class BatchResult:
     skipped:   status=="skip" として返された結果オブジェクトのリスト
     macro_stale: 相場の指標の列が止まって特徴量を作らなかった銘柄のリスト（#1634）
     macro_missing: 相場の指標の列が欠けて特徴量を作らなかった銘柄のリスト（#1642）
+    stale_bar_lags: 差分の足が空で東証の営業日の足が欠けた jp 銘柄のリスト（#2320）
     """
 
     succeeded: list = field(default_factory=list)
@@ -233,6 +248,7 @@ class BatchResult:
     skipped: list = field(default_factory=list)
     macro_stale: list[MacroStaleSkip] = field(default_factory=list)
     macro_missing: list[MacroMissingSkip] = field(default_factory=list)
+    stale_bar_lags: list[StaleBarLag] = field(default_factory=list)
 
 
 @dataclass
