@@ -25,6 +25,8 @@ from src.scoring.anchor import ANCHOR_HORIZON, HORIZONS, forward_returns, price_
 from src.scoring.predicted_at import base_day as _base_day
 from src.scoring.predicted_at import day_key as _day
 from src.scoring.predicted_at import parse_predicted_at as _parse_predicted_at
+from src.scoring.rule_gap import _backtest_gap  # noqa: F401  （テストの import を壊さない）
+from src.scoring.rule_gap import _num, _sell_only, backtest_gap_report
 from src.scoring.version import read_app_version
 from src.utils.data_path_utils import ensure_dir, get_results_dir
 from src.utils.japan_time import isoformat_utc, now_utc
@@ -170,10 +172,6 @@ def _score(signals: pd.DataFrame, fwd: pd.DataFrame) -> tuple[pd.DataFrame, int]
 # ---------------------------------------------------------------------------
 
 
-def _num(v: Any) -> float | None:
-    return None if v is None or pd.isna(v) else float(v)
-
-
 def _stats(sub: pd.DataFrame) -> dict[str, Any]:
     n = int(len(sub))
     if n == 0:
@@ -223,117 +221,6 @@ def _window(
             for key in PREDICTION_KEYS
         },
     }
-
-
-def _sell_only(df: pd.DataFrame) -> pd.Series:
-    """売りだけの印（#1889）。列の無い古い行と値の無い行は印なし（選ばれたルール）と読む。"""
-    if "sell_only" not in df.columns:
-        return pd.Series(False, index=df.index)
-    return df["sell_only"].eq(True)
-
-
-def _gap_matches(
-    h5: pd.DataFrame, best_history: pd.DataFrame, best_now: pd.DataFrame
-) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
-    """5日のシグナルに評価を当て、(評価のルールが合う行, 合わない行, 売りだけの行) を返す。
-
-    シグナルの日以前で一番新しい rule_best_history の評価を当てる。その銘柄に評価が
-    まだ無いシグナルは今の rule_best_by_symbol を当て、approx を立てる。当てた評価が
-    売りだけ（その週に選ばれたルールでない）のシグナルは、合う行にも合わない行にも入れない。
-    """
-    left = h5.assign(day=_day(h5["date"])).sort_values("day")
-    if best_history.empty:
-        m = left.assign(evaluated_on=pd.NaT, best_rule=None, win_rate=np.nan, sell_only=False)
-    else:
-        hist = best_history[["evaluated_on", "symbol", "best_rule", "win_rate"]].copy()
-        hist["sell_only"] = _sell_only(best_history)
-        hist["evaluated_on"] = _day(hist["evaluated_on"])
-        hist["symbol"] = hist["symbol"].astype(str)
-        m = pd.merge_asof(
-            left,
-            hist.sort_values("evaluated_on"),
-            left_on="day",
-            right_on="evaluated_on",
-            by="symbol",
-            direction="backward",
-        )
-    approx = m["evaluated_on"].isna()
-    if not best_now.empty:
-        now = best_now[["symbol", "best_rule", "win_rate"]].copy()
-        now["sell_only"] = _sell_only(best_now)
-        now["symbol"] = now["symbol"].astype(str)
-        fb = m[["symbol"]].merge(now, on="symbol", how="left").set_index(m.index)
-        m.loc[approx, "best_rule"] = fb.loc[approx, "best_rule"]
-        m.loc[approx, "win_rate"] = fb.loc[approx, "win_rate"]
-        m.loc[approx, "sell_only"] = fb.loc[approx, "sell_only"]
-    m = m.assign(approx=approx)
-    sell_only = _sell_only(m)
-    rest = m[~sell_only]
-    unmatched = rest[rest["best_rule"].notna() & (rest["best_rule"] != rest["key"])]
-    matched = rest[(rest["best_rule"] == rest["key"]) & rest["win_rate"].notna()]
-    return matched, unmatched, m[sell_only]
-
-
-def _gap_entry(sub: pd.DataFrame, n_unmatched: int, n_sell_only: int) -> dict[str, Any]:
-    n = int(len(sub))
-    return {
-        "backtest_win_rate": _num(sub["win_rate"].astype(float).mean()) if n else None,
-        "live_hit_rate_h5": float(sub["hit"].astype(float).mean()) if n else None,
-        "n_h5": n,
-        "n_unmatched": int(n_unmatched),
-        "n_sell_only": int(n_sell_only),
-        "approx": bool(sub["approx"].any()) if n else True,
-    }
-
-
-def _gap_side(sub: pd.DataFrame, n_unmatched: int, n_sell_only: int, side: str) -> dict[str, Any]:
-    """1つの向きの並べ。往復の勝率は買いの取引だけなので、売りの側は null にする。"""
-    out = _gap_entry(sub, n_unmatched, n_sell_only)
-    if side != "buy":
-        out["backtest_win_rate"] = None
-    base = _num(pd.to_numeric(sub["baseline"], errors="coerce").mean()) if len(sub) else None
-    hit = out["live_hit_rate_h5"]
-    out["baseline_rate"] = base
-    out["edge"] = None if base is None or hit is None else hit - base
-    return out
-
-
-def _backtest_gap(
-    rule_scored: pd.DataFrame, best_history: pd.DataFrame, best_now: pd.DataFrame
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    """ルールごとに、選んだときのバックテストの勝率と、錨の5日の的中率を並べる。
-
-    (向きごとの並べ, 向きをまとめた並べ) を返す。向きごとの並べは buy・sell の鍵を持ち、
-    同じ向きの baseline_rate と edge を足す。backtest_win_rate は買いの往復の勝率なので
-    buy の側だけに並べる。向きをまとめた並べは前の backtest_gap と同じ中身である。
-    評価のルールがシグナルのルールと違う行は、勝率が無いので数えない（その数を
-    n_unmatched に出す）。当てた評価が売りだけの行は、選ばれたルールの勝率でないので
-    数えない（その数を n_sell_only に出す。#1889）。
-    """
-    h5 = rule_scored[rule_scored["horizon"] == ANCHOR_HORIZON]
-    rules = sorted(h5["key"].unique())
-    if h5.empty:
-        return {}, {}
-    matched, unmatched, sell_only = _gap_matches(h5, best_history, best_now)
-    n_un = unmatched["key"].value_counts()
-    n_un_side = unmatched.groupby(["key", "direction"]).size()
-    n_so = sell_only["key"].value_counts()
-    n_so_side = sell_only.groupby(["key", "direction"]).size()
-    by_side: dict[str, Any] = {}
-    combined: dict[str, Any] = {}
-    for r in rules:
-        sub = matched[matched["key"] == r]
-        combined[r] = _gap_entry(sub, int(n_un.get(r, 0)), int(n_so.get(r, 0)))
-        by_side[r] = {
-            name: _gap_side(
-                sub[sub["direction"] == d],
-                int(n_un_side.get((r, d), 0)),
-                int(n_so_side.get((r, d), 0)),
-                name,
-            )
-            for name, d in _DIRECTIONS
-        }
-    return by_side, combined
 
 
 def _top_symbols(rule_scored: pd.DataFrame) -> list[dict[str, Any]]:
@@ -386,9 +273,7 @@ def build_rule_accuracy(
         scored, _n = _score(preds[preds["horizon_of_claim"] == h], fwd)
         pred_frames.append(scored.assign(claim=h))
     pred_scored = pd.concat(pred_frames, ignore_index=True)
-    gap, gap_combined = _backtest_gap(
-        rule_scored, ld.rule_best_history(market), ld.rule_best(market)
-    )
+    gap = backtest_gap_report(rule_scored, ld.rule_best_history(market), ld.rule_best(market))
 
     report: dict[str, Any] = {
         "date": as_of.isoformat(),
@@ -401,8 +286,10 @@ def build_rule_accuracy(
             "28d": _window(rule_scored, pred_scored, rules, as_of - timedelta(days=WINDOW_DAYS)),
             "all": _window(rule_scored, pred_scored, rules, SINCE),
         },
-        "backtest_gap": gap,
-        "backtest_gap_combined": gap_combined,
+        "backtest_gap": gap["backtest_gap"],
+        "backtest_gap_combined": gap["backtest_gap_combined"],
+        "backtest_gap_strict": gap["backtest_gap_strict"],
+        "backtest_gap_combined_strict": gap["backtest_gap_combined_strict"],
         "top_symbols": _top_symbols(rule_scored),
     }
     return report, _outcome_rows(rule_scored, signals, market)
