@@ -213,13 +213,7 @@ def fetch_stock_data_with_features(
                 logger.warning("データが取得できませんでした。")
                 return None
             full_fetched = True
-            if defer_raw_save:
-                raw_data_to_save = df
-            else:
-                try:
-                    save_raw_ohlcv(market, symbol, df)
-                except Exception as e:
-                    logger.error(f"Raw OHLCV保存エラー（処理継続）: {e}", exc_info=True)
+            raw_data_to_save = _save_or_defer_raw(market, symbol, df, defer_raw_save)
     else:
         # DBデータで十分
         if df is not None and not df.empty:
