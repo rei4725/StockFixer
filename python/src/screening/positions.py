@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from src.screening.types import Position
-from src.utils.data_path_utils import ensure_dir, get_multibagger_positions_path
+from src.utils.atomic_json import write_json_atomic
+from src.utils.data_path_utils import get_multibagger_positions_path
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -60,10 +61,7 @@ def _load_raw() -> list[dict]:
 
 def _save_raw(records: list[dict]) -> None:
     """生レコードのリストを JSON に保存する（逐次書き込み）。"""
-    path = get_multibagger_positions_path()
-    ensure_dir(os.path.dirname(path))
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(records, f, ensure_ascii=False, indent=2)
+    write_json_atomic(get_multibagger_positions_path(), records)
 
 
 def _to_position(rec: dict) -> Position:
