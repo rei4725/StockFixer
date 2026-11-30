@@ -49,6 +49,7 @@ def exit_expired_positions() -> list[str]:
     from src.trading.brokers.account.factory import make_order_broker
     from src.trading.brokers.base import OrderSide
     from src.trading.execution.pending import _log_pending_skips, _read_pending_exits
+    from src.trading.execution.sl_tp import _is_rejected
     from src.trading.position_valuation import coverable_short_qty
     from src.utils.db._connection import _db_connection
 
@@ -113,7 +114,20 @@ def exit_expired_positions() -> list[str]:
         if qty <= 0:
             continue
         try:
-            broker.send_order(symbol, side, qty)
+            result = broker.send_order(symbol, side, qty)
+            # 口座が断った決済は決済と数えず、ジョブの失敗にする (#2313)
+            if _is_rejected(result):
+                logger.error(
+                    "[horizon_exit] 決済が断られた: %s %s %d株 status=%s reason_code=%s message=%s",
+                    symbol,
+                    side.name,
+                    qty,
+                    result.get("status"),
+                    result.get("reason_code"),
+                    result.get("message"),
+                )
+                failed.append(symbol)
+                continue
             logger.info("[horizon_exit] ホライズン決済: %s %s %d株", symbol, side.name, qty)
             exited.append(symbol)
         except Exception as e:
