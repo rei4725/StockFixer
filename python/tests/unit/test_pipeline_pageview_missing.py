@@ -93,14 +93,14 @@ def test_stale_pageviews_keep_previous_rows_and_warn(caplog):
     assert any("us/AAPL" in m and "2026-10-15" in m for m in warnings)
 
 
-def test_pageviews_within_line_build_features_with_trailing_zero(caplog):
-    # 金曜で止まった表は月・火・水の3平日遅れで線の内側。末尾は今までどおり0で埋まる
+def test_pageviews_within_line_build_features_with_trailing_last_value(caplog):
+    # 金曜で止まった表は月・火・水の3平日遅れで線の内側。末尾は表の最後の値で埋まる（#2340）
     result, _fresh, _mock_upsert = _run("us", "AAPL", caplog, _pageviews("2026-10-16"))
 
     assert result is not None
     data = result[2]
     assert data is not None
-    assert data["pageviews_lag1"].iloc[-1] == 0.0
+    assert data["pageviews_lag1"].iloc[-1] == 1000.0
     assert data["pageviews_lag1"].iloc[-10] == 1000.0
 
 
