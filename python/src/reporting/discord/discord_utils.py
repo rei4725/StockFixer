@@ -78,6 +78,11 @@ from src.utils.japan_time import format_jst, format_jst_from_iso
 logger = logging.getLogger(__name__)
 
 
+def _jst_time_field() -> dict:
+    """完了・手入れの知らせに付ける時刻の欄（JST）の辞書を返す。"""
+    return {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True}
+
+
 def send_daily_pipeline_completion(
     data_count: Optional[int] = None,
     prediction_markets: Optional[list] = None,
@@ -99,7 +104,7 @@ def send_daily_pipeline_completion(
     """
     # 1. 完了メッセージを embed fields（2カラムグリッド）で送信
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        _jst_time_field(),
     ]
     if data_count is not None:
         fields.append({"name": "📊 取得データ", "value": f"{data_count:,} 件", "inline": True})
@@ -156,7 +161,7 @@ def send_daily_pipeline_error(error_message: str) -> bool:
         成功時True、失敗時False
     """
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        _jst_time_field(),
         {"name": "❌ エラー", "value": error_message, "inline": False},
     ]
 
@@ -199,7 +204,7 @@ def send_daily_order_completion(
     """
     spec = get_daily_order_spec(trading_stopped=trading_stopped)
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        _jst_time_field(),
         {"name": "⚙️ モード", "value": mode, "inline": True},
         {"name": "🟢 買い注文", "value": f"{buy_orders:,} 件", "inline": True},
         {"name": "🔴 売り注文", "value": f"{sell_orders:,} 件", "inline": True},
@@ -262,7 +267,7 @@ def send_daily_settle_completion(
         成功時 True、失敗時 False
     """
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        _jst_time_field(),
         {"name": "📊 約定件数", "value": f"{settled_count:,} 件", "inline": True},
     ]
     detail_field = safe_trade_detail_field(details)
@@ -415,14 +420,14 @@ def send_db_maintenance_completion(
     if error:
         spec = DB_MAINTENANCE_ERROR
         fields: list[dict] = [
-            {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+            _jst_time_field(),
             {"name": "❌ エラー", "value": error, "inline": False},
         ]
     else:
         spec = DB_MAINTENANCE_COMPLETION
         diff_mb = size_after_mb - size_before_mb
         fields = [
-            {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+            _jst_time_field(),
             {"name": "⏱ 処理時間", "value": f"{elapsed_seconds:.1f} 秒", "inline": True},
             {
                 "name": "💾 DBサイズ",
@@ -456,13 +461,13 @@ def send_backup_completion(
     if error:
         spec = DB_BACKUP_ERROR
         fields: list[dict] = [
-            {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+            _jst_time_field(),
             {"name": "❌ エラー", "value": error, "inline": False},
         ]
     else:
         spec = DB_BACKUP_COMPLETION
         fields = [
-            {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+            _jst_time_field(),
             {"name": "⏱ 処理時間", "value": f"{elapsed_seconds:.1f} 秒", "inline": True},
             {"name": "💾 サイズ", "value": f"{size_mb:,.2f} MB", "inline": True},
             {"name": "🗑 削除世代", "value": f"{pruned_count:,} 件", "inline": True},
