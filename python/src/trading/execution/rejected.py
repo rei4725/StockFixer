@@ -4,7 +4,7 @@ from typing import Any
 
 from src.utils.logger import get_logger
 
-from .sl_tp import _is_rejected
+from .rejection import _is_rejected
 from .stats import OrderExecutionStats
 
 logger = get_logger(__name__)
