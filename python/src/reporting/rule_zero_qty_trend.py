@@ -12,17 +12,12 @@ budget）を書く（#1997）。ここでは読むだけで、日・銘柄ごと
 - 読めないファイル・形の違う JSON は警告を出して飛ばす（order_sector_cap_trend.py の読み方にそろえる）
 """
 
-import glob
-import json
-import os
 from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
 
-from src.utils.logger import get_logger
-
-logger = get_logger(__name__)
+from src.reporting.order_gate_trend import read_order_records
 
 ZERO_QTY_KEY = "zero_qty_symbols"
 DAILY_COLUMNS: tuple[str, ...] = (
@@ -78,20 +73,7 @@ def _int(value: Any) -> int | None:
 
 
 def _load_records(rule_dir: str) -> list[dict]:
-    records: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(rule_dir, "*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                record = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("ルールの道の記録の JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(record, dict):
-            logger.warning("ルールの道の記録の JSON の形が違うため飛ばす: %s", path)
-            continue
-        record.setdefault("date", os.path.splitext(os.path.basename(path))[0])
-        records.append(record)
-    return records
+    return read_order_records(rule_dir, label="ルールの道の記録")
 
 
 def _to_row(item: Any) -> ZeroQtyRow | None:
