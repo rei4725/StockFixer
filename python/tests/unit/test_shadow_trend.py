@@ -172,7 +172,12 @@ _NEW_COLUMNS = [
     "production_daily_rank_corr",
     "challenger_daily_rank_corr",
     "win_rule",
+    "challenger_trained_at",
+    "production_changed_at",
+    "eligible",
+    "gate_reason",
 ]
+_GATE_COLUMNS = ("challenger_trained_at", "production_changed_at", "eligible", "gate_reason")
 
 
 @pytest.fixture
@@ -266,3 +271,58 @@ def test_wrong_types_of_status_fields_are_empty():
     assert math.isnan(row["fresh_challenger_count"])
     assert row["shadow_error"] is None
     assert math.isnan(row["challenger_daily_rank_corr"])
+
+
+def test_gate_columns_of_full_week():
+    # 4つの欄がそろった週（#2335）
+    full = _full("2026-W48", 0.4, 0.3, False, False, "no_shadow_data")
+    full.update(
+        {
+            "challenger_trained_at": "2026-11-29T18:00:00+00:00",
+            "production_changed_at": "2026-11-23T13:35:00+00:00",
+            "eligible": False,
+            "reason": "R" * 500,
+        }
+    )
+    df = build_shadow_trend([full])
+    assert list(df.columns) == SHADOW_COLUMNS
+    row = df.iloc[0]
+    assert row["challenger_trained_at"] == "2026-11-29T18:00:00+00:00"
+    assert row["production_changed_at"] == "2026-11-23T13:35:00+00:00"
+    assert row["eligible"] is False
+    assert row["gate_reason"] == "R" * SHADOW_ERROR_HEAD
+
+
+def test_gate_columns_short_reason_and_true_eligible():
+    record = {"week": "2026-W49", "eligible": True, "reason": "challenger wins"}
+    row = build_shadow_trend([record]).iloc[0]
+    assert row["eligible"] is True
+    assert row["gate_reason"] == "challenger wins"
+
+
+def test_gate_columns_empty_for_old_week(status_dir):
+    df = load_shadow_trend(str(status_dir))
+    for _, row in df.iterrows():
+        for column in _GATE_COLUMNS:
+            assert row[column] is None
+
+
+def test_gate_columns_null_and_wrong_types_are_empty():
+    record = {
+        "week": "2026-W48",
+        "challenger_trained_at": 3,
+        "production_changed_at": None,
+        "eligible": None,
+        "reason": ["x"],
+    }
+    row = build_shadow_trend([record]).iloc[0]
+    for column in _GATE_COLUMNS:
+        assert row[column] is None
+
+
+def test_markdown_shows_gate_columns():
+    record = {"week": "2026-W48", "eligible": False, "reason": "no_shadow_data"}
+    lines = format_shadow_markdown(build_shadow_trend([record])).splitlines()
+    for column in _GATE_COLUMNS:
+        assert column in lines[0]
+    assert lines[2].endswith("| False | no_shadow_data |")
