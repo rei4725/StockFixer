@@ -152,17 +152,29 @@ def _wf_mean(df: pd.DataFrame, model_name: str, col: str) -> Optional[float]:
     return float(val) if not pd.isna(val) else None
 
 
+def _strict(raise_on_error: bool) -> dict:
+    """読み込みに渡す raise_on_error。既定（False）の呼び出しは引数を足さず今までの形のままにする。"""
+    return {"raise_on_error": True} if raise_on_error else {}
+
+
 def _load_model_window(
-    model_name: str, horizon: int, window: Optional[ChallengerWindow] = None
+    model_name: str,
+    horizon: int,
+    window: Optional[ChallengerWindow] = None,
+    raise_on_error: bool = False,
 ) -> pd.DataFrame:
     """指定モデルの直近 DEFAULT_EVALUATION_DAYS 日分の採点の行を全部読む（#958）。
 
     challenger のラベルは今の challenger の予想の行に絞り、window を渡したモデルは
     その challenger の行がある日に絞る（#1327）。どちらも production が変わった後の行だけに
-    なる（#1559）。
+    なる（#1559）。raise_on_error が True なら読み込みの例外を空の表にせず投げる（#2375）。
     """
     df = load_prediction_accuracy(
-        horizon=horizon, limit=0, model_name=model_name, days=DEFAULT_EVALUATION_DAYS
+        horizon=horizon,
+        limit=0,
+        model_name=model_name,
+        days=DEFAULT_EVALUATION_DAYS,
+        **_strict(raise_on_error),
     )
     if model_name == CHALLENGER_LABEL:
         df, _ = filter_comparable_challenger(df)
@@ -171,22 +183,31 @@ def _load_model_window(
     return df
 
 
-def _challenger_window(shadow_model_name: str, horizon: int) -> Optional[ChallengerWindow]:
+def _challenger_window(
+    shadow_model_name: str, horizon: int, raise_on_error: bool = False
+) -> Optional[ChallengerWindow]:
     """shadow が challenger のラベルなら、今の challenger の窓（日数と件数）を返す。"""
     if shadow_model_name != CHALLENGER_LABEL:
         return None
     df = load_prediction_accuracy(
-        horizon=horizon, limit=0, model_name=shadow_model_name, days=DEFAULT_EVALUATION_DAYS
+        horizon=horizon,
+        limit=0,
+        model_name=shadow_model_name,
+        days=DEFAULT_EVALUATION_DAYS,
+        **_strict(raise_on_error),
     )
     _, window = filter_comparable_challenger(df)
     return window
 
 
 def _compute_hit_rate(
-    model_name: str, horizon: int, window: Optional[ChallengerWindow] = None
+    model_name: str,
+    horizon: int,
+    window: Optional[ChallengerWindow] = None,
+    raise_on_error: bool = False,
 ) -> Optional[float]:
     """prediction_accuracy テーブルから指定モデルの方向正解率を返す。"""
-    df = _load_model_window(model_name, horizon, window)
+    df = _load_model_window(model_name, horizon, window, **_strict(raise_on_error))
     if df.empty or "direction_match" not in df.columns:
         return None
     if "model_name" in df.columns:
@@ -197,13 +218,16 @@ def _compute_hit_rate(
 
 
 def _compute_prediction_mae(
-    model_name: str, horizon: int, window: Optional[ChallengerWindow] = None
+    model_name: str,
+    horizon: int,
+    window: Optional[ChallengerWindow] = None,
+    raise_on_error: bool = False,
 ) -> Optional[float]:
     """prediction_accuracy テーブルから予想の MAE（|predicted_ratio - actual_ratio| の平均）を返す。
 
     window を渡すと、その challenger の窓の日に絞って測る（#1727）。
     """
-    df = _load_model_window(model_name, horizon, window)
+    df = _load_model_window(model_name, horizon, window, **_strict(raise_on_error))
     if df.empty:
         return None
     if "model_name" in df.columns:
@@ -218,14 +242,17 @@ def _compute_prediction_mae(
 
 
 def _compute_baseline_metrics(
-    model_name: str, horizon: int, window: Optional[ChallengerWindow] = None
+    model_name: str,
+    horizon: int,
+    window: Optional[ChallengerWindow] = None,
+    raise_on_error: bool = False,
 ) -> dict:
     """prediction_accuracy から基準の的中率・MAE・順位相関・予想のばらつきを返す（#1309）。
 
     日ごとの物差し（prediction_std・daily_rank_corr）は、影の比べと同じく市場と取引日で
     束ねる（#2235）。1回の予想は jp と us を同じ predicted_at で書くため。
     """
-    df = _load_model_window(model_name, horizon, window)
+    df = _load_model_window(model_name, horizon, window, **_strict(raise_on_error))
     if not df.empty and "model_name" in df.columns:
         df = df[df["model_name"] == model_name]
     return baseline_metrics(_with_market_day(df))
@@ -297,6 +324,7 @@ def evaluate_promotion(
     require_manual_approval: bool = True,
     shadow_run_id: Optional[str] = None,
     current_run_id: Optional[str] = None,
+    raise_on_error: bool = False,
 ) -> PromotionResult:
     """shadow モデルの昇格可否を判定する。
 
@@ -317,6 +345,8 @@ def evaluate_promotion(
         require_manual_approval: True の場合、eligible=True でも手動承認が必要
         shadow_run_id: shadow モデルの run_id（省略時は最新を使用）
         current_run_id: current モデルの run_id（省略時は最新を使用）
+        raise_on_error: True なら prediction_accuracy の読み込みの例外を空の表にせず投げ、
+            読めない週を「基準未達」と分ける（#2375）。既定の False は今までどおり空として扱う
 
     Returns:
         PromotionResult: 判定結果（eligible + criteria + reason）
@@ -350,15 +380,19 @@ def evaluate_promotion(
     # --- prediction_accuracy 成績 ---
     # challenger は今の版の予想の日だけ、current もその日だけで比べる（#1327）。
     # production が変わっていれば、変わり目より後の行だけにする（#1559）
-    window = _challenger_window(shadow_model_name, horizon)
+    # 読み込みの失敗を「基準未達」にしないとき（週次学習の道）は例外を投げる（#2375）
+    strict = _strict(raise_on_error)
+    window = _challenger_window(shadow_model_name, horizon, raise_on_error=raise_on_error)
     paired: dict = {"window": window} if window is not None else {}
-    shadow_hit_rate = _compute_hit_rate(shadow_model_name, horizon)
-    shadow_mae = _compute_prediction_mae(shadow_model_name, horizon)
-    current_mae = _compute_prediction_mae(current_model_name, horizon, **paired)
+    shadow_hit_rate = _compute_hit_rate(shadow_model_name, horizon, **strict)
+    shadow_mae = _compute_prediction_mae(shadow_model_name, horizon, **strict)
+    current_mae = _compute_prediction_mae(current_model_name, horizon, **paired, **strict)
     current_hit_rate = (
-        _compute_hit_rate(current_model_name, horizon, **paired) if wf_not_comparable else None
+        _compute_hit_rate(current_model_name, horizon, **paired, **strict)
+        if wf_not_comparable
+        else None
     )
-    baseline_current = _compute_baseline_metrics(current_model_name, horizon, **paired)
+    baseline_current = _compute_baseline_metrics(current_model_name, horizon, **paired, **strict)
 
     # --- 各基準の判定 ---
     # WF を比べられないときの 1〜3 の passed は None（判定に使わない）
@@ -413,7 +447,7 @@ def evaluate_promotion(
             c["note"] = note
 
     # 4. Hit Rate（常に多い方との差が同じ窓の current 以上。#1985）
-    baseline_shadow = _compute_baseline_metrics(shadow_model_name, horizon)
+    baseline_shadow = _compute_baseline_metrics(shadow_model_name, horizon, **strict)
     criteria_hit_rate = _hit_rate_criterion(
         shadow_hit_rate, current_hit_rate, baseline_shadow, baseline_current, wf_not_comparable
     )
