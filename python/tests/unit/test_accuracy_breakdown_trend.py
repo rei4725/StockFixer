@@ -196,8 +196,59 @@ def test_build_rejects_unknown_kind(accuracy_dir):
 def test_empty_dir_gives_empty_tables(tmp_path):
     df = load_breakdown_trend(str(tmp_path), kind="sector")
     assert df.empty
-    assert list(df.columns[-len(BREAKDOWN_METRICS) :]) == list(BREAKDOWN_METRICS)
+    assert list(df.columns[-len(BREAKDOWN_METRICS) - 1 :]) == list(BREAKDOWN_METRICS) + [
+        "version_since"
+    ]
     assert summarize_breakdown_trend(df, window=5).empty
+
+
+def _versioned_section(since, acc, n):
+    section = _section(by_sector={"Tech": _bucket(n, acc, 0.5, acc - 0.5, 0.5, 0.1)})
+    if since is not None:
+        section["version_since"] = since
+    return section
+
+
+def test_summary_splits_by_version_since(tmp_path):
+    # 11-02 は古い JSON（鍵なし）、11-03 は None、11-04 と 11-05 は新しい版
+    _write(tmp_path, "2026-11-02", {"challenger": {"1": _versioned_section(None, 0.2, 10)}})
+    old = _versioned_section(None, 0.4, 10)
+    old["version_since"] = None
+    _write(tmp_path, "2026-11-03", {"challenger": {"1": old}})
+    new_since = "2026-11-03T20:25:00+00:00"
+    _write(tmp_path, "2026-11-04", {"challenger": {"1": _versioned_section(new_since, 0.8, 10)}})
+    _write(tmp_path, "2026-11-05", {"challenger": {"1": _versioned_section(new_since, 0.6, 30)}})
+
+    df = load_breakdown_trend(str(tmp_path), kind="sector")
+    assert list(df.columns[-1:]) == ["version_since"]
+    assert list(df["version_since"]) == ["", "", new_since, new_since]
+
+    summary = summarize_breakdown_trend(df, window=5)
+    assert list(summary.columns[-1:]) == ["version_since"]
+    assert len(summary) == 2
+    new = _one(summary, version_since=new_since)
+    assert new["first_date"] == "2026-11-04"
+    assert new["n_days"] == 2
+    assert new["n_scored_total"] == 40.0
+    # (0.8*10 + 0.6*30) / 40 = 0.65。前の版の 0.2・0.4 は入らない
+    assert new["direction_accuracy_wavg"] == pytest.approx(0.65)
+    old_row = _one(summary, version_since="")
+    assert old_row["last_date"] == "2026-11-03"
+    # (0.2*10 + 0.4*10) / 20 = 0.3
+    assert old_row["direction_accuracy_wavg"] == pytest.approx(0.3)
+
+
+def test_summary_window_counts_days_within_version(tmp_path):
+    new_since = "2026-11-03T20:25:00+00:00"
+    _write(tmp_path, "2026-11-02", {"production": {"1": _versioned_section(None, 0.2, 10)}})
+    _write(tmp_path, "2026-11-03", {"production": {"1": _versioned_section(None, 0.4, 10)}})
+    _write(tmp_path, "2026-11-04", {"production": {"1": _versioned_section(new_since, 0.8, 10)}})
+
+    df = load_breakdown_trend(str(tmp_path), kind="sector")
+    summary = summarize_breakdown_trend(df, window=1)
+    # 直近1日は版ごとに数える。古い版は 11-03、新しい版は 11-04
+    assert _one(summary, version_since="")["direction_accuracy_wavg"] == pytest.approx(0.4)
+    assert _one(summary, version_since=new_since)["direction_accuracy_wavg"] == pytest.approx(0.8)
 
 
 def test_report_without_models_is_skipped(tmp_path):

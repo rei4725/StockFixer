@@ -12,6 +12,7 @@ from src.utils.db import db_connection
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
+from .rejection import _is_rejected
 from .stats import OrderExecutionStats
 
 logger = get_logger(__name__)
@@ -125,6 +126,15 @@ def _record_order(
     （paper_real_diff）を記録する（#586: かつて存在しない `orders` テーブルへの
     INSERT がここにあり、例外で以下の処理全体が握りつぶされていた）。
     """
+    if _is_rejected(order_result):
+        # 断りは約定の差にも追跡件数にも入れず、同じ鍵の前の注文番号を上書きしない (#2333)
+        logger.warning(
+            "[exec] 断られた注文は記録しない (%s): status=%s order_id=%s",
+            symbol,
+            order_result.get("status"),
+            order_result.get("order_id"),
+        )
+        return
     order_id = str(order_result.get("order_id", ""))
     if mode == "paper" and order_id:
         target_exit_date: str | None = None
