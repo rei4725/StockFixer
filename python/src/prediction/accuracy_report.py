@@ -236,10 +236,12 @@ def _with_abs_error(rows: pd.DataFrame) -> pd.DataFrame:
 
     1回の予想は jp と us を同じ predicted_at で書くので、回の時刻で束ねると市場の間の水準の差を
     銘柄の並べの腕と取り違える（#2141）。影の比べ（shadow_evaluation、#2072）と同じ束ね方。
+    direction_match が NULL の行（記録待ちの分割の段差で採点を外した行）は落とし、
+    採点の件数・日数・大きさの分位に数えない（#2357）。
     """
     if rows is None or rows.empty:
         rows = pd.DataFrame(columns=_ACCURACY_COLUMNS)
-    rows = rows.copy()
+    rows = rows.dropna(subset=["direction_match"]).copy()
     # 0件の表は列の型が str と object に割れて足せないので、行ごとに作る
     rows["date"] = [f"{m}:{d}" for m, d in zip(rows["market"], _base_days(rows))]
     rows["abs_error"] = (
