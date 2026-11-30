@@ -124,13 +124,28 @@ def _resample_ohlcv(df: pd.DataFrame, rule: str) -> pd.DataFrame:
     return resampled.dropna(subset=["Open", "High", "Low", "Close"])
 
 
-def _add_multi_timeframe_features(df: pd.DataFrame, params: dict) -> pd.DataFrame:
+def _with_warmup_bars(df: pd.DataFrame, warmup: pd.DataFrame | None) -> pd.DataFrame:
+    """窓より前の暖めの足を、窓の足の前に足す（#2363）。窓と重なる足は使わない。"""
+    if warmup is None or warmup.empty or not isinstance(warmup.index, pd.DatetimeIndex):
+        return df
+    prior = warmup[warmup.index < df.index.min()]
+    cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df.columns]
+    if prior.empty or any(c not in prior.columns for c in cols):
+        return df
+    return pd.concat([prior[cols], df[cols]]).sort_index()
+
+
+def _add_multi_timeframe_features(
+    df: pd.DataFrame, params: dict, warmup: pd.DataFrame | None = None
+) -> pd.DataFrame:
     if not isinstance(df.index, pd.DatetimeIndex) or df.empty:
         return df
 
     enriched = df.copy()
+    # 週足・月足の EMA・MACD・RSI は窓の頭を種にすると暖まらないため、前の足から作る
+    base = _with_warmup_bars(df, warmup)
     for prefix, rule in _MULTI_TIMEFRAME_RULES.items():
-        resampled = _resample_ohlcv(df, rule)
+        resampled = _resample_ohlcv(base, rule)
         if resampled.empty:
             continue
 
@@ -149,7 +164,10 @@ def _add_multi_timeframe_features(df: pd.DataFrame, params: dict) -> pd.DataFram
 
 
 def add_technical_indicators(
-    df: pd.DataFrame, params: dict = None, timeframe: str = "1d"
+    df: pd.DataFrame,
+    params: dict = None,
+    timeframe: str = "1d",
+    warmup: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """
      DataFrameにテクニカル指標を追加する
@@ -160,6 +178,8 @@ def add_technical_indicators(
              省略時は `_DEFAULT_TA_PARAMS` のデフォルト値を使用。
              例: {"rsi_window": 21, "bb_window": 14}
          timeframe (str): 入力時間軸。日足(`1d`)時は週足・月足のトレンド特徴量も追加する。
+         warmup (pd.DataFrame, optional): df より前の日足の OHLCV。週足・月足の指標を
+             暖めるためだけに使い、日足の指標と返す行は変えない（#2363）。
 
      Returns:
          pd.DataFrame: テクニカル指標が追加されたDataFrame
@@ -276,7 +296,7 @@ def add_technical_indicators(
         df["is_month_end"] = df.index.is_month_end.astype(int)
 
     if timeframe == "1d":
-        df = _add_multi_timeframe_features(df, p)
+        df = _add_multi_timeframe_features(df, p, warmup)
 
     return df
 
