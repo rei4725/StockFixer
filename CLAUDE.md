@@ -181,6 +181,10 @@ Brokers are injected into services; never referenced concretely from above layer
 - **Logs**: `Logs/` — rotating INFO + ERROR logs
 - **Results**: `python/results/` — backtest CSVs, `optimal_params.json`
 
+### Research (`research/`)
+
+本番と切り離した研究の台（`sfr` パッケージ）。本番のコードは import しない。予想や戦略の新しい案は、本番を変える前にここで測る。holdout（2026-06-01 以後）は1回だけ使い `research/holdout_log.md` に残す。詳しくは `research/README.md`。
+
 ---
 
 ## Git Workflow
