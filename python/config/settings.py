@@ -185,7 +185,10 @@ class Settings(BaseSettings):
     # ---------- 日次データ取得の失敗判定（orchestration/jobs/daily.py [1/6]） ----------
     # 取得のスキップ+エラーが対象銘柄数のこの割合を超えた日は CRITICAL の失敗にし、
     # 古い特徴量での予測保存を止める（#811）。
-    DAILY_FETCH_MAX_UNAVAILABLE_RATIO: float = Field(default=0.5)
+    # nan や 1 以上では `>` の比べがいつも偽になり止めが黙って外れるので、起動時に落とす（#2289）。
+    DAILY_FETCH_MAX_UNAVAILABLE_RATIO: float = Field(
+        default=0.5, ge=0.0, lt=1.0, allow_inf_nan=False
+    )
 
     # ---------- スケジューラリトライ設定 ----------
     SCHEDULER_MAX_RETRIES: int = Field(default=3)
