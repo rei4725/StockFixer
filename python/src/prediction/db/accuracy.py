@@ -203,7 +203,8 @@ def load_drift_summary(
 
     Args:
         horizon: 対象ホライズン
-        recent_n: 直近何件を対象にするか（銘柄ごとに最新 N 件）
+        recent_n: 直近何件を対象にするか（銘柄ごとに採点した最新 N 件。
+            direction_match が NULL の行は窓にも n_samples にも数えない。#2344）
         model_name: 対象のモデル名ラベル（challenger の採点を混ぜない。#877）
         raise_on_error: True なら読み込みの失敗を空の表にせず投げ直す
             （日次ドリフト検査が「精度データなし」と分けるため。#1271）
@@ -224,6 +225,7 @@ def load_drift_summary(
                         ) AS rn
                     FROM prediction_accuracy
                     WHERE horizon = %s AND model_name = %s
+                        AND direction_match IS NOT NULL
                 )
                 SELECT
                     market,
