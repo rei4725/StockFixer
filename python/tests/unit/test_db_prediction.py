@@ -748,6 +748,56 @@ class TestLoadDriftSummary(_TmpDbTestCase):
         self.assertTrue(df.empty)
 
 
+def _accuracy_row(predicted_at: str, match, predicted_ratio: float = 0.02) -> dict:
+    """jp/6861 の prediction_accuracy の1行を作る。match が None なら採点を外した行。"""
+    scored = match is not None
+    return {
+        "market": "jp",
+        "symbol": "6861",
+        "model_name": "production",
+        "predicted_at": predicted_at,
+        "horizon": 1,
+        "predicted_price": 100.0,
+        "actual_price": 101.0 if scored else None,
+        "predicted_ratio": predicted_ratio,
+        "actual_ratio": 0.01 if scored else None,
+        "direction_match": match,
+    }
+
+
+class TestLoadDriftSummaryNullRows(_TmpDbTestCase):
+    """direction_match が NULL の行を窓と n_samples に数えないこと（#2344）"""
+
+    def setUp(self):
+        super().setUp()
+        # 古い順: 11日 外れ（採点）、12日 当たり、13日 当たり、14日 NULL、15日 NULL
+        save_prediction_accuracy(
+            [
+                _accuracy_row("20260411_120000", False, predicted_ratio=0.05),
+                _accuracy_row("20260412_120000", True),
+                _accuracy_row("20260413_120000", True),
+                _accuracy_row("20260414_120000", None),
+                _accuracy_row("20260415_120000", None),
+            ]
+        )
+
+    def test_n_samples_counts_scored_rows_only(self):
+        df = load_drift_summary(horizon=1, recent_n=30)
+        self.assertEqual(int(df.iloc[0]["n_samples"]), 3)
+
+    def test_window_takes_recent_scored_rows(self):
+        # 直近2件の採点は 13日・12日（どちらも当たり）。NULL の 14日・15日 が席を取らない
+        df = load_drift_summary(horizon=1, recent_n=2)
+        self.assertEqual(int(df.iloc[0]["n_samples"]), 2)
+        self.assertAlmostEqual(float(df.iloc[0]["direction_accuracy"]), 1.0)
+        self.assertAlmostEqual(float(df.iloc[0]["mean_abs_error"]), 0.01)
+
+    def test_window_of_three_reaches_older_miss(self):
+        df = load_drift_summary(horizon=1, recent_n=3)
+        self.assertEqual(int(df.iloc[0]["n_samples"]), 3)
+        self.assertAlmostEqual(float(df.iloc[0]["direction_accuracy"]), 2 / 3)
+
+
 def _mixed_model_rows() -> list[dict]:
     """jp/7203 に production（当たり・誤差0）と challenger（外れ・誤差0.1）を10件ずつ作る。"""
     rows = []

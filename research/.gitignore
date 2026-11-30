@@ -1,0 +1,4 @@
+data/
+# 結果の表は残す（ルートの .gitignore の *.csv を打ち消す）
+!results/*.csv
+!results_*.csv
