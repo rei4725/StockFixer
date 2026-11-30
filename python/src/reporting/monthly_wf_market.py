@@ -9,17 +9,10 @@ from __future__ import annotations
 
 from typing import Optional
 
+from src.reporting.monthly_format import _f2, _pct
 from src.reporting.types import WfMarketKPI
 
 WF_MARKET_SECTION = "## Walk-Forward の市場ごとの内訳"
-
-
-def _pct(val: Optional[float]) -> str:
-    return f"{val * 100:.2f}%" if val is not None else "N/A"
-
-
-def _f2(val: Optional[float]) -> str:
-    return f"{val:.2f}" if val is not None else "N/A"
 
 
 def wf_market_lines(rows: Optional[list[WfMarketKPI]]) -> list[str]:
