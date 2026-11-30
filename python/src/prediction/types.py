@@ -13,8 +13,6 @@ import pandas as pd
 
 from src.domain.types import HorizonResult as HorizonResult  # noqa: F401
 from src.domain.types import PredictionResult as PredictionResult  # noqa: F401
-from src.domain.types import ShapFeatureContribution as ShapFeatureContribution  # noqa: F401
-from src.domain.types import SignalSnapshot as SignalSnapshot  # noqa: F401
 
 # 統合モデル（production, horizon=1d）の canonical なモデル名リスト。
 #
