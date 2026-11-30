@@ -178,5 +178,49 @@ class TestAddPageviewFeatures(unittest.TestCase):
             self.assertFalse(out[col].isna().any(), f"{col} に NaN が残存")
 
 
+class TestPageviewsBehindLastBar(unittest.TestCase):
+    """表が最後の足より線の内で遅れたとき、遅れた足を0にしない（#2340）。"""
+
+    def _bars(self, end: str, n: int = 40) -> pd.DataFrame:
+        idx = pd.bdate_range(end=end, periods=n)
+        return pd.DataFrame({"close": np.arange(n, dtype=float)}, index=idx)
+
+    def test_lagging_bars_forward_filled(self):
+        for behind in (1, 2, 3):
+            with self.subTest(behind=behind):
+                df = self._bars("2024-03-29")
+                table_idx = pd.date_range(df.index.min(), df.index[-1 - behind], freq="D")
+                views = np.arange(100, 100 + len(table_idx), dtype=float)
+                pageview_df = pd.DataFrame({"pageviews": views}, index=table_idx)
+                out = add_pageview_features(df, pageview_df=pageview_df)
+                tail = out.iloc[-behind:]
+                self.assertTrue((tail["pageviews"] == views[-1]).all(), tail["pageviews"].tolist())
+                self.assertTrue((tail["pageviews_momentum"] != -1.0).all())
+                self.assertEqual(tail["pageviews_momentum"].iloc[-1], 0.0)
+
+    def test_full_table_unchanged(self):
+        df = self._bars("2024-03-29")
+        table_idx = pd.date_range(df.index.min(), df.index.max(), freq="D")
+        views = np.arange(100, 100 + len(table_idx), dtype=float)
+        pageview_df = pd.DataFrame({"pageviews": views}, index=table_idx)
+        out = add_pageview_features(df, pageview_df=pageview_df)
+        expected = pageview_df["pageviews"].reindex(df.index)
+        self.assertTrue((out["pageviews"].values == expected.values).all())
+
+    def test_gap_inside_table_still_zero(self):
+        df = self._bars("2024-03-29")
+        table_idx = pd.DatetimeIndex([d for d in df.index if d != df.index[-5]])
+        pageview_df = pd.DataFrame({"pageviews": 50.0}, index=table_idx)
+        out = add_pageview_features(df, pageview_df=pageview_df)
+        self.assertEqual(out["pageviews"].iloc[-5], 0.0)
+        self.assertEqual(out["pageviews"].iloc[-1], 50.0)
+
+    def test_no_article_still_zero(self):
+        df = self._bars("2024-03-29")
+        out = add_pageview_features(df, pageview_df=None)
+        self.assertTrue((out["pageviews"] == 0.0).all())
+        self.assertTrue((out["pageviews_momentum"] == 0.0).all())
+
+
 if __name__ == "__main__":
     unittest.main()

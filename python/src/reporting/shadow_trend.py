@@ -8,6 +8,8 @@
   challenger_wins が false の週・challenger_constant が true の週の続いた数を足す
 - 右端に、影の比べとゲートの成否・今週の challenger の数・shadow_error の頭・
   勝ちの決め方（daily_rank_corr と win_rule）の列を足す（#2061）
+- その後ろに、challenger の学習の時刻・production の替わった時刻・ゲートの判定（eligible）と
+  理由（記録の reason の頭）の列を足す（#2335）
 - 欄の無い古い週はその列を空にする。続いた数は、その欄の値が条件に合う週だけを数え、
   合わない週と欄の無い週で 0 に戻る
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
@@ -86,6 +88,13 @@ SHADOW_COLUMNS += [
     WIN_RULE,
 ]
 
+# production の替わった時刻・challenger の学習の時刻・ゲートの判定と理由（#2335）。
+# 今の列の並びを変えないよう、#2061 の列の後ろに足す
+GATE_TEXT_COLUMNS: tuple[str, ...] = ("challenger_trained_at", "production_changed_at")
+ELIGIBLE = "eligible"
+GATE_REASON = "gate_reason"
+SHADOW_COLUMNS += [*GATE_TEXT_COLUMNS, ELIGIBLE, GATE_REASON]
+
 
 def load_shadow_records(shadow_dir: str) -> list[dict]:
     """shadow_dir の YYYY-Www.json を週の順に読む（読めないものは飛ばす）。"""
@@ -140,6 +149,11 @@ def _row(record: dict) -> dict:
     for column in RANK_NUMBER_COLUMNS:
         row[column] = _number(record.get(column))
     row[WIN_RULE] = _text(record.get(WIN_RULE))
+    for column in GATE_TEXT_COLUMNS:
+        row[column] = _text(record.get(column))
+    row[ELIGIBLE] = _flag(record.get(ELIGIBLE))
+    reason = _text(record.get("reason"))
+    row[GATE_REASON] = None if reason is None else reason[:SHADOW_ERROR_HEAD]
     return row
 
 
@@ -169,7 +183,14 @@ def build_shadow_trend(records: list[dict]) -> pd.DataFrame:
     for column in list(FLAG_COLUMNS) + list(TEXT_COLUMNS):
         df[column] = df[column].astype(object)
     # 文字の列は pandas が空を NaN にするため、足した列は空を None にそろえる
-    for column in [*STATUS_FLAG_COLUMNS, SHADOW_ERROR, WIN_RULE]:
+    for column in [
+        *STATUS_FLAG_COLUMNS,
+        SHADOW_ERROR,
+        WIN_RULE,
+        *GATE_TEXT_COLUMNS,
+        ELIGIBLE,
+        GATE_REASON,
+    ]:
         values = df[column].astype(object)
         df[column] = values.where(values.notna(), None)
     return df.reset_index(drop=True)

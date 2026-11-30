@@ -105,6 +105,29 @@ def pageviews_stale(
     return True
 
 
+def _fill_after_table_end(aligned: pd.Series, table: pd.Series) -> pd.Series:
+    """表の最後の日より後の足だけを、表の最後の値で前に埋める（#2340）。
+
+    日次の回は UTC の日が終わる前に始まるので、最新の足の日の数はまだ表に無い。
+    0 で埋めると予想に使う最新の行だけ注目度が 0 に落ち、学習の行と食い違う。
+    表の中の日付の抜けは今までどおり呼び出し元で 0 にする。
+    """
+    known = table.dropna()
+    if known.empty:
+        return aligned
+    known = known.sort_index()
+    last_day = pd.Timestamp(known.index[-1]).tz_localize(None).normalize()
+    bar_days = pd.DatetimeIndex(aligned.index)
+    if bar_days.tz is not None:
+        bar_days = bar_days.tz_localize(None)
+    after_end = (bar_days.normalize() > last_day) & aligned.isna().to_numpy()
+    if not after_end.any():
+        return aligned
+    filled = aligned.copy()
+    filled[after_end] = float(known.iloc[-1])
+    return filled
+
+
 def add_pageview_features(
     df: pd.DataFrame,
     pageview_df: Optional[pd.DataFrame] = None,
@@ -113,7 +136,8 @@ def add_pageview_features(
     """OHLCV + テクニカル指標 DataFrame に Wikipedia ページビュー特徴量を追加する。
 
     追加列:
-      - pageviews          : その日のページビュー数（欠損日は 0）
+      - pageviews          : その日のページビュー数（表の中の欠損日は 0、
+                             表の最後の日より後の足は表の最後の値）
       - pageviews_ma{w}    : window_days 日移動平均
       - pageviews_zscore   : 直近 30 日ベースラインからの標準化偏差（注目度スパイク）
       - pageviews_momentum : 前日比変化率（前日 0 のときは 0）
@@ -131,7 +155,8 @@ def add_pageview_features(
 
     if pageview_df is not None and not pageview_df.empty:
         pv = pageview_df.reindex(df.index)
-        df["pageviews"] = pv["pageviews"].fillna(0.0).astype(float)
+        views = _fill_after_table_end(pv["pageviews"], pageview_df["pageviews"])
+        df["pageviews"] = views.fillna(0.0).astype(float)
         logger.debug(
             "Wikipedia ページビュー特徴量を付与 (外部データ, %d件)",
             int(pv["pageviews"].notna().sum()),
