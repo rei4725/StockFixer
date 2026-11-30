@@ -124,6 +124,7 @@ def write_batch_to_db(
         skipped=skipped,
         macro_stale=batch_result.macro_stale,
         macro_missing=batch_result.macro_missing,
+        stale_bar_lags=batch_result.stale_bar_lags,
     )
     log_pipeline_summary("データ更新", final_batch)
     return final_batch
