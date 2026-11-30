@@ -129,6 +129,38 @@ def test_diff_empty_when_fixed_missing(compare_dir):
     assert math.isnan(jp["return_over_volatility_vs_fixed"])
 
 
+LIMIT_COLUMNS = ["symbols_target", "symbols_over_limit", "symbols_lacking_forecast"]
+
+
+def test_limit_columns_copied_and_missing_for_old_weeks():
+    new_us = _market([_form("fixed", None, 0.1, -0.2, 0.5)], symbols=90, failed=10)
+    new_us["symbols_over_limit"] = 435
+    new_us["symbols_lacking_forecast"] = 7
+    old_us = _market([_form("fixed", None, 0.1, -0.2, 0.5)])
+    for key in LIMIT_COLUMNS:
+        del old_us[key]
+    odd_us = _market([_form("fixed", None, 0.1, -0.2, 0.5)])
+    odd_us["symbols_over_limit"] = "many"
+    odd_us["symbols_lacking_forecast"] = True
+    df = build_compare_trend(
+        [
+            {"week": "2026-W46", "markets": {"us": old_us}},
+            {"week": "2026-W47", "markets": {"us": odd_us}},
+            {"week": "2026-W48", "markets": {"us": new_us}},
+        ]
+    )
+    assert list(df.columns)[-3:] == LIMIT_COLUMNS
+    old, odd, new = df.iloc[0], df.iloc[1], df.iloc[2]
+    assert new["symbols_target"] == 100.0
+    assert new["symbols_over_limit"] == 435.0
+    assert new["symbols_lacking_forecast"] == 7.0
+    for column in LIMIT_COLUMNS:
+        assert math.isnan(old[column])
+    assert odd["symbols_target"] == 4.0
+    assert math.isnan(odd["symbols_over_limit"])
+    assert math.isnan(odd["symbols_lacking_forecast"])
+
+
 def test_report_without_markets_is_skipped():
     df = build_compare_trend([{"week": "2026-W01"}, {"week": "2026-W02", "markets": {"us": {}}}])
     assert df.empty

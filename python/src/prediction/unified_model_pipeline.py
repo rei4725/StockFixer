@@ -10,7 +10,11 @@ from typing import Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from config.settings import DAILY_FETCH_MAX_UNAVAILABLE_RATIO, EARNINGS_MASK_WINDOW_DAYS
+from config.settings import (
+    DAILY_FETCH_MAX_UNAVAILABLE_RATIO,
+    EARNINGS_MASK_WINDOW_DAYS,
+    SENTIMENT_LOOKBACK_DAYS,
+)
 from src.domain.sentiment_sources import any_sentiment_source_configured, is_sentiment_feature
 from src.prediction.constant_prediction import check_unified_training
 from src.prediction.db import load_excluded_features
@@ -218,6 +222,20 @@ def drop_rows_reaching_cutoff(df: pd.DataFrame, cutoff: pd.Timestamp) -> pd.Data
     return df[keep.to_numpy(dtype=bool)]
 
 
+def _bars_outlast_sentiment_window(df: pd.DataFrame) -> bool:
+    """学習の足の窓が、センチメントを取る窓（SENTIMENT_LOOKBACK_DAYS 日）より長ければ True。
+
+    センチメントの表は直近の窓しか取らず、その外の足は「ニュースの無い日」と同じ0で埋まる。
+    学習の行のほとんどが取っていない0になり、予想の最新の行だけが本当の値を持つので、
+    取れる窓が学習の窓より短いあいだは列を特徴量にしない（#2350）。
+    """
+    if "date" not in df.columns or df.empty:
+        return False
+    day = pd.to_datetime(df["date"], errors="coerce")
+    span = day.max() - day.min()
+    return bool(pd.notna(span) and span > pd.Timedelta(days=SENTIMENT_LOOKBACK_DAYS))
+
+
 def prepare_unified_features(
     df: pd.DataFrame, apply_saved_exclusions: bool = True
 ) -> Tuple[pd.DataFrame, pd.Series]:
@@ -260,9 +278,10 @@ def prepare_unified_features(
     ]
 
     # 取得元のキー（us: NEWSAPI_KEY, jp: EDINET_API_KEY）がどの市場にも無いときは、
-    # 値が一度も入らないセンチメントの列を特徴量にしない（#1417）
+    # 値が一度も入らないセンチメントの列を特徴量にしない（#1417）。
+    # キーがあっても、足の窓が取る窓より長いあいだは外す（#2350）
     markets = df["market"].dropna().unique() if "market" in df.columns else []
-    if not any_sentiment_source_configured(markets):
+    if not any_sentiment_source_configured(markets) or _bars_outlast_sentiment_window(df):
         feature_cols = [c for c in feature_cols if not is_sentiment_feature(c)]
 
     # NaNを除去。落とす行は、保存済みの除外を当てる前の列で決める
