@@ -55,6 +55,11 @@ from src.market_data.split_refetch import (
     split_residual_steps,
     stock_split_ratios,
 )
+from src.market_data.stale_bar_lag import (
+    note_empty_diff,
+    reset_stale_bar_lags,
+    take_stale_bar_lags,
+)
 from src.market_data.technical import add_technical_indicators, create_basic_lag_features
 from src.market_data.wikipedia_features import (
     add_pageview_features,
@@ -182,7 +187,9 @@ def fetch_stock_data_with_features(
                         "差分データなし。取得の失敗か上場廃止の可能性）"
                     )
                     return None
-                logger.warning("差分データなし（営業日外の可能性）")
+                # jp の東証の営業日の足が欠けた銘柄は、休場日だけの空きと分けて控える（#2320）
+                if not note_empty_diff(market, symbol, db_latest_date, end_date):
+                    logger.warning("差分データなし（営業日外の可能性）")
             if not full_fetched and not repairs.empty:
                 # 足が止まった銘柄の見張りの後で直す（直す足だけでは見張りを通さない）
                 df = replace_bars(df, repairs)
@@ -453,6 +460,7 @@ def run_batch_pipeline(
     reset_edinet_stop()  # EDINET の打ち切りは回の中だけ。毎回1回目から試す（#1426）
     reset_macro_skips()  # 止まった列と欠けた列の控えも回の中だけ（#1634・#1642）
     reset_bar_repairs()  # 直した足の控えも回の中だけ（#2140）
+    reset_stale_bar_lags()  # 営業日の足が欠けた jp 銘柄の控えも回の中だけ（#2320）
 
     def _fetch_task(task) -> dict:
         """データ取得＋特徴量生成のみ（DB書き込みなし）"""
@@ -526,6 +534,7 @@ def run_batch_pipeline(
 
     batch_result = BatchResult(succeeded=succeeded, failed=failed, skipped=skipped)
     batch_result.macro_stale, batch_result.macro_missing = take_macro_skips()
+    batch_result.stale_bar_lags = take_stale_bar_lags()
     log_bar_repairs()
 
     if fetch_only:
