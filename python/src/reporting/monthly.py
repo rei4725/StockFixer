@@ -26,6 +26,7 @@ from src.reporting.kpi import (
     predicted_jst_date,
     window_start_jst,
 )
+from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
 from src.reporting.monthly_wf_market import wf_market_lines
 from src.reporting.types import MonthlyReportSummary, WfMarketKPI
@@ -218,12 +219,6 @@ def save_monthly_report_to_file(
     output_dir = Path(get_results_dir()) / "monthly"
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / f"{summary.target_month}_report.md"
-
-    def _pct(val: Optional[float]) -> str:
-        return f"{val * 100:.2f}%" if val is not None else "N/A"
-
-    def _f2(val: Optional[float]) -> str:
-        return f"{val:.2f}" if val is not None else "N/A"
 
     # paper/real 乖離サマリー・ドリフト集計
     accuracy_df = _load_window_accuracy(analytics)
