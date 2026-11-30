@@ -56,6 +56,7 @@ from src.trading.execution.params import _SPLIT_LOW_CONFIDENCE, _apply_split_qty
 from src.trading.execution.pending import _load_pending_exits
 from src.trading.execution.recording import _recorder
 from src.trading.execution.selection import _get_pending_buy_symbols
+from src.trading.execution.sl_tp import _is_rejected
 from src.trading.execution.stats import OrderExecutionStats
 from src.trading.position_valuation import (
     count_short_positions,
@@ -243,6 +244,15 @@ def _handle_place_order(
             horizon=_determine_entry_horizon(row) if side == OrderSide.BUY else None,
             split_ratio=split_ratio,
         )
+        if _is_rejected(result):
+            # 断られた注文を出したと数えず、1回の買いの上限の枠も使わない。SL/TP と同じ判定（#2299）
+            reason = (
+                f"status={result.get('status')} reason_code={result.get('reason_code')} "
+                f"message={result.get('message')}"
+            )
+            logger.error("[claude_agent] 発注が断られた %s %s: %s", side.name, symbol, reason)
+            stats["errors"] += 1
+            return {"status": "rejected", "reason": reason}
         if side == OrderSide.BUY:
             stats["buy_orders"] += 1
             if caps is not None:
