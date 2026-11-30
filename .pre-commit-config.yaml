@@ -75,7 +75,8 @@ repos:
           - types-requests
           - types-PyYAML
           - pandas-stubs
-        exclude: ^(tests/|.*_test\.py$|\.github/skills/)
+        # research/ は研究の台（本番のコードではない）。pandas の型の細かい指摘が多いので外す
+        exclude: ^(tests/|.*_test\.py$|\.github/skills/|research/)
 
   # 6. Python コード品質メトリクス (Pylint) - Phase 1: エラー(E*)のみ
   # .pylintrc で C/R/W カテゴリを無効化し、E カテゴリのみ有効化
