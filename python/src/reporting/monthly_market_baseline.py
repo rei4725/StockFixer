@@ -14,6 +14,7 @@ from typing import Callable, Optional
 import pandas as pd
 
 from src.reporting.kpi import _REPORT_DAYS, predicted_jst_date, window_start_jst
+from src.reporting.monthly_format import _f2, _pct, _pt
 
 BaselineFn = Callable[[pd.DataFrame], dict]
 
@@ -26,18 +27,6 @@ def _window_rows(accuracy_df: pd.DataFrame, days: int) -> pd.DataFrame:
     if "predicted_at" in df.columns:
         df = df[predicted_jst_date(df["predicted_at"]) >= window_start_jst(days)]
     return df
-
-
-def _pct(val: Optional[float]) -> str:
-    return f"{val * 100:.2f}%" if val is not None else "N/A"
-
-
-def _pt(val: Optional[float]) -> str:
-    return f"{val * 100:+.2f}pt" if val is not None else "N/A"
-
-
-def _f2(val: Optional[float]) -> str:
-    return f"{val:.2f}" if val is not None else "N/A"
 
 
 def _market_row(market: str, metrics: dict) -> str:

@@ -69,6 +69,7 @@ def _raise_if_fetch_mostly_unavailable(
     _notify_fetch_errors(total, batch_result)
     _notify_macro_skips(total, batch_result)
     _notify_price_step_skips(total, batch_result)
+    _notify_stale_bar_lags(total, batch_result)
 
 
 def _raise_if_order_market_mostly_unavailable(
@@ -221,6 +222,29 @@ def _notify_price_step_skips(total: int, batch_result: "BatchResult") -> None:
     )
     logger.warning("[1/6] データ取得: %s", message)
     _notify_stage_failure("[1/6] データ取得の段差の足", RuntimeError(message))
+
+
+def _notify_stale_bar_lags(total: int, batch_result: "BatchResult") -> None:
+    """東証の営業日の足が欠けた jp の銘柄が1件以上なら、回に1通にまとめて知らせる（#2320）。
+
+    差分の足が空の銘柄は線の内なら前の足のまま特徴量を作り、成功に数えられるので、
+    スキップ+エラーの線にも取得のエラーの知らせにも入らない。前の営業日の足のままの予想で
+    8:50 の新規と売りが出る前に気づけるようにする。並びは市場と銘柄の順にする。
+    """
+    lags = sorted(batch_result.stale_bar_lags, key=lambda lag: (lag.market, lag.symbol))
+    if not lags:
+        return
+    names = [
+        f"{lag.market}_{lag.symbol}（最新の足 {lag.last_bar}、{lag.days}営業日）" for lag in lags
+    ]
+    message = (
+        f"差分の足が空で東証の営業日の足が欠け、前の足のまま特徴量を作った銘柄が {len(lags)} 件あった"
+        f"（対象 {total}）: {_head_symbols(names)}"
+    )
+    logger.warning("[1/6] データ取得: %s", message)
+    _notify_stage_failure(
+        f"[1/6] データ取得の {_ORDER_MARKET} の営業日の足の欠け", RuntimeError(message)
+    )
 
 
 def _rule_signals_mostly_unavailable(batch: "RuleSignalBatch") -> bool:
