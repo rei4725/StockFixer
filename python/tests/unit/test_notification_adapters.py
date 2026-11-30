@@ -1,7 +1,5 @@
 """ユニットテスト: 通知アダプター（NotificationPort 実装群）"""
 
-import logging
-
 from src.domain.ports import AlertLevel, NotificationPort
 from src.infrastructure.in_memory import (
     InMemoryNotificationAdapter,
@@ -10,7 +8,6 @@ from src.infrastructure.in_memory import (
     InMemoryTradeDiffSink,
     NullNotificationAdapter,
 )
-from src.infrastructure.log_notification_adapter import LogNotificationAdapter
 
 # ---------------------------------------------------------------------------
 # NullNotificationAdapter
@@ -33,49 +30,6 @@ class TestNullNotificationAdapter:
     def test_send_alert_with_default_level(self):
         adapter = NullNotificationAdapter()
         assert adapter.send_alert("title", "message") is True
-
-
-# ---------------------------------------------------------------------------
-# LogNotificationAdapter
-# ---------------------------------------------------------------------------
-
-
-class TestLogNotificationAdapter:
-    def test_implements_notification_port(self):
-        adapter = LogNotificationAdapter()
-        assert isinstance(adapter, NotificationPort)
-
-    def test_send_message_returns_true(self, caplog):
-        adapter = LogNotificationAdapter()
-        with caplog.at_level(logging.INFO):
-            result = adapter.send_message("test message")
-        assert result is True
-        assert "test message" in caplog.text
-
-    def test_send_alert_info_returns_true(self, caplog):
-        adapter = LogNotificationAdapter()
-        with caplog.at_level(logging.INFO):
-            result = adapter.send_alert("Info Title", "info body", AlertLevel.INFO)
-        assert result is True
-        assert "Info Title" in caplog.text
-
-    def test_send_alert_warning_uses_warning_level(self, caplog):
-        adapter = LogNotificationAdapter()
-        with caplog.at_level(logging.WARNING):
-            adapter.send_alert("Warn Title", "warn body", AlertLevel.WARNING)
-        assert "Warn Title" in caplog.text
-
-    def test_send_alert_error_uses_error_level(self, caplog):
-        adapter = LogNotificationAdapter()
-        with caplog.at_level(logging.ERROR):
-            adapter.send_alert("Error Title", "error body", AlertLevel.ERROR)
-        assert "Error Title" in caplog.text
-
-    def test_send_alert_default_level_is_info(self, caplog):
-        adapter = LogNotificationAdapter()
-        with caplog.at_level(logging.INFO):
-            result = adapter.send_alert("Title", "body")
-        assert result is True
 
 
 # ---------------------------------------------------------------------------
