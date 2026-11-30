@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Optional
 
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_watchlist_audit_log_path, get_watchlist_path
 from src.utils.db import save_index_membership_snapshot
 from src.utils.logger import get_logger
@@ -247,8 +248,7 @@ def _load_watchlist() -> dict:
 
 def _save_watchlist(data: dict) -> None:
     path = get_watchlist_path()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=2)
+    write_json_atomic(path, data)
     logger.info(f"watchlist.json 保存完了: {path}")
 
 
@@ -275,8 +275,7 @@ def _append_audit_log(diffs: list[WatchlistDiff]) -> None:
 
     log.append(entry)
 
-    with open(log_path, "w", encoding="utf-8") as f:
-        json.dump(log, f, ensure_ascii=False, indent=2)
+    write_json_atomic(log_path, log)
     logger.info(f"監査ログ追記完了: {log_path}")
 
 
