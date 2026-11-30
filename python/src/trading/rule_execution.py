@@ -28,6 +28,7 @@ from src.trading.execution.selection import (
     _get_pending_buy_symbols,
     _get_rule_buy_symbols_placed_today,
 )
+from src.trading.execution.sl_tp import _is_rejected
 from src.trading.position_size_reason import ZERO_QTY_BUDGET_CAP, zero_qty_skip_key
 from src.trading.position_valuation import count_short_positions, short_held_codes
 from src.trading.risk_manager import RiskManager
@@ -105,7 +106,8 @@ def execute_rule_paper_trades(
     Returns:
         {"buy_orders": int, "sell_orders": int, "skipped": int, "errors": int,
         "skip_reasons": dict[str, int]}
-        errors は注文（株数の計算を含む）が例外で落ちた銘柄の数で、skipped に含めない。
+        errors は注文（株数の計算を含む）が例外で落ちた銘柄と、送りの答えが断りだった
+        銘柄（#2298）の数で、skipped に含めない。
         skip_reasons は skipped の理由ごとの数で、和は skipped と同じ（#2114）。
     """
     if broker is None:
@@ -311,12 +313,17 @@ def execute_rule_paper_trades(
                     continue
 
                 ticker = get_ticker(market, symbol)
-                broker.send_order(
+                result = broker.send_order(
                     symbol=ticker,
                     side=OrderSide.BUY,
                     qty=qty,
                     order_type=OrderType.MARKET,
                 )
+                # 断られた買いは発注と数えず、保有・1回・業種の上限の枠も使わない（#2298）
+                if _is_rejected(result):
+                    logger.error("  %s BUY 注文が断られた: %s", symbol, result)
+                    errors += 1
+                    continue
                 buy_orders += 1
                 buy_orders_this_run += 1
                 position_count += 1
@@ -332,12 +339,16 @@ def execute_rule_paper_trades(
                 pos = next((p for p in positions if p["symbol"] == symbol), None)
                 qty = pos.get("qty", 1) if pos else 1
                 ticker = get_ticker(market, symbol)
-                broker.send_order(
+                result = broker.send_order(
                     symbol=ticker,
                     side=OrderSide.SELL,
                     qty=qty,
                     order_type=OrderType.MARKET,
                 )
+                if _is_rejected(result):
+                    logger.error("  %s SELL 注文が断られた: %s", symbol, result)
+                    errors += 1
+                    continue
                 sell_orders += 1
                 logger.info(f"  SELL 注文: {symbol}  {qty}株  現在値={price:.0f}円")
 
