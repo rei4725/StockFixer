@@ -18,6 +18,7 @@ from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 
 from .pending import _load_pending_exits, _log_pending_skips
 from .recording import _record_order, _recorder
+from .rejection import _is_rejected
 from .stats import OrderExecutionStats, note_order
 
 logger = get_logger(__name__)
@@ -44,13 +45,6 @@ def _sl_tp_risk(
         if DEFAULT_STOP_LOSS_PCT > 0:
             risk.stop_loss_pct = float(DEFAULT_STOP_LOSS_PCT)
         return risk
-
-
-def _is_rejected(result: Any) -> bool:
-    """送りの答えが断りか。dict でない答えは今までどおり受けられたものとして扱う（#2279）"""
-    if not isinstance(result, dict):
-        return False
-    return result.get("status") == "rejected" or not result.get("order_id")
 
 
 def _check_sl_tp_exits(

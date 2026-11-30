@@ -9,6 +9,9 @@ by_magnitude（|予想| の五分位 q1〜q5）を毎日書くが、読み返す
 - 内訳の無い日・空の内訳（{}）は行を作らない。値が null・鍵の無い値は欠け（NaN）にする
 - 重み付きの平均の N 日は、モデル・ホライズンの組ごとに、その内訳の行がある日の直近 N 日。
   物差しの値と n_scored の両方が読め、n_scored が正の行だけを平均に入れる
+- version_since の列（両方の表の右端、#2336）は、各欄の版の境の時刻（鍵の無い古い JSON・None は
+  空。accuracy_trend の _set_version と同じ扱い）。要約は版の境ごとにも分け、同じ版の日だけで直近
+  N 日と重み付き平均を取り、入れ替え・学び直しの前の版の日を今の版の平均に入れない
 """
 
 import math
@@ -16,7 +19,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.accuracy_trend import load_accuracy_reports
+from src.reporting.accuracy_trend import VERSION_COLUMN, load_accuracy_reports
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -31,11 +34,12 @@ BREAKDOWN_METRICS: tuple[str, ...] = (
 )
 _GROUP_COLUMNS = ["model", "horizon", "kind", "bucket"]
 _KEY_COLUMNS = ["date"] + _GROUP_COLUMNS
-_BASE_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(BREAKDOWN_METRICS)
+_BASE_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(BREAKDOWN_METRICS) + [VERSION_COLUMN]
 _SUMMARY_COLUMNS = (
     _GROUP_COLUMNS
     + ["first_date", "last_date", "n_days", "n_scored_total"]
     + [f"{metric}_wavg" for metric in BREAKDOWN_METRICS]
+    + [VERSION_COLUMN]
 )
 
 
@@ -62,6 +66,8 @@ def _report_rows(report: dict, kind: str) -> list[dict]:
             breakdown = section.get(key)
             if not isinstance(breakdown, dict):
                 continue
+            since = section.get(VERSION_COLUMN)
+            version = since if isinstance(since, str) else ""
             for bucket, bucket_section in sorted(breakdown.items()):
                 if not isinstance(bucket_section, dict):
                     continue
@@ -75,6 +81,7 @@ def _report_rows(report: dict, kind: str) -> list[dict]:
                 }
                 for metric in BREAKDOWN_METRICS:
                     row[metric] = _number(bucket_section.get(metric))
+                row[VERSION_COLUMN] = version
                 rows.append(row)
     return rows
 
@@ -101,17 +108,20 @@ def _weighted_mean(values: pd.Series, weights: pd.Series) -> float:
 def summarize_breakdown_trend(df: pd.DataFrame, window: int) -> pd.DataFrame:
     """区分ごとの直近 window 日の n_scored で重みを付けた平均の表を返す。
 
-    直近 window 日は、モデル・ホライズンの組ごとに行のある日を新しい順に数える。
-    列の <物差し>_wavg は、値と n_scored の読める行の sum(値×n_scored)/sum(n_scored)。
+    直近 window 日は、モデル・ホライズン・版の境（version_since）の組ごとに行のある日を新しい
+    順に数える。列の <物差し>_wavg は、値と n_scored の読める行の sum(値×n_scored)/sum(n_scored)。
+    版の境の違う日は別の行にし、同じ平均に入れない（#2336）。
     """
     if window < 1:
         raise ValueError(f"window は1以上: {window}")
     summaries: list[dict] = []
-    for _, pair in df.groupby(["model", "horizon"], sort=True):
+    for _, pair in df.groupby(["model", "horizon", VERSION_COLUMN], sort=True):
+        version = str(pair[VERSION_COLUMN].iloc[0])
         recent_days = sorted(pair["date"].unique())[-window:]
         recent = pair[pair["date"].isin(recent_days)]
         for keys, group in recent.groupby(_GROUP_COLUMNS, sort=True):
             summary: dict[str, Any] = dict(zip(_GROUP_COLUMNS, keys))
+            summary[VERSION_COLUMN] = version
             summary.update(
                 {
                     "first_date": str(group["date"].min()),
