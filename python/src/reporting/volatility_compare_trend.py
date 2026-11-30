@@ -33,7 +33,9 @@ FIXED_FORM = "fixed"
 _KEY_COLUMNS = ["week", "market", "form", "k"]
 _WEEK_COLUMNS = ["period_start", "period_end", "symbols", "symbols_failed"]
 _DIFF_COLUMNS = [f"{metric}_vs_fixed" for metric in DIFF_METRICS]
-TREND_COLUMNS = _KEY_COLUMNS + _WEEK_COLUMNS + list(FORM_METRICS) + _DIFF_COLUMNS
+# 比べた上限の数・上限で外した数・予想の欠けた数（#2351）。鍵の無い古い週は欠けにする
+_LIMIT_COLUMNS = ["symbols_target", "symbols_over_limit", "symbols_lacking_forecast"]
+TREND_COLUMNS = _KEY_COLUMNS + _WEEK_COLUMNS + list(FORM_METRICS) + _DIFF_COLUMNS + _LIMIT_COLUMNS
 
 
 def load_compare_reports(compare_dir: str) -> list[dict]:
@@ -82,6 +84,8 @@ def _market_rows(week: str, market: str, section: dict) -> list[dict]:
         "symbols": _number(section.get("symbols")),
         "symbols_failed": _number(section.get("symbols_failed")),
     }
+    for column in _LIMIT_COLUMNS:
+        base[column] = _number(section.get(column))
     entries = [form for form in forms if isinstance(form, dict)]
     fixed = next((form for form in entries if form.get("form") == FIXED_FORM), None)
     rows: list[dict] = []
@@ -115,7 +119,9 @@ def build_compare_trend(reports: list[dict]) -> pd.DataFrame:
     """週・市場・形・k ごとの値と fixed との差の表を返す（週・市場の順、形は JSON の順）。"""
     rows = [row for report in reports for row in _report_rows(report)]
     df = pd.DataFrame(rows, columns=TREND_COLUMNS)
-    numeric = ["k", "symbols", "symbols_failed"] + list(FORM_METRICS) + _DIFF_COLUMNS
+    numeric = (
+        ["k", "symbols", "symbols_failed"] + list(FORM_METRICS) + _DIFF_COLUMNS + _LIMIT_COLUMNS
+    )
     for column in numeric:
         df[column] = pd.to_numeric(df[column], errors="coerce").astype(float)
     return df.sort_values(["week", "market"], kind="stable").reset_index(drop=True)
