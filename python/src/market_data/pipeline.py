@@ -79,6 +79,9 @@ logger = get_logger(__name__)
 # yfinance の配当・分割・ETF の分配（Capital Gains）の列（出来事の無い日は 0）
 _CORPORATE_ACTION_COLUMNS = ("Dividends", "Stock Splits", "Capital Gains")
 
+# 週足・月足の指標を暖めるために窓の前から読む日数（月足 EMA26 の種の重みが 0.02 を切る長さ）
+_MTF_WARMUP_DAYS = 5 * 365
+
 
 def fetch_stock_data_with_features(
     market: str,
@@ -259,8 +262,8 @@ def fetch_stock_data_with_features(
     # データ品質チェック（TA指標追加・NaN補完前の生OHLCVで実施）
     quality_result = run_quality_checks(market, symbol, df)
 
-    # テクニカル指標を追加
-    df = add_technical_indicators(df)
+    # テクニカル指標を追加。週足・月足は窓より前の DB の足で暖める（#2363）
+    df = add_technical_indicators(df, warmup=_warmup_bars(market, symbol, df))
 
     # クロスアセット（R-306：VIX / USD/JPY / 米国10年債利回り）と
     # 追加マクロ（R-201：S&P500 / ドルインデックス / 金先物）を取得する
@@ -358,6 +361,22 @@ def fetch_stock_data_with_features(
     data["y"] = y
 
     return (market, symbol, data, raw_data_to_save, quality_result)
+
+
+def _warmup_bars(market: str, symbol: str, df: pd.DataFrame) -> Optional[pd.DataFrame]:
+    """窓の最初の足より前の DB の足を、週足・月足の暖めの分として返す（#2363）。"""
+    if df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
+        return None
+    first = df.index.min()
+    warm_start = (first - timedelta(days=_MTF_WARMUP_DAYS)).strftime("%Y-%m-%d")
+    warm_end = (first - timedelta(days=1)).strftime("%Y-%m-%d")
+    try:
+        return get_raw_ohlcv_from_db(market, symbol, warm_start, warm_end)
+    except Exception as e:
+        logger.error(
+            f"暖めの足の読み込みに失敗（暖めずに続ける）: {market}/{symbol}: {e}", exc_info=True
+        )
+        return None
 
 
 def _raw_only_result(market: str, symbol: str, raw_data_to_save) -> Optional[tuple]:
