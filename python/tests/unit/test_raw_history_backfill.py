@@ -1,0 +1,60 @@
+"""窓より前の日足を1回だけ埋め戻す道のテスト（#2370）。yfinance は差し替える。"""
+
+from datetime import timedelta
+from unittest.mock import MagicMock, patch
+
+import pandas as pd
+
+from src.market_data import history_backfill as hb
+
+WINDOW_START = "2021-12-01"
+
+
+def _bars(start: str, end: str) -> pd.DataFrame:
+    idx = pd.bdate_range(start, end)
+    return pd.DataFrame(
+        {"Open": 1.0, "High": 1.0, "Low": 1.0, "Close": 1.0, "Volume": 100},
+        index=idx,
+    )
+
+
+def _run(db_before, fetched, tmp_path):
+    fetch = MagicMock(return_value=fetched)
+    load = MagicMock(return_value=db_before)
+    with patch.object(hb, "get_data_dir", return_value=str(tmp_path)):
+        out = hb.backfill_old_bars("us", "AAPL", "AAPL", WINDOW_START, None, fetch, load)
+    return out, fetch
+
+
+def test_shallow_db_backfills_bars_three_years_before_window(tmp_path):
+    db_before = _bars("2021-03-22", "2021-11-30")
+    fetched = _bars("2016-12-01", "2021-03-22")
+    out, fetch = _run(db_before, fetched, tmp_path)
+    assert fetch.call_count == 1
+    head = pd.Timestamp(WINDOW_START)
+    assert out.index.min() <= head - timedelta(days=3 * 365)
+    # DB の最古の足と同じ日以後は返さない（上書きしない）
+    assert out.index.max() < pd.Timestamp("2021-03-22")
+
+
+def test_backfill_runs_only_once_per_symbol(tmp_path):
+    db_before = _bars("2021-03-22", "2021-11-30")
+    _, fetch1 = _run(db_before, pd.DataFrame(), tmp_path)
+    out, fetch2 = _run(db_before, _bars("2016-12-01", "2021-03-19"), tmp_path)
+    assert fetch1.call_count == 1
+    assert fetch2.call_count == 0
+    assert out is None
+
+
+def test_deep_db_does_not_fetch(tmp_path):
+    out, fetch = _run(
+        _bars("2017-01-02", "2021-11-30"), _bars("2016-12-01", "2017-01-01"), tmp_path
+    )
+    assert fetch.call_count == 0
+    assert out is None
+
+
+def test_no_bars_before_window_does_not_fetch(tmp_path):
+    out, fetch = _run(pd.DataFrame(), _bars("2016-12-01", "2021-03-19"), tmp_path)
+    assert fetch.call_count == 0
+    assert out is None
