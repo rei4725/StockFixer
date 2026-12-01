@@ -325,7 +325,10 @@ def evaluate_holdout(
         df = load_stock_features(market, symbol, raise_on_error=True)
         if df is None or df.empty or "date" not in df.columns or "y" not in df.columns:
             continue
-        closes = close_by_day(load_raw_ohlcv(market, symbol, start_date=days[0]))
+        # 読めない銘柄は no_price に倒さず、特徴量と同じく評価を例外にする（#2411）
+        closes = close_by_day(
+            load_raw_ohlcv(market, symbol, start_date=days[0], raise_on_error=True)
+        )
         row_days = pd.to_datetime(df["date"], errors="coerce").dt.normalize()
 
         # 同じ日の行が重なっていれば後ろの行を使う
