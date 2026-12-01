@@ -284,10 +284,12 @@ def _run_weekly_training_locked():
         logger.info("[2/4] 昇格ゲート評価開始")
         record["gate_evaluated"] = True
         try:
+            # DB が読めない週を「基準未達」にせず gate_failed として知らせる（#2375）
             gate_result = evaluate_promotion(
                 shadow_model_name="challenger",
                 current_model_name="production",
                 require_manual_approval=not AUTO_PROMOTE_MODEL,
+                raise_on_error=True,
             )
             record["eligible"] = gate_result.eligible
             record["reason"] = gate_result.reason
