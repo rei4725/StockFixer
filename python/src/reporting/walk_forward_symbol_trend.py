@@ -19,7 +19,12 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.walk_forward_trend import ALL_MARKETS, load_walk_forward_summaries
+from src.reporting.walk_forward_trend import (
+    ALL_MARKETS,
+    format_walk_forward_trend_csv,
+    format_walk_forward_trend_markdown,
+    load_walk_forward_summaries,
+)
 
 DEFAULT_RECENT_N = 4
 
@@ -164,28 +169,14 @@ def load_positive_share(report_dir: str) -> pd.DataFrame:
     return build_positive_share(load_walk_forward_summaries(report_dir))
 
 
-def _cell(value: Any) -> str:
-    if value is None or value is pd.NA:
-        return "null"
-    if isinstance(value, float):
-        return "null" if value != value else f"{value:.4g}"
-    return str(value)
-
-
 def format_table_markdown(df: pd.DataFrame) -> str:
-    """表を Markdown の表の文字列にする（欠けは null。行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    """表を Markdown の表の文字列にする（欠けは null。行が無ければ「データなし」）。
+
+    書き方は walk_forward_trend の市場ごとの表と同じものを使う（#2372）。
+    """
+    return format_walk_forward_trend_markdown(df)
 
 
 def format_table_csv(df: pd.DataFrame) -> str:
     """表を CSV の文字列にする（欠けは null と書き、0 と分ける）。"""
-    return df.to_csv(index=False, na_rep="null")
+    return format_walk_forward_trend_csv(df)

@@ -11,6 +11,7 @@ import os
 import sys
 
 from src.reporting.rule_backtest_gap_trend import (
+    TABLES,
     filter_gap_trend,
     format_gap_trend_markdown,
     load_rule_backtest_gap_trend,
@@ -36,6 +37,12 @@ def parse_args():
     parser.add_argument(
         "--direction", type=str, default=None, help="この向きの行だけ出す（buy・sell・combined）"
     )
+    parser.add_argument(
+        "--table",
+        choices=list(TABLES),
+        default="gap",
+        help="gap は今までの表、strict は当て推量の行を除いた値の表（既定は gap）",
+    )
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
     return parser.parse_args()
@@ -44,7 +51,7 @@ def parse_args():
 def main():
     args = parse_args()
     accuracy_dir = args.dir or os.path.join(get_results_dir(), "rule_accuracy")
-    df = load_rule_backtest_gap_trend(accuracy_dir, market=args.market)
+    df = load_rule_backtest_gap_trend(accuracy_dir, market=args.market, table=args.table)
     df = filter_gap_trend(df, rule=args.rule, direction=args.direction)
 
     text = df.to_csv(index=False) if args.format == "csv" else format_gap_trend_markdown(df) + "\n"
