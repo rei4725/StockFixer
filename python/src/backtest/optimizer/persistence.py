@@ -6,7 +6,6 @@
 
 import json
 import os
-import tempfile
 from datetime import datetime, timezone
 from typing import Any, Dict, NoReturn, Optional
 
@@ -14,6 +13,7 @@ import pandas as pd
 from filelock import FileLock
 
 from src.utils import optimal_params_loader
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import ensure_dir
 from src.utils.logger import get_logger
 from src.utils.results_io import save_result_csvs
@@ -320,21 +320,7 @@ def _quarantine_params_file(json_path: str, detail: str) -> NoReturn:
 
 def _write_params_atomically(json_path: str, all_params: Dict[str, Any]) -> None:
     """同じフォルダの一時ファイルに書いてから置き換える（ロックの内で呼ぶ）。"""
-    fd, tmp_path = tempfile.mkstemp(
-        dir=os.path.dirname(os.path.abspath(json_path)),
-        prefix=f"{os.path.basename(json_path)}.",
-        suffix=".tmp",
-    )
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(all_params, f, ensure_ascii=False, indent=2)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, json_path)
-    except BaseException:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-        raise
+    write_json_atomic(json_path, all_params)
 
 
 def get_optimal_params(

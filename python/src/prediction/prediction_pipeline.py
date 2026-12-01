@@ -378,7 +378,10 @@ def run_accuracy_check(
         "まだデータなし": 0,
         "分割の比が合わない": 0,
         "記録待ちの分割の段差": 0,
+        "足の読み込み失敗": 0,
     }
+    # 足を読めなかった銘柄。足なしと分け、採点できた行を保存した後に例外にする（#2392）
+    ohlcv_read_failed: list[str] = []
     # まだデータなしで飛ばした行の値を数件だけ残し、日付の比べが合わない原因の切り分けに使う
     no_future_samples: list[str] = []
 
@@ -411,7 +414,13 @@ def run_accuracy_check(
             continue
 
         # 翌 horizon 営業日後の実績終値を取得
-        ohlcv = load_raw_ohlcv(market, symbol)
+        # 読み込みの失敗は足が無いことと分けて数え、ループの後で例外にする（#2392）
+        try:
+            ohlcv = load_raw_ohlcv(market, symbol, raise_on_error=True)
+        except Exception:
+            skipped["足の読み込み失敗"] += 1
+            ohlcv_read_failed.append(f"{market}/{symbol}")
+            continue
         if ohlcv is not None and not ohlcv.empty:
             # 終値の欠けた足（NULL・無限）を落とし、次の終値のある足で採点する
             close = pd.to_numeric(ohlcv["Close"], errors="coerce")
@@ -502,10 +511,18 @@ def run_accuracy_check(
     saved = save_prediction_accuracy(new_rows) if new_rows else 0
 
     # サマリーを返す
-    summary = load_drift_summary(horizon=horizon, model_name=model_name)
     skipped_str = ", ".join(f"{reason}={count}" for reason, count in skipped.items())
     logger.info(
         f"精度チェック完了: {len(new_rows)}件 採点, {saved}件 保存 "
         f"(読み込み={len(df_pred)}件, 飛ばした理由: {skipped_str})"
     )
-    return summary
+
+    # 足を読めなかった銘柄があれば、保存の後に例外にして日次の [2/6] の知らせに乗せる（#2392）
+    if ohlcv_read_failed:
+        raise RuntimeError(
+            f"market_data_raw を読めず採点できなかった予想が {len(ohlcv_read_failed)} 件ある: "
+            + ", ".join(ohlcv_read_failed[:_NO_FUTURE_SAMPLE_LIMIT])
+        )
+
+    # 集計の読み込みの失敗も空の表にせず例外にする（#2392）
+    return load_drift_summary(horizon=horizon, model_name=model_name, raise_on_error=True)

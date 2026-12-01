@@ -171,7 +171,12 @@ def load_raw_closes(
 
 
 def load_raw_ohlcv(
-    market: str, symbol: str, start_date=None, end_date=None, timeframe: str = "1d"
+    market: str,
+    symbol: str,
+    start_date=None,
+    end_date=None,
+    timeframe: str = "1d",
+    raise_on_error: bool = False,
 ) -> Optional[pd.DataFrame]:
     """
     market_data_raw テーブルから生OHLCVを取得する。
@@ -182,6 +187,7 @@ def load_raw_ohlcv(
         start_date: 開始日 (str or datetime, None なら全期間)
         end_date: 終了日 (str or datetime, None なら全期間)
         timeframe: 時間軸 (default: "1d")
+        raise_on_error: True なら読み込みの例外を None にせず投げ、足が無いことと分ける（#2392）
 
     Returns:
         OHLCVのDataFrame (インデックス=ts)、データなしは None
@@ -207,6 +213,8 @@ def load_raw_ohlcv(
             df = pd.read_sql(query, con, params=params)
         except Exception as e:
             logger.error(f"market_data_raw 読み込み失敗 [{market}_{symbol}]: {e}", exc_info=True)
+            if raise_on_error:
+                raise
             return None
 
     if df.empty:

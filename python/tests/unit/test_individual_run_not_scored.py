@@ -67,7 +67,7 @@ class _FakePredictionTable:
         return pd.DataFrame(rows)
 
 
-def _ohlcv(market: str, symbol: str) -> pd.DataFrame:
+def _ohlcv(market: str, symbol: str, **_k) -> pd.DataFrame:
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
     index = pd.DatetimeIndex([today + timedelta(days=d) for d in range(-5, 6)])
     return pd.DataFrame({"Close": [100.0] * len(index)}, index=index)
