@@ -20,6 +20,7 @@ from config.settings import PAPER_INITIAL_BALANCE
 from src.trading.brokers.base import OrderSide
 from src.trading.paper_cash_events import (
     Deposit,
+    PaperCashEventsUnavailableError,
     SplitLoader,
     _split_factors,
     add_deposits_to_cash,
@@ -301,7 +302,8 @@ def get_paper_equity_curve(days: int = 180) -> pd.Series:
         float(PAPER_INITIAL_BALANCE),
         index,
         split_loader=_default_split_loader,
-        deposits=load_cash_events(),
+        # 読めない回は投げ、元手100万円の曲線を出さない（#2416）
+        deposits=load_cash_events(raise_on_error=True),
     )
 
 
@@ -505,7 +507,14 @@ def write_paper_weekly_results(
     if orders.empty:
         logger.info("約定済みペーパー注文がないため週の成績は書かない")
         return None
-    deposits = load_cash_events()
+    try:
+        deposits = load_cash_events(raise_on_error=True)
+    except PaperCashEventsUnavailableError:
+        # 入金なしで計算すると騰落率と超過が約10倍の値で欠け無しに書かれるため書かない（#2416）
+        logger.error(
+            "紙の口座の入金の出来事が読めないため週の成績を書かず前の週も見直さない", exc_info=True
+        )
+        return None
     switch_day = first_deposit_day(deposits)
 
     def compute_week(day: date) -> dict[str, Any]:
