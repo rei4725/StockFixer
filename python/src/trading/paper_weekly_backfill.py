@@ -13,6 +13,7 @@ import re
 from datetime import date, timedelta
 from typing import Any, Callable, Optional, Sequence
 
+from src.utils.atomic_json import write_json_atomic
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -52,8 +53,7 @@ def write_week_file(output_dir: str, result: dict[str, Any]) -> str:
     """週の成績を output_dir/YYYY-Www.json に書き、そのパスを返す。"""
     os.makedirs(output_dir, exist_ok=True)
     path = os.path.join(output_dir, f"{result['week']}.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
+    write_json_atomic(path, result)
     logger.info("紙の売買の週の成績を書いた: %s", path)
     return path
 
