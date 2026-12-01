@@ -71,7 +71,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(
         op,
         "load_raw_ohlcv",
-        lambda market, symbol, start_date=None: pd.DataFrame({"Close": 100.0}, index=days),
+        lambda market, symbol, start_date=None, raise_on_error=False: pd.DataFrame(
+            {"Close": 100.0}, index=days
+        ),
     )
     monkeypatch.setattr(
         op,
