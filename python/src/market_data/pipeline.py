@@ -24,6 +24,7 @@ from src.market_data.batch_db_write import has_price_step
 from src.market_data.batch_db_write import log_pipeline_summary as _log_pipeline_summary
 from src.market_data.batch_db_write import write_batch_to_db
 from src.market_data.feature_save import _notify_quality_issues, save_features_to_db
+from src.market_data.history_backfill import backfill_old_bars
 from src.market_data.loader import (
     fetch_cross_asset_features,
     get_raw_ohlcv_from_db,
@@ -198,6 +199,20 @@ def fetch_stock_data_with_features(
                 df = replace_bars(df, repairs)
                 bars_to_save = pd.concat([repairs, fresh_data])
                 record_bar_repairs(market, symbol, repairs)
+            if not full_fetched:
+                # 窓より前の足が浅い銘柄だけ、古い足を1回だけ足して保存する（#2370）
+                old_bars = backfill_old_bars(
+                    market,
+                    symbol,
+                    ticker,
+                    start_date,
+                    data_source,
+                    get_stock_data,
+                    get_raw_ohlcv_from_db,
+                )
+                if old_bars is not None:
+                    has_new = bars_to_save is not None and not bars_to_save.empty
+                    bars_to_save = pd.concat([old_bars, bars_to_save]) if has_new else old_bars
             if bars_to_save is not None and not bars_to_save.empty:
                 raw_data_to_save = _save_or_defer_raw(market, symbol, bars_to_save, defer_raw_save)
         else:
