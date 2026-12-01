@@ -47,6 +47,11 @@ from src.prediction.challenger_window import (
 )
 from src.prediction.constant_prediction import CONSTANT_PREDICTION_STD, is_constant_prediction
 from src.prediction.db import load_prediction_accuracy
+from src.prediction.promotion_criteria import (  # noqa: F401  基準4の線と I/O の無い部品（#2414）
+    _HIT_RATE_FLOOR,
+    _hit_rate_criterion,
+    _wf_mean,
+)
 from src.prediction.shadow_evaluation import DEFAULT_EVALUATION_DAYS, _with_market_day
 from src.utils.data_path_utils import get_results_dir
 from src.utils.db.experiment import load_experiment_runs
@@ -68,8 +73,7 @@ _MDD_STRICT = True  # |shadow| < |current|（等号は不可）
 # Sharpe: shadow >= current * (1 - _SHARPE_TOLERANCE)
 _SHARPE_TOLERANCE = 0.05  # 5% 劣化まで許容
 
-# Hit Rate: shadow の方向正解率が _HIT_RATE_FLOOR 以上
-_HIT_RATE_FLOOR = 0.50
+# Hit Rate の線 _HIT_RATE_FLOOR は src.prediction.promotion_criteria にある（#2414）
 
 # 基準4の daily_rank_corr と基準6の prediction_std の束ね方の印 DAILY_RANK_CORR_BASIS（#2235）は、
 # 採点の JSON と同じ値を src.domain.daily_rank_corr_basis の1か所で持つ（#2247）。
@@ -135,21 +139,6 @@ class PromotionResult:
 def _load_latest_wf_summary() -> tuple[Optional[pd.DataFrame], Optional[str]]:
     """最新の Walk-Forward サマリー CSV を (DataFrame, ファイル名) で返す。"""
     return load_latest_wf_summary(Path(get_results_dir()) / "backtest" / "walk_forward_reports")
-
-
-def _wf_mean(df: pd.DataFrame, model_name: str, col: str) -> Optional[float]:
-    """Walk-Forward サマリーから指定モデルの指定列の平均値を返す。
-
-    model_name 列が存在しない場合は全行を対象とする（単一モデルのレポート）。
-    """
-    work = df.copy()
-    if "model_name" in work.columns:
-        mask = work["model_name"] == model_name
-        work = work[mask]
-    if work.empty or col not in work.columns:
-        return None
-    val = pd.to_numeric(work[col], errors="coerce").mean()
-    return float(val) if not pd.isna(val) else None
 
 
 def _strict(raise_on_error: bool) -> dict:
@@ -256,50 +245,6 @@ def _compute_baseline_metrics(
     if not df.empty and "model_name" in df.columns:
         df = df[df["model_name"] == model_name]
     return baseline_metrics(_with_market_day(df))
-
-
-def _hit_rate_criterion(
-    shadow_hit_rate: Optional[float],
-    current_hit_rate: Optional[float],
-    baseline_shadow: dict,
-    baseline_current: dict,
-    wf_not_comparable: bool,
-) -> dict:
-    """基準4の criteria を返す（#1985）。
-
-    的中率は上がる割合で動くので、絶対の線ではなく「常に多い方を言った場合の的中率との差」
-    （hit_rate_minus_majority）が同じ窓の current 以上かで判定する。両モデルの日ごとの順位相関
-    （daily_rank_corr）も並べる（判定には使わない。影の比べの勝ちの条件で見ている）。
-    どちらかの差を測れないとき（予想と実際の変化率の列が無いなど）は、前の判定
-    （的中率 >= 0.50、WF を比べられないときは current 以上も）に戻す。
-    """
-    shadow_edge = baseline_shadow.get("hit_rate_minus_majority")
-    current_edge = baseline_current.get("hit_rate_minus_majority")
-    criterion: dict = {"shadow": shadow_hit_rate}
-    if shadow_hit_rate is None:
-        passed = False
-    elif shadow_edge is not None and current_edge is not None:
-        criterion["rule"] = "hit_rate_minus_majority"
-        criterion["threshold"] = current_edge
-        passed = shadow_edge >= current_edge
-    else:
-        criterion["rule"] = "floor"
-        criterion["floor"] = _HIT_RATE_FLOOR
-        passed = shadow_hit_rate >= _HIT_RATE_FLOOR
-        if wf_not_comparable:
-            passed = passed and current_hit_rate is not None and shadow_hit_rate >= current_hit_rate
-    criterion.update(
-        {
-            "shadow_minus_majority": shadow_edge,
-            "current_minus_majority": current_edge,
-            "shadow_daily_rank_corr": baseline_shadow.get("daily_rank_corr"),
-            "current_daily_rank_corr": baseline_current.get("daily_rank_corr"),
-            "passed": passed,
-        }
-    )
-    if wf_not_comparable:
-        criterion["current"] = current_hit_rate
-    return criterion
 
 
 def _collect_run_ids(shadow_model: str, current_model: str) -> list[str]:
