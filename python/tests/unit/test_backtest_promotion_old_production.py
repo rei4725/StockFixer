@@ -38,7 +38,7 @@ def _features(market: str, symbol: str, raise_on_error: bool = False) -> pd.Data
     return pd.DataFrame({"date": days, "f": [d.day for d in days], "y": 0.0, "market_encoded": 1})
 
 
-def _ohlcv(market: str, symbol: str, start_date=None) -> pd.DataFrame:
+def _ohlcv(market: str, symbol: str, start_date=None, raise_on_error=False) -> pd.DataFrame:
     days = pd.date_range("2026-09-28", "2026-10-08")
     return pd.DataFrame({"Close": 100.0}, index=days)
 
@@ -157,3 +157,37 @@ def test_rows_without_features_or_price_are_skipped(env, monkeypatch):
     monkeypatch.setattr(op, "load_raw_ohlcv", MagicMock(return_value=pd.DataFrame()))
     result = op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
     assert result["skipped"]["no_price"] == 20
+
+
+def test_price_read_failure_raises_instead_of_no_price(env, monkeypatch):
+    # 値段を DB から読めない銘柄は no_price に数えて続けず、例外にする（#2411）
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, []))
+
+    def _load(market, symbol, start_date=None, raise_on_error=False):
+        if symbol != "0001":
+            return _ohlcv(market, symbol)
+        if raise_on_error:
+            raise RuntimeError("DB が一時に落ちた")
+        return None
+
+    monkeypatch.setattr(op, "load_raw_ohlcv", MagicMock(side_effect=_load))
+
+    with pytest.raises(RuntimeError, match="DB が一時に落ちた"):
+        op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
+
+
+def test_symbol_without_bars_is_still_counted_as_no_price(env, monkeypatch):
+    # 足が本当に無い銘柄（None）は今までどおり no_price に数え、残りの行で比べる
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, []))
+    monkeypatch.setattr(
+        op,
+        "load_raw_ohlcv",
+        MagicMock(side_effect=lambda m, s, **kw: None if s == "0001" else _ohlcv(m, s)),
+    )
+
+    result = op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
+
+    assert result["skipped"]["no_price"] == 5
+    assert result["n_compared"] == 15

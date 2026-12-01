@@ -91,7 +91,9 @@ def _patch(
     monkeypatch.setattr(
         holdout,
         "load_raw_ohlcv",
-        lambda m, s, start_date=None: _ohlcv(drop_price if s == "AAA" else None),
+        lambda m, s, start_date=None, raise_on_error=False: _ohlcv(
+            drop_price if s == "AAA" else None
+        ),
     )
 
     def _weights(market, symbol, names):
@@ -209,6 +211,40 @@ def test_missing_price_skips_row_for_both(monkeypatch):
     ev = evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_matching())
     assert ev.candidate["n_baseline"] == ev.production["n_baseline"] == 39
     assert ev.skipped_rows["no_price"] == 1
+
+
+def _ohlcv_failing_for(symbol: str):
+    """symbol だけ読み込みが失敗する load_raw_ohlcv（本物と同じく既定では None に倒す）。"""
+
+    def _load(m, s, start_date=None, raise_on_error=False):
+        if s != symbol:
+            return _ohlcv()
+        if raise_on_error:
+            raise RuntimeError("DB が一時に落ちた")
+        return None
+
+    return _load
+
+
+def test_price_read_failure_raises_instead_of_no_price(monkeypatch):
+    # 値段を DB から読めない銘柄は no_price に数えて続けず、評価を例外にする（#2411）
+    _patch(monkeypatch, extra=_us_pair())
+    monkeypatch.setattr(holdout, "load_raw_ohlcv", _ohlcv_failing_for("AAA"))
+    with pytest.raises(RuntimeError, match="DB が一時に落ちた"):
+        evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_matching())
+
+
+def test_symbol_without_bars_is_still_counted_as_no_price(monkeypatch):
+    # 足が本当に無い銘柄（None）は今までどおり no_price に数える
+    _patch(monkeypatch, extra=_us_pair())
+    monkeypatch.setattr(
+        holdout,
+        "load_raw_ohlcv",
+        lambda m, s, start_date=None, raise_on_error=False: None if s == "AAA" else _ohlcv(),
+    )
+    ev = evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_matching())
+    assert ev.skipped_rows["no_price"] == 20
+    assert ev.candidate["n_baseline"] == ev.production["n_baseline"] == 40
 
 
 def test_candidate_uses_production_weight_names(monkeypatch):
@@ -541,7 +577,9 @@ def test_path_skip_reasons_are_counted(monkeypatch):
     monkeypatch.setattr(
         holdout,
         "load_raw_ohlcv",
-        lambda m, s, start_date=None: _ohlcv(DAYS[-1] if s == "1111" else None),
+        lambda m, s, start_date=None, raise_on_error=False: _ohlcv(
+            DAYS[-1] if s == "1111" else None
+        ),
     )
     live = _live_matching()
 
@@ -580,7 +618,7 @@ def _live_by_market():
 
 
 def _patch_prices_missing(monkeypatch, market: str, missing: list) -> None:
-    def _load(m, _s, start_date=None):
+    def _load(m, _s, start_date=None, raise_on_error=False):
         df = _ohlcv()
         return df[~df.index.isin(missing)] if m == market else df
 
@@ -951,7 +989,7 @@ def test_vote_counts_only_jp_open_days_when_holdout_has_jp_holidays(monkeypatch)
 
 
 def _patch_jp_prices_missing_for(monkeypatch, symbols: set, missing: list) -> None:
-    def _load(m, s, start_date=None):
+    def _load(m, s, start_date=None, raise_on_error=False):
         df = _ohlcv()
         return df[~df.index.isin(missing)] if m == "jp" and s in symbols else df
 

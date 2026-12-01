@@ -95,7 +95,10 @@ def _predict_symbol(
         return []
     row_days = pd.to_datetime(df["date"], errors="coerce").dt.normalize()
     bases = [pd.Timestamp(_base_bar_date(str(p), market)) for p in group["predicted_at"]]
-    closes = close_by_day(load_raw_ohlcv(market, symbol, start_date=min(bases)))
+    # 読めない銘柄は no_price に倒さず、特徴量と同じく例外にする（#2411）
+    closes = close_by_day(
+        load_raw_ohlcv(market, symbol, start_date=min(bases), raise_on_error=True)
+    )
     out = []
     for (_, row), base in zip(group.iterrows(), bases):
         candidates = [i for i, d in enumerate(row_days) if pd.notna(d) and d <= base]
