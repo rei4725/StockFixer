@@ -6,7 +6,9 @@
 読み返す側は src/reporting/drift_check_trend.py。
 """
 
-import json
+# 書くのは write_json_atomic だが、既存のテストが drift_record.json.dump を差し替えて
+# 書けない日を作るため、名前を残す（#2386）
+import json  # noqa: F401  # pylint: disable=unused-import
 import math
 import os
 import time
@@ -14,6 +16,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import isoformat_utc, now_jst
 from src.utils.logger import get_logger
@@ -136,8 +139,7 @@ def write_drift_check_record(
         date_key = stamp.strftime("%Y-%m-%d")
         payload = {"date": date_key, "recorded_at": isoformat_utc(), **asdict(record)}
         path = os.path.join(target_dir, f"{date_key}.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
+        write_json_atomic(path, payload)
         return path
     except Exception as e:
         logger.error("ドリフトチェックの日次の記録を書けず: %s", e, exc_info=True)
