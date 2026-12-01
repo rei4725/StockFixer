@@ -6,7 +6,8 @@ discord_utils.py の段階的分割（#497 第2弾）で抽出。送信基盤は
 """
 
 import logging
-from typing import Optional
+import math
+from typing import Any, Optional
 
 from src.reporting.discord.discord_notification_specs import (
     MONTHLY_REPORT_COMPLETION,
@@ -25,6 +26,45 @@ from src.utils.japan_time import format_jst
 
 logger = logging.getLogger(__name__)
 
+_BASELINE_MODEL = "production"
+_BASELINE_HORIZON = "1"
+_BASELINE_WINDOW = "four_week"
+
+
+def _ratio(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return None if math.isnan(number) else number
+
+
+def _majority_baseline_line(accuracy_reports: Optional[list[dict]]) -> Optional[str]:
+    """最新の採点の JSON の production・1日先の four_week から基準の行を作る（#2403）。
+
+    JSON・鍵が無い、値が null・数でないときは None を返す（欠けを0にしない）。
+    """
+    if not accuracy_reports:
+        return None
+    latest = accuracy_reports[-1]
+    if not isinstance(latest, dict):
+        return None
+    models = latest.get("models")
+    section = models.get(_BASELINE_MODEL) if isinstance(models, dict) else None
+    section = section.get(_BASELINE_HORIZON) if isinstance(section, dict) else None
+    window = section.get(_BASELINE_WINDOW) if isinstance(section, dict) else None
+    if not isinstance(window, dict):
+        return None
+    baseline = _ratio(window.get("majority_baseline_accuracy"))
+    up_rate = _ratio(window.get("predicted_up_rate"))
+    diff = _ratio(window.get("hit_rate_minus_majority"))
+    if baseline is None or up_rate is None or diff is None:
+        return None
+    return (
+        f"多数派の基準={baseline:.1%}, 予想の上げ率={up_rate:.1%}, 基準差={diff:+.1%}"
+        f" (results/accuracy/{latest.get('date', '')}.json の"
+        f" {_BASELINE_MODEL}・{_BASELINE_HORIZON}日先・{_BASELINE_WINDOW})"
+    )
+
 
 def send_weekly_report(
     accuracy_df,
@@ -33,6 +73,7 @@ def send_weekly_report(
     diff_summary: dict,
     snapshots_df,
     llm_review: Optional[str] = None,
+    accuracy_reports: Optional[list[dict]] = None,
 ) -> bool:
     """
     週次パフォーマンスレポートを Discord Webhook に送信する。
@@ -48,6 +89,9 @@ def send_weekly_report(
         snapshots_df: AnalyticsQuery.weekly_accuracy_snapshots(n_weeks=4) の戻り値。
             前週比較に使うため、入口は今週分のスナップショットを保存した後に取得すること
         llm_review: Claude が生成した講評テキスト（None の場合は講評節を省略）
+        accuracy_reports: accuracy_trend.load_accuracy_reports の戻り値（日付の順）。
+            最新の JSON の production・1日先の four_week から、多数派の基準・予想の上げ率・
+            基準差の行を全体平均正解率の下に足す（#2403）。None・欠け・null なら行を出さない
 
     Returns:
         成功時 True、失敗時 False
@@ -78,6 +122,9 @@ def send_weekly_report(
     # 全体サマリー
     mean_acc = accuracy_df["direction_accuracy"].mean()
     lines.append(f"\n**全体平均正解率**: {mean_acc:.1%} ({len(accuracy_df)}銘柄)")
+    baseline_line = _majority_baseline_line(accuracy_reports)
+    if baseline_line:
+        lines.append(baseline_line)
 
     # 前週比較（週次スナップショットが 2 週分以上あれば）
     if not snapshots_df.empty:

@@ -93,4 +93,6 @@ def test_previous_stats_previous_day_on_normal_morning():
         patch("src.prediction.output_invariants.build_run_stats", return_value="stats"),
     ):
         assert fetch_previous_run_stats() == "stats"
-    stats_at.assert_called_once_with(_PREVIOUS_MORNING, model_version="production")
+    stats_at.assert_called_once_with(
+        _PREVIOUS_MORNING, model_version="production", raise_on_error=True
+    )
