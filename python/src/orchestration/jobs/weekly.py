@@ -19,6 +19,23 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _load_accuracy_reports_for_weekly() -> list[dict] | None:
+    """週報の基準の行のため、results/accuracy の採点の JSON を読む（#2403、非致命的）。
+
+    読めないときは None を返し、週報は基準の行なしで送る。
+    """
+    try:
+        import os
+
+        from src.reporting.accuracy_trend import load_accuracy_reports
+        from src.utils.data_path_utils import get_results_dir
+
+        return load_accuracy_reports(os.path.join(get_results_dir(), "accuracy"))
+    except Exception as e:
+        logger.error("週報: 採点の JSON を読めず基準の行を省く: %s", e, exc_info=True)
+        return None
+
+
 def run_weekly_report():
     """
     週次パフォーマンスレポートを Discord に送信する。
@@ -86,6 +103,7 @@ def run_weekly_report():
             diff_summary=diff_summary,
             snapshots_df=snapshots,
             llm_review=llm_review,
+            accuracy_reports=_load_accuracy_reports_for_weekly(),
         )
         logger.info("=== 週次レポート送信完了 ===")
     except Exception as e:
