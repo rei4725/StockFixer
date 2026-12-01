@@ -3,11 +3,15 @@
 import pandas as pd
 
 from src.reporting.monthly_report_trend import (
+    MARKET_TREND_COLUMNS,
     TREND_COLUMNS,
+    build_monthly_market_trend,
     build_monthly_report_trend,
     format_monthly_trend_markdown,
+    load_monthly_market_trend,
     load_monthly_report_trend,
     load_monthly_reports,
+    parse_monthly_market_rows,
     parse_monthly_report,
 )
 
@@ -187,3 +191,118 @@ def test_build_sorts_by_month_and_formats_markdown():
     assert lines[0].startswith("| month | net_return |")
     assert len(lines) == 4
     assert "| 2026-10 | -22.15% |" in lines[3]
+
+
+# 11月の形: 市場ごとの2つの節あり（#2263・#1816）
+NOV_REPORT = "\n".join(
+    [
+        "# StockFixer 月次レポート 2026-11",
+        "",
+        "## KPI サマリー",
+        "",
+        "| 指標 | 値 |",
+        "|---|---|",
+        "| Net Return | -35.00% |",
+        "",
+        "## Walk-Forward の市場ごとの内訳",
+        "",
+        "| 市場 | 銘柄数 | Net Return | Max Drawdown | Sharpe Ratio |",
+        "|---|---|---|---|---|",
+        "| jp | 40 | -24.29% | -30.00% | -1.50 |",
+        "| us | N/A | -39.88% | -45.00% | -2.10 |",
+        "",
+        "## 市場別の的中率と基準（直近30日）",
+        "",
+        "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr |",
+        "|---|---|---|---|---|---|",
+        "| jp | 500 | 51.26% | 52.00% | -0.74pt | 0.03 |",
+        "| us | 800 | 50.51% | 50.50% | +0.01pt | N/A |",
+        "",
+        "多数派の基準は、窓の中で常に多い方の向きを言った場合の的中率。",
+        "",
+        "## ドリフト状況（直近30日）",
+        "",
+        "閾値超過銘柄数: 5",
+        "",
+    ]
+)
+
+
+def test_parse_market_rows_reads_both_sections():
+    rows = parse_monthly_market_rows(NOV_REPORT, "2026-11")
+    assert rows is not None
+    assert [(r["section"], r["market"]) for r in rows] == [
+        ("wf", "jp"),
+        ("wf", "us"),
+        ("baseline", "jp"),
+        ("baseline", "us"),
+    ]
+    wf_jp, wf_us, base_jp, base_us = rows
+    assert set(wf_jp) == set(MARKET_TREND_COLUMNS)
+    assert wf_jp["month"] == "2026-11"
+    assert wf_jp["symbol_count"] == "40"
+    assert wf_jp["net_return"] == "-24.29%"
+    assert wf_jp["max_drawdown"] == "-30.00%"
+    assert wf_jp["sharpe_ratio"] == "-1.50"
+    assert wf_jp["hit_rate"] == ""
+    assert wf_us["symbol_count"] == ""
+    assert wf_us["net_return"] == "-39.88%"
+    assert base_jp["count"] == "500"
+    assert base_jp["hit_rate"] == "51.26%"
+    assert base_jp["majority_baseline"] == "52.00%"
+    assert base_jp["hit_minus_majority"] == "-0.74pt"
+    assert base_jp["rank_corr"] == "0.03"
+    assert base_jp["net_return"] == ""
+    assert base_us["hit_minus_majority"] == "+0.01pt"
+    assert base_us["rank_corr"] == ""
+
+
+def test_parse_market_rows_old_forms_give_no_rows():
+    assert parse_monthly_market_rows(MAY_REPORT, "2026-05") == []
+    assert parse_monthly_market_rows(OCT_REPORT, "2026-10") == []
+    assert parse_monthly_market_rows("not a report", "2026-01") is None
+
+
+def test_parse_market_rows_skips_unknown_columns():
+    text = (
+        NOV_REPORT.replace(
+            "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr |",
+            "| 市場 | 件数 | 新しい列 | 的中率 | 多数派の基準 | 差 | rank_corr | 別の列 |",
+        )
+        .replace(
+            "| jp | 500 | 51.26% | 52.00% | -0.74pt | 0.03 |",
+            "| jp | 500 | 9.99% | 51.26% | 52.00% | -0.74pt | 0.03 | x |",
+        )
+        .replace(
+            "| us | 800 | 50.51% | 50.50% | +0.01pt | N/A |",
+            "| us | 800 | 8.88% | 50.51% | 50.50% | +0.01pt | N/A | y |",
+        )
+    )
+    rows = parse_monthly_market_rows(text, "2026-11")
+    assert rows is not None
+    assert rows == parse_monthly_market_rows(NOV_REPORT, "2026-11")
+
+
+def test_load_market_trend_orders_by_month_and_skips_old(tmp_path):
+    (tmp_path / "2026-12_report.md").write_text(
+        NOV_REPORT.replace("2026-11", "2026-12").replace("-24.29%", "-10.00%"),
+        encoding="utf-8",
+    )
+    (tmp_path / "2026-11_report.md").write_text(NOV_REPORT, encoding="utf-8")
+    (tmp_path / "2026-10_report.md").write_text(OCT_REPORT, encoding="utf-8")
+    (tmp_path / "2026-07_report.md").write_text("not a report", encoding="utf-8")
+
+    df = load_monthly_market_trend(str(tmp_path))
+    assert list(df.columns) == MARKET_TREND_COLUMNS
+    assert list(df["month"]) == ["2026-11"] * 4 + ["2026-12"] * 4
+    wf_jp = df[(df["section"] == "wf") & (df["market"] == "jp")]
+    assert list(wf_jp["net_return"]) == ["-24.29%", "-10.00%"]
+    # 既定の表は変わらない
+    assert list(load_monthly_report_trend(str(tmp_path)).columns) == TREND_COLUMNS
+
+
+def test_build_market_trend_empty():
+    df = build_monthly_market_trend([])
+    assert df.empty
+    assert list(df.columns) == MARKET_TREND_COLUMNS
+    assert format_monthly_trend_markdown(df) == "データなし"

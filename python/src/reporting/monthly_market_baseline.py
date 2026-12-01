@@ -2,7 +2,7 @@
 
 全体の Hit Rate 1つでは、片方の市場が多数派の基準（常に多い方の向きを言った場合の的中率）
 より下でも隠れる。読み込み済みの窓の採点を市場ごとに分け、基準の物差し（#1309 の
-baseline_metrics）で件数・的中率・多数派の基準・差・rank_corr を出す。
+baseline_metrics）で件数・的中率・多数派の基準・差・rank_corr・予想の上げ率（#2381）を出す。
 
 reporting は prediction を import できない（BC の独立）。物差しの関数は合成ルートが渡す。
 """
@@ -35,7 +35,8 @@ def _market_row(market: str, metrics: dict) -> str:
     hit = majority + diff if majority is not None and diff is not None else None
     return (
         f"| {market} | {metrics.get('n_baseline', 0)} | {_pct(hit)} | {_pct(majority)} "
-        f"| {_pt(diff)} | {_f2(metrics.get('rank_corr'))} |"
+        f"| {_pt(diff)} | {_f2(metrics.get('rank_corr'))} "
+        f"| {_pct(metrics.get('predicted_up_rate'))} |"
     )
 
 
@@ -63,10 +64,11 @@ def market_baseline_lines(
     if not rows:
         return lines + ["採点データなし", ""]
     return lines + [
-        "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr |",
-        "|---|---|---|---|---|---|",
+        "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr | 予想の上げ率 |",
+        "|---|---|---|---|---|---|---|",
         *rows,
         "",
         "多数派の基準は、窓の中で常に多い方の向きを言った場合の的中率。差が負の市場は基準に負けている。",
+        "予想の上げ率が 100% に近い市場は、的中率が実際の上げ率と同じになる。",
         "",
     ]

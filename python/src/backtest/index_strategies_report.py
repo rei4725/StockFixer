@@ -9,7 +9,6 @@ index_strategies と index_strategies_stop の関数を使う。発注・予想�
 
 from __future__ import annotations
 
-import json
 import math
 import os
 import re
@@ -29,6 +28,7 @@ from src.backtest.index_strategies import (
     synthetic_leveraged_returns,
 )
 from src.backtest.index_strategies_stop import simulate_regime_leverage_with_stop
+from src.utils.atomic_json import write_json_atomic
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -225,9 +225,6 @@ def write_index_strategies_report(report: dict[str, Any], as_of: date, output_di
     """結果を output_dir/YYYY-MM-DD.json に書き、そのパスを返す。"""
     os.makedirs(output_dir, exist_ok=True)
     path = os.path.join(output_dir, f"{as_of.isoformat()}.json")
-    temporary = f"{path}.tmp"
-    with open(temporary, "w", encoding="utf-8") as f:
-        json.dump({"as_of": as_of.isoformat(), **report}, f, ensure_ascii=False, indent=2)
-    os.replace(temporary, path)
+    write_json_atomic(path, {"as_of": as_of.isoformat(), **report})
     logger.info("指数の流れの戦略の長い期間のバックテストを書いた: %s", path)
     return path

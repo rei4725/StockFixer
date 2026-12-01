@@ -3,6 +3,7 @@
 
 results/monthly の YYYY-MM_report.md を読み、月ごとに1行の KPI・週次 Hit Rate・
 paper/real 乖離・ドリフト件数の表を CSV か Markdown で出す。
+--table market のときは、市場ごとの節を月・節・市場ごとに1行の表にする（#2382）。
 読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 """
 
@@ -12,6 +13,7 @@ import sys
 
 from src.reporting.monthly_report_trend import (
     format_monthly_trend_markdown,
+    load_monthly_market_trend,
     load_monthly_report_trend,
 )
 from src.utils.data_path_utils import get_results_dir
@@ -29,6 +31,12 @@ def parse_args():
         help="月次レポートの置き場（省略時は results/monthly）",
     )
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
+    parser.add_argument(
+        "--table",
+        choices=["month", "market"],
+        default="month",
+        help="month: 月ごとに1行（既定）、market: 月・節・市場ごとに1行（#2382）",
+    )
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
     return parser.parse_args()
 
@@ -36,7 +44,10 @@ def parse_args():
 def main():
     args = parse_args()
     monthly_dir = args.dir or os.path.join(get_results_dir(), "monthly")
-    df = load_monthly_report_trend(monthly_dir)
+    if args.table == "market":
+        df = load_monthly_market_trend(monthly_dir)
+    else:
+        df = load_monthly_report_trend(monthly_dir)
 
     text = (
         df.to_csv(index=False) if args.format == "csv" else format_monthly_trend_markdown(df) + "\n"
