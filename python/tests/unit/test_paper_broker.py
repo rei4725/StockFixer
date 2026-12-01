@@ -832,6 +832,19 @@ class TestPaperBrokerGetPnlSummary(unittest.TestCase):
             result = self.broker.get_pnl_summary()
         self.assertAlmostEqual(result["initial_balance"], PAPER_INITIAL_BALANCE + 9_000_000.0)
 
+    def test_get_pnl_summary_initial_balance_none_when_deposits_unreadable(self):
+        """入金の表が読めない回は元手100万円の率を出さず、元手を None にする（#2416）"""
+        from src.trading.paper_cash_events import PaperCashEventsUnavailableError
+
+        with patch(
+            "src.trading.brokers.paper.paper_broker.load_cash_events",
+            side_effect=PaperCashEventsUnavailableError("down"),
+        ) as load:
+            result = self.broker.get_pnl_summary()
+        load.assert_called_once_with(raise_on_error=True)
+        self.assertIsNone(result["initial_balance"])
+        self.assertAlmostEqual(result["balance"], 1000000.0)
+
     def test_get_pnl_summary_required_keys(self):
         result = self.broker.get_pnl_summary()
         for key in (

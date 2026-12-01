@@ -39,14 +39,44 @@ def _split_factors(splits: Optional[pd.Series]) -> Callable[[pd.Timestamp], floa
     return factor
 
 
-def load_cash_events() -> list[Deposit]:
-    """入金の出来事を時刻の順に返す。表が無いか読めなければ空（評価の道は止めない）。"""
+class PaperCashEventsUnavailableError(RuntimeError):
+    """入金の出来事の表が DB から読めなかったこと（入金が無いのとは別。#2416）。"""
+
+
+# PostgreSQL の SQLSTATE: 表が無い（undefined_table）
+_UNDEFINED_TABLE = "42P01"
+
+
+def _is_missing_table(exc: BaseException) -> bool:
+    """例外とその原因の連なりに、表が無いことを示す SQLSTATE があるかを返す。"""
+    seen: set[int] = set()
+    current: Optional[BaseException] = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if getattr(current, "sqlstate", None) == _UNDEFINED_TABLE:
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def load_cash_events(raise_on_error: bool = False) -> list[Deposit]:
+    """入金の出来事を時刻の順に返す。表が無いか行が0件なら空。
+
+    raise_on_error が False なら、読み込みの失敗も空にする（評価の道は止めない）。
+    True なら、表が無いとき以外の読み込みの失敗を PaperCashEventsUnavailableError で投げ、
+    入金が無いのと読めないのを呼び手が分けられるようにする（#2416）。
+    """
     try:
         with _db_connection() as con:
             df = pd.read_sql(
                 "SELECT occurred_at, amount FROM paper_cash_events ORDER BY occurred_at", con
             )
-    except Exception:
+    except Exception as exc:
+        if _is_missing_table(exc):
+            logger.info("紙の口座の入金の出来事の表が無いため入金なしで評価")
+            return []
+        if raise_on_error:
+            raise PaperCashEventsUnavailableError("紙の口座の入金の出来事が読めない") from exc
         logger.warning("紙の口座の入金の出来事が読めないため入金なしで評価", exc_info=True)
         return []
     return [(_naive_day(row["occurred_at"]), float(row["amount"])) for _, row in df.iterrows()]

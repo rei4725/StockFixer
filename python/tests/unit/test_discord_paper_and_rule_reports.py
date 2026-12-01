@@ -63,6 +63,13 @@ class TestPaperTradePositionReport(unittest.TestCase):
         )
         self.assertEqual(body, expected)
 
+    def test_unknown_initial_balance_shows_no_rate(self, mock_send, _suffix, _now):
+        """元手が読めない回（None）は率を出さず、読めないことを書く（#2416）"""
+        body = self._call(mock_send, [], _summary(initial_balance=None))
+
+        self.assertIn("• 通算損益　　: `+50,000円` 📈  (率は入金の表が読めず出さない)", body)
+        self.assertNotIn("%", body)
+
     def test_position_rows_and_icons(self, mock_send, suffix, _now):
         """含み損益の符号でアイコンが分かれ、表の行が今の形で出ること"""
         positions = [
