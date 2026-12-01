@@ -12,7 +12,7 @@ kabu STATION® API が利用できない環境（APIキー未取得・テスト�
 import math
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Optional
 
 import pandas as pd
 
@@ -36,7 +36,11 @@ from src.trading.brokers.paper.short_registration import (
 from src.trading.brokers.paper.short_registration import (
     undo_short_registration as _undo_short_registration,
 )
-from src.trading.paper_cash_events import deposits_between, load_cash_events
+from src.trading.paper_cash_events import (
+    PaperCashEventsUnavailableError,
+    deposits_between,
+    load_cash_events,
+)
 from src.trading.position_valuation import (
     long_positions_unrealized_pnl,
     short_positions_unrealized_pnl,
@@ -472,7 +476,7 @@ class PaperBroker(BrokerBase):
                 "unrealized_pnl": float,    # 含み損益合計
                 "total_pnl": float,         # 通算損益
                 "balance": float,           # 現在残高
-                "initial_balance": float,   # 元手と入金の和
+                "initial_balance": float | None,  # 元手と入金の和。入金が読めない回は None
                 "trade_count": int,         # 約定済み売り取引数
                 "started_at": str | None,   # 最初の約定日時
             }
@@ -502,13 +506,22 @@ class PaperBroker(BrokerBase):
 
         balance = self.get_balance()
         # 元手に入金を足す。入金は利益に数えず、通算の率の分母に入れる（#2036）
-        deposited = deposits_between(load_cash_events(), None, pd.Timestamp.max)
+        # 入金の表が読めない回は元手100万円で率を出さないよう None にする（#2416）
+        initial_balance: Optional[float]
+        try:
+            deposits = load_cash_events(raise_on_error=True)
+        except PaperCashEventsUnavailableError:
+            logger.error("紙の口座の入金の出来事が読めないため元手を出さない", exc_info=True)
+            initial_balance = None
+        else:
+            deposited = deposits_between(deposits, None, pd.Timestamp.max)
+            initial_balance = float(_INITIAL_BALANCE) + deposited
         return {
             "realized_pnl": realized_pnl,
             "unrealized_pnl": unrealized_pnl,
             "total_pnl": realized_pnl + unrealized_pnl,
             "balance": balance,
-            "initial_balance": float(_INITIAL_BALANCE) + deposited,
+            "initial_balance": initial_balance,
             "trade_count": trade_count,
             "started_at": started_at,
         }

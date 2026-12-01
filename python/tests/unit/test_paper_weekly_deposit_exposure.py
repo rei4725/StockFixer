@@ -92,7 +92,7 @@ def _patch(monkeypatch: pytest.MonkeyPatch, deposits: list[tuple[pd.Timestamp, f
     monkeypatch.setattr(paper_equity, "_load_filled_orders", lambda: _ORDERS)
     monkeypatch.setattr(paper_equity, "_default_price_loader", _prices)
     monkeypatch.setattr(paper_equity, "_default_split_loader", lambda market, symbol: None)
-    monkeypatch.setattr(paper_equity, "load_cash_events", lambda: deposits)
+    monkeypatch.setattr(paper_equity, "load_cash_events", lambda **_: deposits)
 
 
 def _seed(directory: Path, week: str, excess: Optional[float] = 0.123) -> Path:
