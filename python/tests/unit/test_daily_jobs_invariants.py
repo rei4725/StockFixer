@@ -218,9 +218,13 @@ class TestDailyPipelineInvariantWiring(unittest.TestCase):
         """[2/5] 内の前回ラン統計取得が例外で失敗しても、
         previous_stats=None に縮退するだけでパイプラインは継続し、
         A-0（評価未実行）にはならない（[2.1/5] 自体は正常に走るため）。
+        ただし急変の見張りを飛ばしたことは B-0 として知らせる（#2391）。
 
         load_latest_prediction_timestamp の例外注入で再現する。
         """
+        from src.orchestration.jobs import alerting
+
+        self.addCleanup(alerting._stats_read_failed_days.clear)
         results = self._run_pipeline(
             output_rows=_rows(705, model_count=2),
             loaded_models=["UnifiedStockXGBoost", "UnifiedStockLightGBM"],
@@ -229,8 +233,9 @@ class TestDailyPipelineInvariantWiring(unittest.TestCase):
         )
         self.assertIsNotNone(results)
         rule = next(r for r in results if r.rule_id == "NF-303-5")
-        # 前回統計が取れないだけで、絶対値チェック（A系）は正常なので発火しない。
-        self.assertFalse(rule.triggered)
+        # 絶対値チェック（A系）は正常だが、見張りを飛ばしたことを B-0 で出す。
+        self.assertTrue(rule.triggered)
+        self.assertEqual(rule.details["violation_ids"], ["B-0"])
         self.assertNotIn("A-0", rule.details.get("violation_ids", []))
         self.assertFalse(rule.details.get("compared_with_previous", True))
 
