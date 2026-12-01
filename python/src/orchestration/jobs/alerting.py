@@ -30,6 +30,18 @@ logger = get_logger(__name__)
 _previous_day_stats: dict[str, "PredictionRunStats"] = {}
 # 前の日の回の統計が無く、急変の見張りを飛ばした日（YYYYMMDD）
 _compare_skipped_days: set[str] = set()
+# 前回ラン統計の読み込みが例外で、急変の見張りを飛ばした日（YYYYMMDD。#2391）
+_stats_read_failed_days: set[str] = set()
+
+_STATS_READ_FAILED_VIOLATION = {
+    "id": "B-0",
+    "description": (
+        "急変の見張り（B-1〜B-3）を飛ばした: 前回ラン統計を DB から読めなかった"
+        "（読み込みの例外。ログを確認すること）"
+    ),
+    "observed": 0.0,
+    "threshold": 1.0,
+}
 
 _COMPARE_SKIPPED_VIOLATION = {
     "id": "B-0",
@@ -54,19 +66,23 @@ def fetch_previous_run_stats(model_version: str = "production") -> Optional["Pre
     同じ日の1回目が退避した前の日の回の統計を返す。退避が無ければ None を返し、
     比べを飛ばしたことを evaluate_output_invariants_stage が B-0 として出す（#920）。
 
-    取得に失敗しても致命的ではないため、例外を送出せず None を返す
-    （急変チェックがスキップされるだけ）。
+    取得に失敗しても致命的ではないため、例外を送出せず None を返す。
+    ただし読み込みの例外は行が無いことと分け、今日を読めなかった日として残し、
+    evaluate_output_invariants_stage が B-0 として出す（#2391）。
     """
     from src.orchestration.jobs.common import is_today_jst, today_jst_key
 
     today = today_jst_key()
     _compare_skipped_days.discard(today)
+    _stats_read_failed_days.discard(today)
     try:
         from src.prediction.db import load_latest_prediction_timestamp
         from src.prediction.db.prediction_results import load_run_stats_at
         from src.prediction.output_invariants import build_run_stats
 
-        previous_at = load_latest_prediction_timestamp(model_version=model_version)
+        previous_at = load_latest_prediction_timestamp(
+            model_version=model_version, raise_on_error=True
+        )
         if not previous_at:
             return None
         # predicted_at は JST に直して JST の今日と比べる（#935。コンテナの時計は UTC）
@@ -86,7 +102,9 @@ def fetch_previous_run_stats(model_version: str = "production") -> Optional["Pre
                 previous_at,
             )
             return None
-        previous_raw = load_run_stats_at(previous_at, model_version=model_version)
+        previous_raw = load_run_stats_at(
+            previous_at, model_version=model_version, raise_on_error=True
+        )
         if previous_raw is None:
             return None
         stats = build_run_stats(previous_raw[0], previous_raw[1])
@@ -95,6 +113,7 @@ def fetch_previous_run_stats(model_version: str = "production") -> Optional["Pre
             _previous_day_stats[today] = stats
         return stats
     except Exception as e:
+        _stats_read_failed_days.add(today)
         logger.error(
             "[2/5] 前回ラン統計の取得に失敗（急変チェックをスキップ）: %s", e, exc_info=True
         )
@@ -112,6 +131,7 @@ def evaluate_output_invariants_stage(
     例外は呼び出し元（daily.py の [2.1/5] ブロック）へそのまま伝播させる。
     NON_CRITICAL 分類・ログ出力は呼び出し元の責務。
     やり直しで急変の見張りを飛ばした日は、B-0 を足して運用アラートに出す（#920）。
+    前回ラン統計を読めずに飛ばした日も、読めなかったと書いた B-0 を足す（#2391）。
     """
     from src.orchestration.jobs.common import today_jst_key
     from src.prediction.output_invariants import evaluate_output_invariants
@@ -123,7 +143,11 @@ def evaluate_output_invariants_stage(
         previous_stats=previous_stats,
     )
     violation_ids, details = report.violation_ids, report.as_details()
-    if previous_stats is None and today_jst_key() in _compare_skipped_days:
+    today = today_jst_key()
+    if previous_stats is None and today in _stats_read_failed_days:
+        violation_ids.append(str(_STATS_READ_FAILED_VIOLATION["id"]))
+        details["violations"].append(dict(_STATS_READ_FAILED_VIOLATION))
+    elif previous_stats is None and today in _compare_skipped_days:
         violation_ids.append(str(_COMPARE_SKIPPED_VIOLATION["id"]))
         details["violations"].append(dict(_COMPARE_SKIPPED_VIOLATION))
     return violation_ids, details

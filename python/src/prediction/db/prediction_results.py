@@ -80,10 +80,13 @@ def save_prediction_results(predicted_at: str, results: list[PredictionResult]) 
     logger.info(f"DB保存完了: prediction_results [{predicted_at}] ({len(save_df)}行)")
 
 
-def load_latest_prediction_timestamp(model_version: Optional[str] = None) -> Optional[str]:
+def load_latest_prediction_timestamp(
+    model_version: Optional[str] = None, raise_on_error: bool = False
+) -> Optional[str]:
     """最新の predicted_at タイムスタンプを返す。なければ None。
 
     Args:
+        raise_on_error: True なら読み込みの例外を None にせず投げ、行が無いことと分ける（#2391）
         model_version: 指定時はそのモデルバージョンの行に限定して最新を取る。
             None なら全バージョン横断で最新（従来互換）。
 
@@ -106,11 +109,13 @@ def load_latest_prediction_timestamp(model_version: Optional[str] = None) -> Opt
             return result[0] if result else None
         except Exception as e:
             logger.error(f"最新予測タイムスタンプ取得失敗: {e}", exc_info=True)
+            if raise_on_error:
+                raise
             return None
 
 
 def load_run_stats_at(
-    predicted_at: str, model_version: str = "production"
+    predicted_at: str, model_version: str = "production", raise_on_error: bool = False
 ) -> Optional[tuple[list[int], list[float]]]:
     """指定した predicted_at 時点の model_count / diff_ratio を返す。
 
@@ -125,6 +130,7 @@ def load_run_stats_at(
         predicted_at: 対象ランの predicted_at（この時点そのものを対象にする。
             「これより前」を探す旧 load_previous_run_stats とは意味が異なる）
         model_version: 対象のモデルバージョン
+        raise_on_error: True なら読み込みの例外を None にせず投げ、行が無いことと分ける（#2391）
 
     Returns:
         (model_counts, diff_ratios) のタプル。行が1件も無ければ None。
@@ -152,6 +158,8 @@ def load_run_stats_at(
         return model_counts, diff_ratios
     except Exception as e:
         logger.error(f"ラン統計の取得失敗: {e}", exc_info=True)
+        if raise_on_error:
+            raise
         return None
 
 
