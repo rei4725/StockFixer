@@ -138,7 +138,7 @@ def run_monthly_report_job() -> None:
             chart_path = os.path.join(chart_dir, f"{summary.target_month}_equity.png")
             # 評価額は入金を含むため、図の線は入金の段差を外す（#2039）
             series = _build_monthly_equity_series(
-                equity, allocation_equity, benchmark, deposits=load_cash_events()
+                equity, allocation_equity, benchmark, deposits=load_cash_events(raise_on_error=True)
             )
             build_equity_chart(
                 series, chart_path, title="Paper Trading vs Allocation Bot vs S&P 500"

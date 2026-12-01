@@ -320,7 +320,11 @@ def send_paper_trade_position_report(positions: list[dict], summary: dict) -> bo
     started_at = summary["started_at"] or "-"
 
     total_icon = "📈" if total >= 0 else "📉"
-    return_rate = (total / initial * 100) if initial else 0.0
+    if initial is None:
+        # 入金の表が読めない回は元手が分からないため率を出さない（#2416）
+        rate_text = "率は入金の表が読めず出さない"
+    else:
+        rate_text = f"{(total / initial * 100) if initial else 0.0:+.2f}%"
 
     summary_lines = [
         f"**[ペーパートレード損益レポート] {now_str}**",
@@ -331,7 +335,7 @@ def send_paper_trade_position_report(positions: list[dict], summary: dict) -> bo
         "**通算損益サマリー**",
         f"• 実現損益　　: `{realized:+,.0f}円`",
         f"• 含み損益　　: `{unrealized:+,.0f}円`",
-        f"• 通算損益　　: `{total:+,.0f}円` {total_icon}  ({return_rate:+.2f}%)",
+        f"• 通算損益　　: `{total:+,.0f}円` {total_icon}  ({rate_text})",
         f"• 現在残高　　: `{balance:,.0f}円`",
         f"• 取引回数　　: `{trade_count}回`",
         f"• 運用開始日　: `{format_jst_from_iso(started_at, fallback='-')}`",

@@ -21,15 +21,16 @@ class TestGetSetStreak(unittest.TestCase):
             result = _get_streak("some_key")
         self.assertEqual(result, 0)
 
-    def test_get_streak_returns_zero_on_exception(self):
-        from src.utils.alert_service import _get_streak
+    def test_get_streak_raises_unreadable_on_exception(self):
+        # 読めないことを連続 0 回と分ける（#2413）
+        from src.utils.alert_service import StreakUnreadableError, _get_streak
 
         with patch(
             "src.utils.db.system_config.get_config_value",
             side_effect=RuntimeError("db error"),
         ):
-            result = _get_streak("some_key")
-        self.assertEqual(result, 0)
+            with self.assertRaises(StreakUnreadableError):
+                _get_streak("some_key")
 
     def test_set_streak_calls_set_config(self):
         from src.utils.alert_service import _set_streak
