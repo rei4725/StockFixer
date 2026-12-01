@@ -12,17 +12,12 @@ sector_cap）。ここでは読むだけで、日・業種ごとに1行の表と
 - 読めないファイル・形の違う JSON は警告を出して飛ばす（order_gate_trend.py の読み方にそろえる）
 """
 
-import glob
-import json
-import os
 from dataclasses import dataclass
 from typing import Any
 
 import pandas as pd
 
-from src.utils.logger import get_logger
-
-logger = get_logger(__name__)
+from src.reporting.order_gate_trend import read_order_records
 
 SECTOR_CAP_KEY = "sector_cap_by_sector"
 DAILY_COLUMNS: tuple[str, ...] = ("date", "sector", "dropped")
@@ -44,20 +39,7 @@ def _count(value: Any) -> int | None:
 
 
 def _load_records(orders_dir: str) -> list[dict]:
-    records: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(orders_dir, "*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                record = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("発注の記録の JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(record, dict):
-            logger.warning("発注の記録の JSON の形が違うため飛ばす: %s", path)
-            continue
-        record.setdefault("date", os.path.splitext(os.path.basename(path))[0])
-        records.append(record)
-    return records
+    return read_order_records(orders_dir)
 
 
 def to_sector_cap_days(records: list[dict]) -> list[SectorCapDay]:
