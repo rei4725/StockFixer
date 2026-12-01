@@ -589,7 +589,7 @@ class TestRunAccuracyCheckAdditional(unittest.TestCase):
             }
         )
         ohlcv = pd.DataFrame({"Close": [1040.0]}, index=pd.to_datetime(["2026-04-17"]))
-        mock_ohlcv.side_effect = lambda market, symbol: (
+        mock_ohlcv.side_effect = lambda market, symbol, **_k: (
             pd.DataFrame() if symbol == "noohlcv" else ohlcv
         )
         mock_drift.return_value = pd.DataFrame()
@@ -998,7 +998,7 @@ class TestRunAccuracyCheckAdditional(unittest.TestCase):
             "BAD": pd.DataFrame({"Close": [float("nan"), 1010.0]}, index=index),
             "GOOD": pd.DataFrame({"Close": [1000.0, 1020.0]}, index=index),
         }
-        mock_ohlcv.side_effect = lambda market, symbol: bars[symbol]
+        mock_ohlcv.side_effect = lambda market, symbol, **_k: bars[symbol]
         mock_drift.return_value = pd.DataFrame()
 
         run_accuracy_check(horizon=1)
