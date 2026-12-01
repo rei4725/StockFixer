@@ -46,10 +46,10 @@ class _FakePredictionTable:
         self.clock = clock
         self.stats_reads: list[str] = []
 
-    def latest_timestamp(self, model_version=None):
+    def latest_timestamp(self, model_version=None, raise_on_error=False):
         return self.predicted_at
 
-    def run_stats_at(self, predicted_at, model_version="production"):
+    def run_stats_at(self, predicted_at, model_version="production", raise_on_error=False):
         self.stats_reads.append(predicted_at)
         if predicted_at != self.predicted_at:
             return None
