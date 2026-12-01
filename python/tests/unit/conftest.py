@@ -386,3 +386,18 @@ def _stub_scoring_stages(monkeypatch):
     ):
         for name in names:
             monkeypatch.setattr(f"src.orchestration.jobs.{module}.{name}", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
+def _isolate_raw_history_backfill(monkeypatch, tmp_path_factory):
+    """窓より前の足の埋め戻し（#2370）を、取得の道のテストで外へ取りに行かせない。
+
+    控え（data/raw_history_backfill.json）は本番の data/ にあり、自動デプロイはホストの
+    checkout で unit テストを流す。テストが控えに書くと本番の埋め戻しが止まり、手元の
+    控えの有無でテストの結果が変わるため、控えの置き場をテストごとの一時フォルダへ向ける。
+    取得の道（pipeline）からの呼び出しは空にし、埋め戻しそのものは
+    tests/unit/test_raw_history_backfill.py で backfill_old_bars を直に呼んで確かめる。
+    """
+    ledger = tmp_path_factory.mktemp("raw_history_backfill") / "raw_history_backfill.json"
+    monkeypatch.setattr("src.market_data.history_backfill._ledger_path", lambda: str(ledger))
+    monkeypatch.setattr("src.market_data.pipeline.backfill_old_bars", lambda *a, **k: None)
