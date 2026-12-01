@@ -99,7 +99,15 @@ class AlertResult:
 # ---------------------------------------------------------------------------
 
 
+class StreakUnreadableError(Exception):
+    """連続回数か最後に数えた日を DB から読めない（#2413）。
+
+    行が無い（まだ数えていない）ときの 0 と分けるため、読み込みの例外はこれで投げる。
+    """
+
+
 def _get_streak(key: str) -> int:
+    """連続回数を読む。行が無ければ 0、読めなければ StreakUnreadableError を投げる。"""
     try:
         from src.utils.db.system_config import get_config_value
 
@@ -107,7 +115,7 @@ def _get_streak(key: str) -> int:
         return int(value or "0")
     except Exception as exc:
         logger.error("ストリーク取得失敗 key=%s: %s", key, exc, exc_info=True)
-        return 0
+        raise StreakUnreadableError(f"key={key}: {exc}") from exc
 
 
 def _set_streak(key: str, value: int) -> None:
@@ -120,13 +128,14 @@ def _set_streak(key: str, value: int) -> None:
 
 
 def _get_streak_day(key: str) -> str:
+    """最後に数えた日を読む。行が無ければ ""、読めなければ StreakUnreadableError を投げる。"""
     try:
         from src.utils.db.system_config import get_config_value
 
         return get_config_value(f"{key}.day", "") or ""
     except Exception as exc:
         logger.error("ストリークの日付取得失敗 key=%s: %s", key, exc, exc_info=True)
-        return ""
+        raise StreakUnreadableError(f"key={key}.day: {exc}") from exc
 
 
 def _set_streak_day(key: str, day_key: str) -> None:
@@ -143,6 +152,7 @@ def _update_daily_streak(key: str, hit: bool, day_key: str) -> tuple[int, int]:
 
     同じ日の2回目（やり直しの回）は加算せず、前の日までの値にその日の判定を当て直す（#1242）。
     前の日までの値は `<key>.prev`、最後に数えた日は `<key>.day` に置く。
+    日付か前の値を読めない日は何も書かず StreakUnreadableError を呼び手に渡す（#2413）。
     """
     if _get_streak_day(key) == day_key:
         base = _get_streak(f"{key}.prev")
@@ -153,6 +163,21 @@ def _update_daily_streak(key: str, hit: bool, day_key: str) -> tuple[int, int]:
     new_value = base + 1 if hit else 0
     _set_streak(key, new_value)
     return base, new_value
+
+
+def _streak_unreadable_result(
+    rule_id: str, name: str, threshold: int, key: str, exc: StreakUnreadableError
+) -> AlertResult:
+    """連続回数を読めない日を 0 と数えず、そのこと自体を発報する（#924 と同じ形、#2413）。"""
+    logger.error("%s: 連続回数を読めない key=%s: %s", rule_id, key, exc)
+    return AlertResult(
+        rule_id=rule_id,
+        name=f"{name}（連続回数を読めない）",
+        triggered=True,
+        consecutive_count=0,
+        threshold=threshold,
+        details={"config_key": key, "streak_error": str(exc), "notes": [f"  原因: {exc}"]},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -208,7 +233,16 @@ def update_loss_limit_streak(triggered: bool, day_key: str) -> int:
 
 def check_loss_limit_rule() -> AlertResult:
     """日次損失上限連続発動ルールを評価する。"""
-    count = _get_streak(_KEY_LOSS_LIMIT_STREAK)
+    try:
+        count = _get_streak(_KEY_LOSS_LIMIT_STREAK)
+    except StreakUnreadableError as exc:
+        return _streak_unreadable_result(
+            "NF-303-2",
+            "日次損失上限（R-003）連続発動",
+            LOSS_LIMIT_THRESHOLD,
+            _KEY_LOSS_LIMIT_STREAK,
+            exc,
+        )
     triggered = count >= LOSS_LIMIT_THRESHOLD
     logger.info("損失上限連続チェック: count=%d triggered=%s", count, triggered)
     return AlertResult(
@@ -319,7 +353,17 @@ def check_drift_warn_rule() -> AlertResult:
     知らせると決めた日は、覚える値を details["notified_mark"] に載せる。ここでは書かず、
     送れた後に run_conditional_notification が書く（#1609）。
     """
-    count = _get_streak(_KEY_DRIFT_WARN_STREAK)
+    try:
+        count = _get_streak(_KEY_DRIFT_WARN_STREAK)
+    except StreakUnreadableError as exc:
+        # 読めない日の知らせでは「前の知らせ」の印（notified_mark）を書き換えない
+        return _streak_unreadable_result(
+            "NF-303-3",
+            "ドリフト検知（R-104）連続 Warn",
+            DRIFT_WARN_THRESHOLD,
+            _KEY_DRIFT_WARN_STREAK,
+            exc,
+        )
     share, n_triggered, n_evaluated = _parse_fields(_get_config_str(_KEY_DRIFT_STATS), 3)
     notified_count, notified_share = _parse_fields(_get_config_str(_KEY_DRIFT_NOTIFIED), 2)
     kind = decide_drift_notice(count, share, int(notified_count), notified_share)
@@ -369,7 +413,16 @@ def update_health_degraded_streak(is_degraded: bool, day_key: str) -> int:
 
 def check_health_degraded_rule() -> AlertResult:
     """/health degraded 継続ルールを評価する。"""
-    count = _get_streak(_KEY_HEALTH_DEGRADED_STREAK)
+    try:
+        count = _get_streak(_KEY_HEALTH_DEGRADED_STREAK)
+    except StreakUnreadableError as exc:
+        return _streak_unreadable_result(
+            "NF-303-4",
+            "/health degraded 継続",
+            HEALTH_DEGRADED_THRESHOLD,
+            _KEY_HEALTH_DEGRADED_STREAK,
+            exc,
+        )
     triggered = count >= HEALTH_DEGRADED_THRESHOLD
     logger.info("ヘルス degraded 継続チェック: count=%d triggered=%s", count, triggered)
     return AlertResult(
