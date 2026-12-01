@@ -23,6 +23,7 @@ from src.market_data.base import DataSourceBase
 from src.market_data.batch_db_write import has_price_step
 from src.market_data.batch_db_write import log_pipeline_summary as _log_pipeline_summary
 from src.market_data.batch_db_write import write_batch_to_db
+from src.market_data.batch_fetch import collect_fetch_results
 from src.market_data.feature_save import _notify_quality_issues, save_features_to_db
 from src.market_data.history_backfill import backfill_old_bars
 from src.market_data.loader import (
@@ -476,11 +477,7 @@ def run_batch_pipeline(
     fetch_only=True:
       フェーズ1のみ実行（DB保存しない）
     """
-    from concurrent.futures import ThreadPoolExecutor
-    from concurrent.futures import TimeoutError as FuturesTimeoutError
-    from concurrent.futures import as_completed
-
-    from src.domain.types import BatchFailure, BatchResult
+    from src.domain.types import BatchResult
     from src.market_data.adapters.edinet_client import reset_edinet_stop
     from src.market_data.macro_join import reset_macro_skips, take_macro_skips
 
@@ -526,41 +523,7 @@ def run_batch_pipeline(
 
     # フェーズ1: データ取得＋特徴量生成（並列）
     logger.info(f"データ取得開始（並列数: {MAX_DATA_WORKERS}） 対象件数: {len(tasks)}")
-    succeeded: list = []
-    failed: list = []
-    skipped: list = []
-
-    with ThreadPoolExecutor(max_workers=MAX_DATA_WORKERS) as executor:
-        futures = {executor.submit(_fetch_task, task): task for task in tasks}
-        for future in as_completed(futures):
-            task = futures[future]
-            _m = getattr(task, "market", None) or (
-                task.get("market", "?") if hasattr(task, "get") else "?"
-            )
-            _s = getattr(task, "symbol", None) or (
-                task.get("symbol", "?") if hasattr(task, "get") else "?"
-            )
-            try:
-                result = future.result(timeout=_TASK_TIMEOUT)
-                status = result.get("status", "success") if isinstance(result, dict) else "success"
-                if status == "skip":
-                    skipped.append(result)
-                elif status == "error":
-                    _e = result.get("error", "unknown")
-                    logger.error(f"[エラー結果] {_m}/{_s}: {_e}")
-                    failed.append(BatchFailure(market=_m, symbol=_s, error=str(_e)))
-                else:
-                    succeeded.append(result)
-            except FuturesTimeoutError:
-                logger.error(f"[タイムアウト] {_m}/{_s}: {_TASK_TIMEOUT}秒超過")
-                failed.append(
-                    BatchFailure(market=_m, symbol=_s, error=f"タイムアウト（{_TASK_TIMEOUT}秒）")
-                )
-            except Exception as e:
-                logger.error(f"[未処理エラー] {_m}/{_s}: {e}", exc_info=True)
-                failed.append(BatchFailure(market=_m, symbol=_s, error=str(e)))
-
-    batch_result = BatchResult(succeeded=succeeded, failed=failed, skipped=skipped)
+    batch_result = collect_fetch_results(tasks, _fetch_task, MAX_DATA_WORKERS, _TASK_TIMEOUT)
     batch_result.macro_stale, batch_result.macro_missing = take_macro_skips()
     batch_result.stale_bar_lags = take_stale_bar_lags()
     log_bar_repairs()

@@ -28,7 +28,7 @@ def _row(market: str, symbol: str, predicted_at: str) -> dict:
     }
 
 
-def _ohlcv(market: str, symbol: str) -> pd.DataFrame:
+def _ohlcv(market: str, symbol: str, **_k) -> pd.DataFrame:
     """次の足が DB に在る形。jp は 10-27 の足まで在り、外さなければ今日の行も採点できる。"""
     days = ["2026-10-23", "2026-10-26", "2026-10-27"]
     return pd.DataFrame({"Close": [100.0, 102.0, 103.0]}, index=pd.to_datetime(days))
