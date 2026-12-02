@@ -195,12 +195,40 @@ class TestLoadWeeklyHitRatesDirect(unittest.TestCase):
         result = _load_weekly_hit_rates_direct(n_weeks=4, horizon=999)
         self.assertTrue(result.empty)
 
-    @patch("src.prediction.drift_monitor._db_connection")
-    def test_returns_empty_on_exception(self, mock_ctx):
-        mock_con = mock_ctx.return_value.__enter__.return_value
-        mock_con.execute.side_effect = Exception("DB error")
-        result = _load_weekly_hit_rates_direct(n_weeks=4, horizon=1)
-        self.assertTrue(result.empty)
+    @patch("src.prediction.drift_monitor.pd.read_sql", side_effect=RuntimeError("DB error"))
+    def test_raises_on_read_exception(self, _mock_read_sql):
+        """読み込みの失敗はデータ不足（空の表）に倒さず投げる（#2427）"""
+        with self.assertRaises(RuntimeError):
+            _load_weekly_hit_rates_direct(n_weeks=4, horizon=1)
+
+
+class TestDriftReadFailure(unittest.TestCase):
+    """読めない回をデータ不足と分け、月報の検査失敗に届けること（#2427）。"""
+
+    # スナップショットと直接集計はどちらも同じ pandas の read_sql で読むため、1つの差し替えで両方に効く
+
+    @patch("src.prediction.drift_monitor.pd.read_sql", side_effect=RuntimeError("db down"))
+    def test_both_reads_fail_raises(self, _mock_read_sql):
+        with self.assertRaises(RuntimeError):
+            check_weekly_hit_rate_drift(weeks=4, threshold=0.05)
+
+    @patch(
+        "src.prediction.drift_monitor._load_weekly_hit_rates_direct",
+        side_effect=RuntimeError("direct down"),
+    )
+    @patch(
+        "src.prediction.drift_monitor.load_weekly_accuracy_snapshots", return_value=pd.DataFrame()
+    )
+    def test_snapshots_empty_direct_fails_raises(self, _mock_snap, _mock_direct):
+        """スナップショットが0件で直接集計が落ちた回も、データ不足にしない"""
+        with self.assertRaises(RuntimeError):
+            check_weekly_hit_rate_drift(weeks=4, threshold=0.05)
+
+    @patch("src.prediction.drift_monitor.pd.read_sql", return_value=pd.DataFrame())
+    def test_zero_rows_returns_insufficient(self, _mock_read_sql):
+        result = check_weekly_hit_rate_drift(weeks=4, threshold=0.05)
+        self.assertFalse(result.is_drifted)
+        self.assertIsNone(result.current_week)
 
 
 class TestWeeklyHitRateWeekWindow(unittest.TestCase):
