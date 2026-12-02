@@ -184,9 +184,14 @@ def run_daily_drift_check():
     try:
         from src.reporting.discord.discord_utils import send_drift_retrain_notification
 
-        # 外す銘柄に印を付け、学び直す数と外す数を添える（#2434）
+        # 外す銘柄に印を付け、学び直す数と外す数を添える（#2434）。
+        # 学び直す数は実際に学び直す数で書く（#2454）
         send_drift_retrain_notification(
-            notify_list, mae_threshold, hit_rate_threshold, skipped_keys=skipped_keys
+            notify_list,
+            mae_threshold,
+            hit_rate_threshold,
+            skipped_keys=skipped_keys,
+            retrain_count=len(triggered_list),
         )
     except Exception as e:
         logger.error("ドリフト通知失敗: %s", e, exc_info=True)
