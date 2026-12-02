@@ -14,10 +14,13 @@ logger = get_logger(__name__)
 
 def load_latest_wf_summary(
     report_dir: Path,
+    raise_on_error: bool = False,
 ) -> tuple[Optional[pd.DataFrame], Optional[str]]:
     """report_dir の最新の Walk-Forward サマリー CSV を (DataFrame, ファイル名) で返す。
 
     名前の逆順の先頭だけを読む。CSV が無いとき・読めないときは (None, None) を返す。
+    raise_on_error が True なら、読めないときは (None, None) にせず例外を投げ直す（#2448）。
+    CSV が無いときは raise_on_error に関わらず (None, None) を返す。
     """
     candidates = sorted(report_dir.glob("wf_summary_*.csv"), reverse=True)
     if not candidates:
@@ -30,4 +33,6 @@ def load_latest_wf_summary(
         return df, path.name
     except Exception as e:
         logger.error(f"WF サマリー読み込み失敗: {e}", exc_info=True)
+        if raise_on_error:
+            raise
         return None, None

@@ -3,7 +3,10 @@
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from src.prediction.shadow_record import (
+    ShadowRecordUnreadableError,
     carry_over_weekly_shadow_record,
     load_weekly_shadow_record,
     new_weekly_shadow_record,
@@ -26,14 +29,17 @@ def test_load_returns_none_when_file_missing(tmp_path):
     assert load_weekly_shadow_record(now=_NOW, results_dir=str(tmp_path)) is None
 
 
-def test_load_returns_none_on_broken_json(tmp_path):
+def test_load_raises_on_broken_json(tmp_path):
+    """在るのに読めない記録は、無いときの None と分けて投げる（#2449）。"""
     _write_raw(tmp_path, '{"promoted": fal')
-    assert load_weekly_shadow_record(now=_NOW, results_dir=str(tmp_path)) is None
+    with pytest.raises(ShadowRecordUnreadableError):
+        load_weekly_shadow_record(now=_NOW, results_dir=str(tmp_path))
 
 
-def test_load_returns_none_when_content_is_a_list(tmp_path):
+def test_load_raises_when_content_is_a_list(tmp_path):
     _write_raw(tmp_path, json.dumps([{"promoted": False}]))
-    assert load_weekly_shadow_record(now=_NOW, results_dir=str(tmp_path)) is None
+    with pytest.raises(ShadowRecordUnreadableError):
+        load_weekly_shadow_record(now=_NOW, results_dir=str(tmp_path))
 
 
 def test_saved_record_reads_back_in_same_week(tmp_path):
