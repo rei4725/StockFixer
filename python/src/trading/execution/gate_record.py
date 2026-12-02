@@ -13,7 +13,6 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 書き込みの失敗は ERROR のログで知らせ、発注は止めない。
 """
 
-import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -21,6 +20,7 @@ from typing import Any, Optional, Protocol
 
 import pandas as pd
 
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
@@ -54,8 +54,7 @@ _GATE_KEYS = (
 
 
 def _write_record(dest: Path, payload: dict[str, Any]) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_atomic(dest, payload)
 
 
 def held_without_prediction(predictions: pd.DataFrame, held_symbols: Collection[str]) -> list[str]:

@@ -28,6 +28,7 @@ from config.settings import (
     FACTORY_GATE_MIN_TRADES_PER_SYMBOL,
 )
 from src.backtest.types import FactoryEvaluation
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import ensure_dir, get_results_dir
 
 _REPORT_SCHEMA_VERSION = 1
@@ -278,8 +279,5 @@ def write_report(
         "provenance": _build_provenance(batch_run_id, symbol_universe_size),
     }
     path = os.path.join(_reports_dir(), f"{h.hypothesis_hash}.json")
-    tmp_path = path + ".tmp"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(report, f, ensure_ascii=False, indent=2)
-    os.replace(tmp_path, path)
+    write_json_atomic(path, report)
     return path
