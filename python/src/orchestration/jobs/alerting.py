@@ -150,7 +150,20 @@ def evaluate_output_invariants_stage(
     elif previous_stats is None and today in _compare_skipped_days:
         violation_ids.append(str(_COMPARE_SKIPPED_VIOLATION["id"]))
         details["violations"].append(dict(_COMPARE_SKIPPED_VIOLATION))
+    _record_invariants(violation_ids, details, output_rows)
     return violation_ids, details
+
+
+def _record_invariants(
+    violation_ids: list[str], details: dict, output_rows: list["PredictionResult"]
+) -> None:
+    """その日の評価を results/prediction_invariants に残す（#2421。失敗しても例外を出さない）。"""
+    try:
+        from src.orchestration.jobs.invariant_record import write_prediction_invariants_record
+
+        write_prediction_invariants_record(violation_ids, details, output_rows)
+    except Exception as e:
+        logger.error("出力 invariant の日次の記録を呼べず: %s", e, exc_info=True)
 
 
 def evaluate_and_notify_alerts(

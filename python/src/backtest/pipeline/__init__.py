@@ -9,8 +9,6 @@ public API は本 __init__ で再公開し、`from src.backtest.pipeline import 
 - reporting.py  … 結果保存・表示・ベンチマーク比較
 """
 
-from src.backtest.ports import get_model_manager  # noqa: F401  patch target 後方互換
-
 from .features import FeaturesUnavailableError, load_features  # noqa: F401
 from .reporting import (  # noqa: F401
     fetch_benchmark_for_result,

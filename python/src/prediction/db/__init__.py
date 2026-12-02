@@ -6,8 +6,6 @@ BC の外（trading / reporting）は直接 import せず、domain のポート�
 src/infrastructure/persistence/ のアダプタ越しに読む。
 """
 
-from src.utils.db._connection import _db_connection  # noqa: F401  patch target 後方互換
-
 from .accuracy import (  # noqa: F401
     PREDICTED_DATE_SQL,
     jst_day,
