@@ -99,4 +99,9 @@ class PostgresAnalyticsQuery(AnalyticsQuery):
         )
 
     def weekly_accuracy_snapshots(self, n_weeks: int = 4) -> pd.DataFrame:
-        return _accuracy.load_weekly_accuracy_snapshots(n_weeks=n_weeks)
+        """読み込みの失敗は空の表にせず投げる。
+
+        週報の前週比と連続低下の警告が、読めない週に断りなく消えないよう、
+        本体の段の失敗にする（#2427）。
+        """
+        return _accuracy.load_weekly_accuracy_snapshots(n_weeks=n_weeks, raise_on_error=True)

@@ -24,10 +24,12 @@ logger = get_logger(__name__)
 def _load_weekly_hit_rates_from_snapshots(n_weeks: int) -> pd.DataFrame:
     """accuracy_weekly_snapshots から週次 Hit Rate を取得する。
 
+    読み込みの失敗はデータ不足に倒さず投げる（月報の検査失敗に届ける。#2427）。
+
     Returns:
         DataFrame [week_start, hit_rate] (week_start 降順)。空の場合は空 DataFrame。
     """
-    snap = load_weekly_accuracy_snapshots(n_weeks=n_weeks)
+    snap = load_weekly_accuracy_snapshots(n_weeks=n_weeks, raise_on_error=True)
     if snap.empty or "direction_accuracy" not in snap.columns:
         return pd.DataFrame()
 
@@ -52,6 +54,7 @@ def _load_weekly_hit_rates_direct(
     predicted_at は UTC で、JST 月曜 07:30 の回は UTC では日曜になるため、
     週の記録（load_weekly_accuracy_summary）と同じ JST の日付で週に切る（#1239）。
     週の記録と同じく、model_name の採点だけで集計する（challenger を混ぜない。#1253）。
+    読み込みの失敗はデータ不足（空の表）に倒さず投げる（#2427）。
 
     Returns:
         DataFrame [week_start, hit_rate] (week_start 降順)。空の場合は空 DataFrame。
@@ -84,7 +87,7 @@ def _load_weekly_hit_rates_direct(
             return weekly[["week_start", "hit_rate"]].reset_index(drop=True)
         except Exception as e:
             logger.error("週次 Hit Rate 直接集計失敗: %s", e, exc_info=True)
-            return pd.DataFrame()
+            raise
 
 
 def _load_weekly_hit_rates(n_weeks: int, horizon: int) -> pd.DataFrame:
@@ -125,6 +128,10 @@ def check_weekly_hit_rate_drift(
 
     Returns:
         DriftMonitorResult
+
+    Raises:
+        Exception: スナップショットか直接集計の読み込みが落ちたとき。データ不足の結果に
+            倒さず、月報の検査失敗として扱わせる（#2427）
     """
     checked_at = datetime.now().isoformat()
 
