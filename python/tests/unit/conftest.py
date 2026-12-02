@@ -1,4 +1,6 @@
 # Unit test専用 fixture。外部DB・API依存は含まない。
+import itertools
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pandas as pd
@@ -333,8 +335,30 @@ def _jp_business_day_for_daily_jobs(monkeypatch):
 # ============================================
 
 
+@pytest.fixture(scope="session")
+def _isolation_root(tmp_path_factory):
+    """テストごとの置き場（results・models・埋め戻しの控え）の親。セッションで1回だけ作る。
+
+    tmp_path_factory.mktemp は呼ぶたびに basetemp の中身を全部数えて番号を決める。
+    テストごとに3回 mktemp すると basetemp に 8000 件 × 3 のフォルダが溜まり、
+    後のテストほど mktemp（とテスト自身の tmp_path）が遅くなる（#2433）。
+    置き場はこの親の下に連番で作り、basetemp の直下に溜めない。
+    """
+    return tmp_path_factory.mktemp("isolate")
+
+
+_ISOLATION_SEQ = itertools.count()
+
+
+def _fresh_isolated_dir(root: Path, name: str) -> Path:
+    """root の下に、テストごとの新しい空のフォルダを作って返す。"""
+    path = root / f"{name}{next(_ISOLATION_SEQ)}"
+    path.mkdir()
+    return path
+
+
 @pytest.fixture(autouse=True)
-def _isolate_results_dir(monkeypatch, tmp_path_factory):
+def _isolate_results_dir(monkeypatch, _isolation_root):
     """get_results_dir() をテストごとの一時フォルダに向ける（#902・#1081）。
 
     週の最適化の結果（results/optimal_params.json）は本番でホストにマウントされ、
@@ -342,7 +366,7 @@ def _isolate_results_dir(monkeypatch, tmp_path_factory):
     最適パラメータを上書きしないよう、results/ に書く道を全部ここへ逃がす。
     """
     # テスト自身の tmp_path の中身を数えるテストがあるので、別の一時フォルダに置く
-    results_dir = tmp_path_factory.mktemp("results")
+    results_dir = _fresh_isolated_dir(_isolation_root, "results")
     monkeypatch.setenv("STOCKFIXER_RESULTS_DIR", str(results_dir))
 
 
@@ -352,7 +376,7 @@ def _isolate_results_dir(monkeypatch, tmp_path_factory):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_models_dir(monkeypatch, tmp_path_factory):
+def _isolate_models_dir(monkeypatch, _isolation_root):
     """get_models_dir() をテストごとの空の一時フォルダに向ける（#2133）。
 
     自動デプロイはホストの checkout で unit テストを流し、そこの models/ は本番の
@@ -360,7 +384,7 @@ def _isolate_models_dir(monkeypatch, tmp_path_factory):
     モデルを上書きしないよう、models/ を読み書きする道を全部ここへ逃がす。
     """
     # テスト自身の tmp_path の中身を数えるテストがあるので、別の一時フォルダに置く
-    models_dir = tmp_path_factory.mktemp("models_root") / "models"
+    models_dir = _fresh_isolated_dir(_isolation_root, "models_root") / "models"
     models_dir.mkdir()
     monkeypatch.setenv("STOCKFIXER_MODELS_DIR", str(models_dir))
 
@@ -389,7 +413,7 @@ def _stub_scoring_stages(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_raw_history_backfill(monkeypatch, tmp_path_factory):
+def _isolate_raw_history_backfill(monkeypatch, _isolation_root):
     """窓より前の足の埋め戻し（#2370）を、取得の道のテストで外へ取りに行かせない。
 
     控え（data/raw_history_backfill.json）は本番の data/ にあり、自動デプロイはホストの
@@ -398,6 +422,8 @@ def _isolate_raw_history_backfill(monkeypatch, tmp_path_factory):
     取得の道（pipeline）からの呼び出しは空にし、埋め戻しそのものは
     tests/unit/test_raw_history_backfill.py で backfill_old_bars を直に呼んで確かめる。
     """
-    ledger = tmp_path_factory.mktemp("raw_history_backfill") / "raw_history_backfill.json"
+    ledger = (
+        _fresh_isolated_dir(_isolation_root, "raw_history_backfill") / "raw_history_backfill.json"
+    )
     monkeypatch.setattr("src.market_data.history_backfill._ledger_path", lambda: str(ledger))
     monkeypatch.setattr("src.market_data.pipeline.backfill_old_bars", lambda *a, **k: None)
