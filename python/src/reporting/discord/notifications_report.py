@@ -207,12 +207,46 @@ def send_weekly_report(
     return send_webhook_text_chunked("\n".join(lines))
 
 
-def send_weekly_training_completion(models: list) -> bool:
+def _record_value(value: Any) -> str:
+    """学習の記録の値を、JSON の数のまま読める文字にする（欠け・NaN は null）。"""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, (int, float)):
+        number = float(value)
+        if math.isnan(number):
+            return "null"
+        return str(value) if isinstance(value, int) else f"{number:.4g}"
+    return str(value)
+
+
+def _training_row_line(row: dict) -> str:
+    """results/unified_training の1行を、知らせの1行にする（#2435）。"""
+    gap = _ratio(row.get("up_rate_gap"))
+    gap_str = "null" if gap is None else f"{gap:+.4g}"
+    return (
+        f"• {row.get('model_name')} {row.get('date')}:"
+        f" val_pred_std={_record_value(row.get('val_pred_std'))},"
+        f" is_constant={_record_value(row.get('is_constant'))},"
+        f" 上げ率 予想={_record_value(row.get('val_predicted_up_rate'))}"
+        f"/実際={_record_value(row.get('val_actual_up_rate'))} (ずれ={gap_str}),"
+        f" best_iteration={_record_value(row.get('best_iteration'))}"
+        f"/trees={_record_value(row.get('trees'))}"
+    )
+
+
+def send_weekly_training_completion(
+    models: list, training_rows: Optional[list[dict]] = None
+) -> bool:
     """
     週次モデル学習完了通知を Discord Webhook に送信する。
 
     Args:
         models: 学習したモデル名のリスト
+        training_rows: results/unified_training の各モデルの最後の行（#2435）。
+            渡されたときはモデルごとに1行、学習の確かめの数の欄を足す。
+            None・空なら欄は足さない
 
     Returns:
         成功時 True、失敗時 False
@@ -223,6 +257,14 @@ def send_weekly_training_completion(models: list) -> bool:
         {"name": "📦 学習モデル数", "value": f"{len(models):,} 件", "inline": True},
         {"name": "🏷 学習済みモデル", "value": models_str, "inline": False},
     ]
+    if training_rows:
+        fields.append(
+            {
+                "name": "📐 学習の確かめ",
+                "value": "\n".join(_training_row_line(row) for row in training_rows),
+                "inline": False,
+            }
+        )
     return send_status_fields(WEEKLY_TRAINING_COMPLETION, fields)
 
 
