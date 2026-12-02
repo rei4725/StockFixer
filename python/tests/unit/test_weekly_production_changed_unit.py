@@ -139,6 +139,34 @@ def test_production_changed_after_last_week_retrained_skips_again(models_dir):
     mock_train.assert_not_called()
 
 
+def test_production_changed_with_unreadable_last_week_retrains(models_dir):
+    """先週の記録が在るのに読めない週は、先週も飛ばしたと同じに扱い学び直す（#2449）。"""
+    path = _record_path(datetime.now(timezone.utc) - timedelta(days=7))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"gate_skipped_reason": "production_cha', encoding="utf-8")
+    mock_train, _ = _run(models_dir, _production_changed_window())
+
+    record = _read_record()
+    assert record["gate_skipped_reason"] == "production_changed"
+    assert record["retrain_skipped"] is False
+    assert mock_train.call_count == 2
+
+
+def test_unreadable_same_week_record_is_not_overwritten(models_dir):
+    """同じ週の記録が在るのに読めないやり直しは、no_shadow_data で上書きせず知らせる（#2449）。"""
+    shadow = _production_changed_window()
+    shadow["challenger_trained_at"] = shadow["production_changed_at"]
+    broken = '{"promoted": true, "gate_evaluated": tr'
+    path = _record_path(datetime.now(timezone.utc))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(broken, encoding="utf-8")
+    mock_train, mock_notify = _run(models_dir, shadow)
+
+    assert path.read_text(encoding="utf-8") == broken
+    assert any("読めない" in c.args[0] for c in mock_notify.call_args_list)
+    assert mock_train.call_count == 2
+
+
 def test_production_changed_before_training_is_still_no_shadow_data(models_dir):
     """production が challenger の学習より前に変わった空の窓は、今までどおり知らせて学び直す。"""
     shadow = _production_changed_window()
