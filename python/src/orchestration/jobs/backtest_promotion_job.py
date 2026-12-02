@@ -11,7 +11,6 @@
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict
 from datetime import datetime
 from typing import Optional
@@ -42,6 +41,7 @@ from src.prediction.backtest_promotion import (
 from src.prediction.predict_unified import predict_with_unified_model
 from src.prediction.types import BacktestPromotionState, HoldoutEvaluation
 from src.prediction.unified_model_pipeline import load_unified_model, train_unified_model
+from src.utils.atomic_json import write_json_atomic
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
@@ -388,7 +388,7 @@ def _write_result(result: dict, started: datetime) -> str:
         path = folder / f"{stamp}_{n}.json"
         n += 1
     result["result_path"] = str(path)
-    path.write_text(json.dumps(result, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    write_json_atomic(path, result, default=str)
     logger.info("仮の入れ替えの結果を保存: %s", path)
     return str(path)
 
