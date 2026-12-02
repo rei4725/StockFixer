@@ -162,3 +162,18 @@ def test_result_is_written_as_strict_json(tmp_path: Path) -> None:
     text = Path(path).read_text(encoding="utf-8")
     assert "NaN" not in text
     assert json.loads(text)["week"] == "2026-W45"
+
+
+def test_failed_write_keeps_previous_file_and_leaves_no_temporary(tmp_path: Path) -> None:
+    """書く途中で落ちても、前の週のファイルが残り、一時ファイルも残らない（#2466）。"""
+    out = tmp_path / "out"
+    out.mkdir()
+    previous = out / "2026-W45.json"
+    previous.write_text('{"week": "2026-W45", "old": true}', encoding="utf-8")
+
+    with patch("json.dump", side_effect=OSError("disk full")):
+        with pytest.raises(OSError):
+            write_compare_result({"markets": {}}, date(2026, 11, 8), str(out))
+
+    assert json.loads(previous.read_text(encoding="utf-8")) == {"week": "2026-W45", "old": True}
+    assert [p.name for p in out.iterdir()] == ["2026-W45.json"]
