@@ -92,14 +92,11 @@ def _earlier_compared_record(fresh_challengers: list[str]) -> Optional[dict]:
 
     今の回の窓は、この週の学習（challenger の学習し直し）か昇格で今の時刻になり空になる。
     そのときだけ、指標が4つとも揃った前の回の記録を返す。
+    記録が在るのに読めないときは投げる。呼び手はその回の記録で上書きしない（#2449）。
     """
-    try:
-        from src.prediction.shadow_record import load_weekly_shadow_record
+    from src.prediction.shadow_record import load_weekly_shadow_record
 
-        earlier = load_weekly_shadow_record()
-    except Exception as e:
-        _handle_stage_error(PipelineStage.NON_CRITICAL, "前の回の影の比べの記録の読み込み", e)
-        return None
+    earlier = load_weekly_shadow_record()
     if earlier is None or not earlier.get("shadow_evaluated") or earlier.get("shadow_failed"):
         return None
     if any(earlier.get(key) is None for key in _SHADOW_METRIC_KEYS):
@@ -151,14 +148,18 @@ def _window_emptied_by_production_change(result: dict) -> bool:
 
 
 def _retrain_skipped_last_week() -> bool:
-    """先週の記録が、入れ替えのために学び直しを飛ばした週なら True（#2229）。"""
+    """先週の記録が、入れ替えのために学び直しを飛ばした週なら True（#2229）。
+
+    先週の記録が在るのに読めないときは、飛ばしたかを確かめられないので True として
+    学び直す側に倒す。飛ばしが2週続かないようにする（#2449）。記録が無いときは False。
+    """
     try:
         from src.prediction.shadow_record import load_weekly_shadow_record
 
         last = load_weekly_shadow_record(now=datetime.now(timezone.utc) - timedelta(days=7))
     except Exception as e:
         _handle_stage_error(PipelineStage.NON_CRITICAL, "先週の影の比べの記録の読み込み", e)
-        return False
+        return True
     if last is None:
         return False
     return last.get("gate_skipped_reason") == "production_changed" and bool(
@@ -293,6 +294,7 @@ def _run_weekly_training_locked():
     # 2 & 3. 昇格ゲート + 昇格（RECOVERABLE: 昇格不可でも後続の再学習は継続）
     promoted = False
     gate_result = None
+    keep_unreadable_record = False
     fresh_challengers = _challengers_trained_this_week(list(_UNIFIED_CHALLENGER_NAMES))
     record["fresh_challengers"] = fresh_challengers
     if shadow_results and shadow_results[0][2]["challenger_wins"] and fresh_challengers:
@@ -346,7 +348,16 @@ def _run_weekly_training_locked():
         )
         record["gate_skipped_reason"] = "challenger_constant"
     elif shadow_results and _shadow_metrics_missing(shadow_results[0][2]):
-        earlier = _earlier_compared_record(fresh_challengers)
+        try:
+            earlier = _earlier_compared_record(fresh_challengers)
+        except Exception as e:
+            # 読めない前の回の記録を、この回の空の結果で上書きしない（#2449）
+            _handle_stage_error(PipelineStage.NON_CRITICAL, "前の回の影の比べの記録の読み込み", e)
+            _notify_stage_failure(
+                "週次学習 同じ週の前の回の影の比べの記録が読めない（上書きしない）", e
+            )
+            keep_unreadable_record = True
+            earlier = None
         if earlier is None and _window_emptied_by_production_change(shadow_results[0][2]):
             _record_production_changed(record, shadow_results[0][2])
         elif earlier is None:
@@ -370,7 +381,14 @@ def _run_weekly_training_locked():
     else:
         logger.info("[2/4] Shadow 評価データなし（初回実行）のため昇格ゲートをスキップ")
         record["gate_skipped_reason"] = "no_shadow_data"
-    _save_shadow_record(record)
+    if keep_unreadable_record:
+        logger.warning(
+            "[2/4] 同じ週の前の回の影の比べの記録が読めないため、この回の記録で上書きしない"
+            " gate_skipped_reason=%s",
+            record.get("gate_skipped_reason"),
+        )
+    else:
+        _save_shadow_record(record)
 
     # 4. Challenger 再学習（CRITICAL: 失敗時はパイプライン停止）
     # 入れ替えで窓が空の週は、今の challenger のまま新しい production と比べ続ける（#2229）
