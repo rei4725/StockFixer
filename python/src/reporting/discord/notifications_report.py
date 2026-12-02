@@ -38,11 +38,8 @@ def _ratio(value: Any) -> Optional[float]:
     return None if math.isnan(number) else number
 
 
-def _majority_baseline_line(accuracy_reports: Optional[list[dict]]) -> Optional[str]:
-    """最新の採点の JSON の production・1日先の four_week から基準の行を作る（#2403）。
-
-    JSON・鍵が無い、値が null・数でないときは None を返す（欠けを0にしない）。
-    """
+def _baseline_window(accuracy_reports: Optional[list[dict]]) -> Optional[tuple[str, dict]]:
+    """最新の採点の JSON の日付と、production・1日先の four_week の節を返す。無ければ None。"""
     if not accuracy_reports:
         return None
     latest = accuracy_reports[-1]
@@ -54,16 +51,66 @@ def _majority_baseline_line(accuracy_reports: Optional[list[dict]]) -> Optional[
     window = section.get(_BASELINE_WINDOW) if isinstance(section, dict) else None
     if not isinstance(window, dict):
         return None
+    return str(latest.get("date", "")), window
+
+
+def _baseline_text(window: Any) -> Optional[str]:
+    """節の多数派の基準・予想の上げ率・基準差の文を返す。鍵が無い・null・数でなければ None。"""
+    if not isinstance(window, dict):
+        return None
     baseline = _ratio(window.get("majority_baseline_accuracy"))
     up_rate = _ratio(window.get("predicted_up_rate"))
     diff = _ratio(window.get("hit_rate_minus_majority"))
     if baseline is None or up_rate is None or diff is None:
         return None
+    return f"多数派の基準={baseline:.1%}, 予想の上げ率={up_rate:.1%}, 基準差={diff:+.1%}"
+
+
+def _majority_baseline_line(accuracy_reports: Optional[list[dict]]) -> Optional[str]:
+    """最新の採点の JSON の production・1日先の four_week から基準の行を作る（#2403）。
+
+    JSON・鍵が無い、値が null・数でないときは None を返す（欠けを0にしない）。
+    """
+    found = _baseline_window(accuracy_reports)
+    if found is None:
+        return None
+    day, window = found
+    text = _baseline_text(window)
+    if text is None:
+        return None
     return (
-        f"多数派の基準={baseline:.1%}, 予想の上げ率={up_rate:.1%}, 基準差={diff:+.1%}"
-        f" (results/accuracy/{latest.get('date', '')}.json の"
+        f"{text}"
+        f" (results/accuracy/{day}.json の"
         f" {_BASELINE_MODEL}・{_BASELINE_HORIZON}日先・{_BASELINE_WINDOW})"
     )
+
+
+def _market_accuracy_lines(accuracy_df) -> list[str]:
+    """accuracy_df を market で分けた平均正解率の行を返す（#2436）。"""
+    lines = []
+    for market, group in accuracy_df.groupby("market", sort=True):
+        mean_acc = group["direction_accuracy"].mean()
+        lines.append(f"• {market}: 平均正解率 {mean_acc:.1%}（{len(group)} 銘柄）")
+    return lines
+
+
+def _market_baseline_lines(accuracy_reports: Optional[list[dict]]) -> list[str]:
+    """four_week の by_market から市場ごとの基準の行を返す（#2436）。
+
+    鍵が無い・null・数でない市場は行を出さない（欠けを0にしない）。
+    """
+    found = _baseline_window(accuracy_reports)
+    if found is None:
+        return []
+    by_market = found[1].get("by_market")
+    if not isinstance(by_market, dict):
+        return []
+    lines = []
+    for market in sorted(by_market, key=str):
+        text = _baseline_text(by_market[market])
+        if text is not None:
+            lines.append(f"• {market}: {text}")
+    return lines
 
 
 def send_weekly_report(
@@ -91,7 +138,8 @@ def send_weekly_report(
         llm_review: Claude が生成した講評テキスト（None の場合は講評節を省略）
         accuracy_reports: accuracy_trend.load_accuracy_reports の戻り値（日付の順）。
             最新の JSON の production・1日先の four_week から、多数派の基準・予想の上げ率・
-            基準差の行を全体平均正解率の下に足す（#2403）。None・欠け・null なら行を出さない
+            基準差の行を全体平均正解率の下に足す（#2403）。None・欠け・null なら行を出さない。
+            その下に市場ごとの平均正解率と、four_week.by_market の市場ごとの基準の行を足す（#2436）
 
     Returns:
         成功時 True、失敗時 False
@@ -125,6 +173,9 @@ def send_weekly_report(
     baseline_line = _majority_baseline_line(accuracy_reports)
     if baseline_line:
         lines.append(baseline_line)
+    # 市場ごとの内訳（#2436）。全体の行の文と順は変えず、その下に足す
+    lines.extend(_market_accuracy_lines(accuracy_df))
+    lines.extend(_market_baseline_lines(accuracy_reports))
 
     # 前週比較（週次スナップショットが 2 週分以上あれば）
     if not snapshots_df.empty:
