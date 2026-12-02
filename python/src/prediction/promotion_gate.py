@@ -29,7 +29,6 @@ A/B テスト連携:
 
 from __future__ import annotations
 
-import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -53,6 +52,7 @@ from src.prediction.promotion_criteria import (  # noqa: F401  基準4の線と 
     _wf_mean,
 )
 from src.prediction.shadow_evaluation import DEFAULT_EVALUATION_DAYS, _with_market_day
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.db.experiment import load_experiment_runs
 from src.utils.logger import get_logger
@@ -512,7 +512,7 @@ def save_promotion_result(result: PromotionResult) -> str:
     dest = promotion_dir / filename
 
     payload = asdict(result)
-    dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_atomic(dest, payload)
 
     logger.info(f"昇格判定結果を保存: {dest}")
     return str(dest)
