@@ -212,7 +212,8 @@ class TestPostgresAnalyticsQueryAccuracyDelegation(unittest.TestCase):
             f"{self._MOD}.load_weekly_accuracy_snapshots", return_value=sentinel
         ) as mock_load:
             result = PostgresAnalyticsQuery().weekly_accuracy_snapshots(n_weeks=8)
-        mock_load.assert_called_once_with(n_weeks=8)
+        # 週報が読めない週を本体の段の失敗にするため、投げる形で読む（#2427）
+        mock_load.assert_called_once_with(n_weeks=8, raise_on_error=True)
         self.assertIs(result, sentinel)
 
 
