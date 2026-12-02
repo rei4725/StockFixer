@@ -9,14 +9,12 @@
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
-import glob
-import json
 import math
-import os
 from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import read_json_reports
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -40,20 +38,7 @@ TREND_COLUMNS = _KEY_COLUMNS + _WEEK_COLUMNS + list(FORM_METRICS) + _DIFF_COLUMN
 
 def load_compare_reports(compare_dir: str) -> list[dict]:
     """compare_dir の YYYY-Www.json を週の順に読む（読めないものは飛ばす）。"""
-    reports: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(compare_dir, "*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                report = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("比べの JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(report, dict):
-            logger.warning("比べの JSON の形が違うため飛ばす: %s", path)
-            continue
-        report.setdefault("week", os.path.splitext(os.path.basename(path))[0])
-        reports.append(report)
-    return reports
+    return read_json_reports(compare_dir, "*.json", "week", "比べの JSON", logger)
 
 
 def _number(value: Any) -> float | None:
