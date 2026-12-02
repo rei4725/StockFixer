@@ -6,9 +6,6 @@
 読み返す側は src/reporting/drift_check_trend.py。
 """
 
-# 書くのは write_json_atomic だが、既存のテストが drift_record.json.dump を差し替えて
-# 書けない日を作るため、名前を残す（#2386）
-import json  # noqa: F401  # pylint: disable=unused-import
 import math
 import os
 import time
