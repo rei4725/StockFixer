@@ -49,6 +49,28 @@ def _challengers_trained_this_week(challenger_names: list[str]) -> list[str]:
     return fresh
 
 
+def _latest_training_rows(model_names: list[str]) -> Optional[list[dict]]:
+    """各モデルの results/unified_training の最後の行を返す（#2435）。
+
+    知らせに載せるだけで、学習と昇格には使わない。行が1つも無い・読めないときは None。
+    記録の日付がこの回より古い（学び直しを飛ばした週など）ときも、そのまま返す。
+    """
+    try:
+        from src.prediction import training_record
+        from src.reporting.unified_training_trend import load_unified_training_trend
+
+        record_dir = training_record.get_training_record_dir()
+        rows: list[dict] = []
+        for name in model_names:
+            df = load_unified_training_trend(record_dir, name)
+            if not df.empty:
+                rows.append(df.iloc[-1].to_dict())
+    except Exception:
+        logger.warning("統合モデルの学習の記録を知らせのために読めず", exc_info=True)
+        return None
+    return rows or None
+
+
 def _save_shadow_record(record: dict) -> None:
     """週の影の比べの記録を書く。失敗は知らせて週の学習を続ける（#1503）。"""
     try:
@@ -392,7 +414,10 @@ def _run_weekly_training_locked():
             send_weekly_training_completion,
         )
 
-        send_weekly_training_completion(_UNIFIED_CHALLENGER_NAMES)
+        send_weekly_training_completion(
+            _UNIFIED_CHALLENGER_NAMES,
+            training_rows=_latest_training_rows(_UNIFIED_CHALLENGER_NAMES),
+        )
         if gate_result is not None:
             send_promotion_result(
                 promoted=promoted,

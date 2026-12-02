@@ -9,12 +9,12 @@
 - 銘柄の数は、同じ日・市場・check_name・level に同じ銘柄が何度書かれても1つに数える
 """
 
-import math
 from datetime import datetime, timezone
-from typing import Any, Iterable
+from typing import Iterable
 
 import pandas as pd
 
+from src.reporting.markdown_table import format_markdown_table
 from src.utils.db.quality_log import QualityLogRecord
 
 _KEY_COLUMNS = ["date", "market", "check_name", "level"]
@@ -52,23 +52,6 @@ def build_data_quality_trend(records: Iterable[QualityLogRecord]) -> pd.DataFram
     return df.sort_values(_KEY_COLUMNS, kind="stable").reset_index(drop=True)
 
 
-def _cell(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, float):
-        return "" if math.isnan(value) else f"{value:.4f}"
-    return str(value)
-
-
 def format_data_quality_trend_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df)

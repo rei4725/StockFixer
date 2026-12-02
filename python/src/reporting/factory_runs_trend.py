@@ -9,11 +9,11 @@
 - 合格の行（理由が null）はどの理由にも数えない。不合格なのに理由が null の行は other に数える
 """
 
-import math
-from typing import Any, Iterable, Optional
+from typing import Iterable, Optional
 
 import pandas as pd
 
+from src.reporting.markdown_table import format_markdown_table
 from src.utils.db.factory_runs import FactoryRunRecord
 
 REASON_SEPARATOR = "; "
@@ -81,23 +81,6 @@ def build_factory_runs_trend(records: Iterable[FactoryRunRecord]) -> pd.DataFram
     return df.sort_values(_KEY_COLUMNS, kind="stable").reset_index(drop=True)
 
 
-def _cell(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, float):
-        return "" if math.isnan(value) else f"{value:.4f}"
-    return str(value)
-
-
 def format_factory_runs_trend_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df)
