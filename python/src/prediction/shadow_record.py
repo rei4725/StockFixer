@@ -93,20 +93,29 @@ def save_weekly_shadow_record(
     return str(dest)
 
 
+class ShadowRecordUnreadableError(Exception):
+    """週の影の比べの記録のファイルが在るのに読めない（#2449）。"""
+
+
 def load_weekly_shadow_record(
     now: Optional[datetime] = None, results_dir: Optional[str] = None
 ) -> Optional[dict[str, Any]]:
-    """now の ISO 週の記録を読む。無いか読めなければ None を返す（#1798）。"""
+    """now の ISO 週の記録を読む。無ければ None を返す（#1798）。
+
+    在るのに読めない・中身が dict でないときは ShadowRecordUnreadableError を投げ、
+    無いときと分ける（#2449）。
+    """
     now = now or datetime.now(timezone.utc)
     path = weekly_shadow_record_path(now, results_dir)
     if not path.exists():
         return None
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        logger.warning("同じ週の前の回の影の比べの記録を読めない: %s", path, exc_info=True)
-        return None
-    return loaded if isinstance(loaded, dict) else None
+    except (OSError, ValueError) as e:
+        raise ShadowRecordUnreadableError(f"影の比べの記録を読めない: {path}") from e
+    if not isinstance(loaded, dict):
+        raise ShadowRecordUnreadableError(f"影の比べの記録が dict でない: {path}")
+    return loaded
 
 
 def carry_over_weekly_shadow_record(

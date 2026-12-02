@@ -161,6 +161,7 @@ def send_drift_retrain_notification(
     mae_threshold: float,
     hit_rate_threshold: float,
     skipped_keys: set[tuple[str, str]] | None = None,
+    retrain_count: int | None = None,
 ) -> bool:
     """
     ドリフト検知による自動再学習トリガー通知を Discord に送信する。
@@ -173,6 +174,9 @@ def send_drift_retrain_notification(
         skipped_keys: 直近に学び直したため再学習から外す (market, symbol) の組。
             渡したときは外す銘柄の行に印を付け、一覧の中の学び直す数と外す数の1行を足す
             （#2434）。省略したときの文は変えない
+        retrain_count: 実際に学び直す数（ジョブの retrain_targets）。skipped_keys と共に
+            渡したときは「学び直す数」をこの値で書き、一覧の外から学び直す銘柄があれば
+            その数の1行を足す（#2454）。一覧の中の数と同じなら文は変えない
 
     Returns:
         送信成功時 True
@@ -188,7 +192,11 @@ def send_drift_retrain_notification(
     ]
     if skipped_keys is not None:
         n_skipped = sum(1 for s in triggered_symbols if (s["market"], s["symbol"]) in skipped_keys)
-        lines.append(f"学び直す数: {len(triggered_symbols) - n_skipped} / 外す数: {n_skipped}")
+        n_in_list = len(triggered_symbols) - n_skipped
+        n_retrain = n_in_list if retrain_count is None else retrain_count
+        lines.append(f"学び直す数: {n_retrain} / 外す数: {n_skipped}")
+        if n_retrain > n_in_list:
+            lines.append(f"一覧の外から学び直す数: {n_retrain - n_in_list}")
     lines.append("")
     for sym in triggered_symbols:
         mark = ""

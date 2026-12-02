@@ -12,7 +12,6 @@ stop と both は k を変えて比べる。fixed と size は k に関わらな
 
 from __future__ import annotations
 
-import json
 import math
 import os
 from dataclasses import dataclass
@@ -31,6 +30,7 @@ from src.backtest.slippage import make_slippage_fn
 from src.backtest.volatility_overlay import lagged_forecast
 from src.domain.types import SymbolTask
 from src.domain.volatility_sizing import DEFAULT_VOLATILITY_SIZING, VolatilitySizingParams
+from src.utils.atomic_json import write_json_atomic
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -231,13 +231,7 @@ def write_compare_result(result: dict[str, Any], as_of: date, output_dir: str) -
     """結果を output_dir/YYYY-Www.json に書き、そのパスを返す。週は as_of の ISO 週。"""
     iso = as_of.isocalendar()
     week = f"{iso.year}-W{iso.week:02d}"
-    os.makedirs(output_dir, exist_ok=True)
     path = os.path.join(output_dir, f"{week}.json")
-    temporary = f"{path}.tmp"
-    with open(temporary, "w", encoding="utf-8") as f:
-        json.dump(
-            {"week": week, "as_of": as_of.isoformat(), **result}, f, ensure_ascii=False, indent=2
-        )
-    os.replace(temporary, path)
+    write_json_atomic(path, {"week": week, "as_of": as_of.isoformat(), **result})
     logger.info("値動きの量と損切りの線の比べを書いた: %s", path)
     return path
