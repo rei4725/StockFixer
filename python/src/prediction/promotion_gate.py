@@ -136,9 +136,14 @@ class PromotionResult:
 # ---------------------------------------------------------------------------
 
 
-def _load_latest_wf_summary() -> tuple[Optional[pd.DataFrame], Optional[str]]:
+def _load_latest_wf_summary(
+    raise_on_error: bool = False,
+) -> tuple[Optional[pd.DataFrame], Optional[str]]:
     """最新の Walk-Forward サマリー CSV を (DataFrame, ファイル名) で返す。"""
-    return load_latest_wf_summary(Path(get_results_dir()) / "backtest" / "walk_forward_reports")
+    return load_latest_wf_summary(
+        Path(get_results_dir()) / "backtest" / "walk_forward_reports",
+        **_strict(raise_on_error),
+    )
 
 
 def _strict(raise_on_error: bool) -> dict:
@@ -290,8 +295,9 @@ def evaluate_promotion(
         require_manual_approval: True の場合、eligible=True でも手動承認が必要
         shadow_run_id: shadow モデルの run_id（省略時は最新を使用）
         current_run_id: current モデルの run_id（省略時は最新を使用）
-        raise_on_error: True なら prediction_accuracy の読み込みの例外を空の表にせず投げ、
-            読めない週を「基準未達」と分ける（#2375）。既定の False は今までどおり空として扱う
+        raise_on_error: True なら prediction_accuracy の読み込み（#2375）と WF サマリー CSV の
+            読み込み（#2448）の例外を空にせず投げ、読めない週を「基準未達」と分ける。
+            既定の False は今までどおり空として扱う
 
     Returns:
         PromotionResult: 判定結果（eligible + criteria + reason）
@@ -303,7 +309,7 @@ def evaluate_promotion(
     )
 
     # --- Walk-Forward 成績 ---
-    wf_df, wf_filename = _load_latest_wf_summary()
+    wf_df, wf_filename = _load_latest_wf_summary(**_strict(raise_on_error))
     # model_name の列が無い要約は両モデルに同じ平均を渡すことになり比べられない（#1269）
     wf_not_comparable = wf_df is not None and "model_name" not in wf_df.columns
 
