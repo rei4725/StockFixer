@@ -385,12 +385,14 @@ def save_weekly_accuracy_snapshot(week_start: str, df: pd.DataFrame) -> None:
             raise
 
 
-def load_weekly_accuracy_snapshots(n_weeks: int = 4) -> pd.DataFrame:
+def load_weekly_accuracy_snapshots(n_weeks: int = 4, raise_on_error: bool = False) -> pd.DataFrame:
     """
     直近 n_weeks 週分の精度スナップショットを取得する。
 
     Args:
         n_weeks: 取得する週数（デフォルト 4）
+        raise_on_error: True なら読み込みの失敗を空の表にせず投げ直す
+            （週報の前週比とドリフト検査が読めない回を黙って欠かないため。#2427）
 
     Returns:
         pd.DataFrame: [week_start, market, symbol, direction_accuracy, mean_abs_error, n_samples]
@@ -413,4 +415,6 @@ def load_weekly_accuracy_snapshots(n_weeks: int = 4) -> pd.DataFrame:
             )
         except Exception as e:
             logger.error(f"load_weekly_accuracy_snapshots 失敗: {e}", exc_info=True)
+            if raise_on_error:
+                raise
             return pd.DataFrame()

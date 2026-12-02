@@ -2,12 +2,32 @@
 
 予想を出せなかった銘柄を、特徴量が古い・例外・そのほかの理由（現在価格が取れない等）に
 分けて出す。例外で落ちた銘柄は WARNING にも並べる。
+
+ログの後に、その回の数と、特徴量が古い銘柄・例外の銘柄の一覧を
+results/prediction_coverage/<JST の日付>.json の label ごとの節に残す（#2423）。
+同じ節のやり直しは上書きし、別の節は残す。書けなくても例外は出さず、logger.error に残す。
+予想の値と古さの判定には効かない。
 """
 
+import json
+import os
+from typing import Any
+
+from src.utils.atomic_json import write_json_atomic
+from src.utils.data_path_utils import get_results_dir
+from src.utils.japan_time import isoformat_utc, now_jst
 from src.utils.logger import get_logger
 
 # 完了の行は prediction_pipeline から切り出したもの。本番のログで同じ名前のまま追えるようにする
 logger = get_logger("src.prediction.prediction_pipeline")
+
+PREDICTION_COVERAGE_SUBDIR = "prediction_coverage"
+
+# 呼ぶ側の label から記録の節の名前を決める。ここに無い label はそのまま節の名前にする
+_SECTION_BY_LABEL = {
+    "統合モデル": "production",
+    "challenger 統合モデル": "challenger",
+}
 
 
 def log_unified_prediction_summary(
@@ -17,7 +37,7 @@ def log_unified_prediction_summary(
     error_keys: list[tuple[str, str]],
     label: str = "統合モデル",
 ) -> None:
-    """予想を出した数と、出せなかった数を理由ごとに分けてログへ出す。
+    """予想を出した数と、出せなかった数を理由ごとに分けてログへ出し、日次の記録に残す。
 
     label は完了の行の括弧に入れるモデルの呼び名（challenger の影の予想で分ける #1139）。
     """
@@ -37,3 +57,50 @@ def log_unified_prediction_summary(
             "例外で予想を出せなかった銘柄: %s",
             ", ".join(f"{market}_{symbol}" for market, symbol in sorted(error_keys)),
         )
+    _write_prediction_coverage(n_rows, n_total, stale_keys, error_keys, n_other, label)
+
+
+def _symbols(keys: list[tuple[str, str]]) -> list[dict[str, str]]:
+    return [{"market": str(m), "symbol": str(s)} for m, s in sorted(keys)]
+
+
+def _read_existing(path: str) -> dict[str, Any]:
+    """同じ日の記録を読む（無い・壊れているときは空にする）。"""
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_prediction_coverage(
+    n_rows: int,
+    n_total: int,
+    stale_keys: list[tuple[str, str]],
+    error_keys: list[tuple[str, str]],
+    n_other: int,
+    label: str,
+) -> None:
+    """その回の数と抜けた銘柄を label の節に書く（失敗しても例外は出さない）。"""
+    try:
+        date_key = now_jst().strftime("%Y-%m-%d")
+        path = os.path.join(get_results_dir(), PREDICTION_COVERAGE_SUBDIR, f"{date_key}.json")
+        payload = _read_existing(path)
+        payload["date"] = date_key
+        payload[_SECTION_BY_LABEL.get(label, label)] = {
+            "label": label,
+            "recorded_at": isoformat_utc(),
+            "n_predicted": n_rows,
+            "n_total": n_total,
+            "n_stale": len(stale_keys),
+            "n_error": len(error_keys),
+            "n_other": n_other,
+            "stale_symbols": _symbols(stale_keys),
+            "error_symbols": _symbols(error_keys),
+        }
+        write_json_atomic(path, payload)
+    except Exception as e:
+        logger.error("予想の回の記録を書けず（%s）: %s", label, e, exc_info=True)
