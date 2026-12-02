@@ -14,14 +14,12 @@
   鍵の無い古い週は空にし、累計の計算には使わない
 """
 
-import glob
-import json
 import math
-import os
 from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import read_json_reports
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -52,20 +50,7 @@ COUNT_COLUMNS: dict[str, str] = {
 
 def load_paper_weekly_reports(paper_dir: str) -> list[dict]:
     """paper_dir の YYYY-Www.json を週の順に読む（読めないものは飛ばす）。"""
-    reports: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(paper_dir, "*-W*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                report = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("紙の週の JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(report, dict):
-            logger.warning("紙の週の JSON の形が違うため飛ばす: %s", path)
-            continue
-        report.setdefault("week", os.path.splitext(os.path.basename(path))[0])
-        reports.append(report)
-    return reports
+    return read_json_reports(paper_dir, "*-W*.json", "week", "紙の週の JSON", logger)
 
 
 def _number(value: Any) -> float | None:
