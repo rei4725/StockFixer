@@ -11,6 +11,11 @@ from unittest.mock import patch
 
 import pandas as pd
 
+# 日次の道は付け直しのモジュールを中で初めて import する。下の差し替えの中で初めて import されると、
+# モジュールが from で掴んだ save_prediction_accuracy が差し替えのまま残り、後のテストの保存が
+# DB に入らない（#2447）。差し替えの前に本物を掴ませておく
+import src.prediction.accuracy_rescore  # noqa: F401
+
 _DAILY = "src.orchestration.jobs.daily"
 _DISCORD = "src.reporting.discord.discord_utils"
 
