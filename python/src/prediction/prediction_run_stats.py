@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from threading import Lock
 from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
+from src.prediction.prediction_run_stats_record import write_run_stats_record
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -130,6 +131,11 @@ def collect_prediction_run_stats(label: str) -> Iterator[PredictionRunStats]:
             stats.log_summary()
         except Exception:
             logger.error("予想のクリップと0埋めのログに失敗", exc_info=True)
+        # 日をまたいで読み返せるよう、回の数を results/ にも残す（#2422。例外は外に出さない）
+        try:
+            write_run_stats_record(stats.label, stats.snapshot())
+        except Exception:
+            logger.error("予想のクリップと0埋めの記録に失敗", exc_info=True)
 
 
 def _current() -> List[PredictionRunStats]:
