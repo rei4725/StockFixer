@@ -139,7 +139,7 @@ def test_job_records_day_without_triggered(
     assert records[0]["retrain_success"] == 0
 
 
-@patch("src.orchestration.jobs.drift_record.json.dump", side_effect=OSError("disk full"))
+@patch("src.orchestration.jobs.drift_record.write_json_atomic", side_effect=OSError("disk full"))
 @patch("src.orchestration.jobs.drift_check.record_drift_warn_streak")
 @patch("src.prediction.training_pipeline.train_models_for_symbol_task")
 @patch("src.watchlist.batch_runner.load_target_symbols")
