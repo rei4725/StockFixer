@@ -17,6 +17,15 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 
+# ドリフトの知らせの決めは alert_drift_notice に置き、今までの import と差し替えのため同じ名前で再公開する
+from src.utils.alert_drift_notice import (  # noqa: F401
+    _DRIFT_NOTICE_NAMES,
+    DRIFT_RENOTIFY_DAYS,
+    DRIFT_RENOTIFY_RATIO,
+    DRIFT_WARN_THRESHOLD,
+    _parse_fields,
+    decide_drift_notice,
+)
 from src.utils.logger import get_logger
 from src.utils.scheduler_failure_count import (
     _DAILY_PIPELINE_JOB_ID,
@@ -34,10 +43,6 @@ NotifierFn = Callable[[str, str, int], bool]
 
 PIPELINE_FAIL_THRESHOLD = 2  # 連続失敗回数
 LOSS_LIMIT_THRESHOLD = 3  # 連続損失上限発動日数
-DRIFT_WARN_THRESHOLD = 2  # 連続ドリフト警告検出回数（Warn 以上）
-# Warn が続く間に知らせ直す条件（#1369）: 前の知らせより割合がこの倍率以上、またはこの回数続いた
-DRIFT_RENOTIFY_RATIO = 1.5
-DRIFT_RENOTIFY_DAYS = 7
 HEALTH_DEGRADED_THRESHOLD = 2  # 連続 degraded 確認回数
 PREDICTION_OUTPUT_THRESHOLD = 1  # 予測出力 invariant はストリークを使わず即発報
 
@@ -279,16 +284,6 @@ def _set_config_str(key: str, value: str) -> None:
         logger.error("設定の更新失敗 key=%s: %s", key, exc, exc_info=True)
 
 
-def _parse_fields(raw: str, n: int) -> list[float]:
-    """'a|b|c' の形の値を n 個の数に読む。読めなければ 0 を並べる。"""
-    parts = raw.split("|")
-    try:
-        values = [float(p) for p in parts]
-    except ValueError:
-        return [0.0] * n
-    return values + [0.0] * (n - len(values)) if len(values) <= n else values[:n]
-
-
 def update_drift_warn_streak(
     warn_detected: bool,
     day_key: str,
@@ -314,37 +309,6 @@ def update_drift_warn_streak(
         share * 100,
     )
     return new_value
-
-
-def decide_drift_notice(
-    count: int, share: float, notified_count: int, notified_share: float
-) -> str:
-    """NF-303-3 を今日知らせるかを決め、知らせの種類を返す（知らせないなら ""）。
-
-    notified_count・notified_share は前の知らせの日の連続回数と割合（知らせていなければ 0）。
-    Warn が始まった日（start）、前の知らせより割合が DRIFT_RENOTIFY_RATIO 倍以上に悪くなった日
-    （worse）、前の知らせから DRIFT_RENOTIFY_DAYS 回続いた日（periodic）、解けた日（resolved）
-    だけ知らせる（#1369）。
-    """
-    if count >= DRIFT_WARN_THRESHOLD:
-        # 前の知らせより回数が小さいのは、間で一度 0 に戻って数え直したとき
-        if notified_count <= 0 or count < notified_count:
-            return "start"
-        # 浮動小数の丸めで、ちょうど倍率の日を落とさない
-        if share >= notified_share * DRIFT_RENOTIFY_RATIO - 1e-9:
-            return "worse"
-        if count - notified_count >= DRIFT_RENOTIFY_DAYS:
-            return "periodic"
-        return ""
-    return "resolved" if notified_count > 0 else ""
-
-
-_DRIFT_NOTICE_NAMES = {
-    "start": "ドリフト検知（R-104）連続 Warn",
-    "worse": "ドリフト検知（R-104）連続 Warn（前の知らせより悪化）",
-    "periodic": "ドリフト検知（R-104）連続 Warn（続いている）",
-    "resolved": "ドリフト検知（R-104）連続 Warn が解けた",
-}
 
 
 def check_drift_warn_rule() -> AlertResult:

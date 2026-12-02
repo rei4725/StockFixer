@@ -14,6 +14,7 @@ _DB = "DB の接続・テーブル操作"
 _LATER = "外とのやり取りを持つため残す。後続: 設計書 §8"
 
 ALLOWED_UTILS_MODULES: dict[str, str] = {
+    "alert_drift_notice.py": "alert_service の部品（ドリフトの知らせを出すかの決め）",
     "alert_service.py": "運用アラートの送り分け（通知の道具）",
     "atomic_json.py": "JSON を一時ファイルと置き換えで壊さずに書く道具。業務の判断を持たない",
     "data_path_utils.py": "ファイルパスとティッカーの組み立て",

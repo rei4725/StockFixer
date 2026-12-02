@@ -157,7 +157,10 @@ def send_accuracy_summary(summary_df, horizon: int = 1) -> bool:
 
 
 def send_drift_retrain_notification(
-    triggered_symbols: list, mae_threshold: float, hit_rate_threshold: float
+    triggered_symbols: list,
+    mae_threshold: float,
+    hit_rate_threshold: float,
+    skipped_keys: set[tuple[str, str]] | None = None,
 ) -> bool:
     """
     ドリフト検知による自動再学習トリガー通知を Discord に送信する。
@@ -167,6 +170,9 @@ def send_drift_retrain_notification(
             (dicts: market, symbol, mean_abs_error, direction_accuracy)
         mae_threshold: 使用した MAE 閾値
         hit_rate_threshold: 使用した Hit Rate 閾値
+        skipped_keys: 直近に学び直したため再学習から外す (market, symbol) の組。
+            渡したときは外す銘柄の行に印を付け、一覧の中の学び直す数と外す数の1行を足す
+            （#2434）。省略したときの文は変えない
 
     Returns:
         送信成功時 True
@@ -179,14 +185,20 @@ def send_drift_retrain_notification(
         f"**[ドリフト検知・自動再学習トリガー] {now}**",
         f"MAE閾値={mae_threshold:.2%} / Hit Rate閾値={hit_rate_threshold:.0%}",
         f"対象銘柄数: {len(triggered_symbols)}",
-        "",
     ]
+    if skipped_keys is not None:
+        n_skipped = sum(1 for s in triggered_symbols if (s["market"], s["symbol"]) in skipped_keys)
+        lines.append(f"学び直す数: {len(triggered_symbols) - n_skipped} / 外す数: {n_skipped}")
+    lines.append("")
     for sym in triggered_symbols:
+        mark = ""
+        if skipped_keys is not None and (sym["market"], sym["symbol"]) in skipped_keys:
+            mark = " （直近に学び直したため外す）"
         lines.append(
             f"• `{sym['market']}/{sym['symbol']}`"
             f"{symbol_name_suffix(sym['market'], sym['symbol'])} "
             f"MAE={sym.get('mean_abs_error', 0):.4f} "
-            f"HitRate={sym.get('direction_accuracy', 0):.1%}"
+            f"HitRate={sym.get('direction_accuracy', 0):.1%}{mark}"
         )
 
     return send_webhook_text(fit_lines(lines, unit="銘柄"))
