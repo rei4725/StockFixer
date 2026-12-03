@@ -19,7 +19,7 @@ from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 from .pending import _load_pending_exits, _log_pending_skips
 from .recording import _record_order, _recorder
 from .rejection import _is_rejected
-from .stats import OrderExecutionStats, note_order
+from .stats import OrderExecutionStats, note_exception, note_order
 
 logger = get_logger(__name__)
 
@@ -119,6 +119,7 @@ def _check_sl_tp_exits(
             # 1銘柄の失敗で残りの保有の損切りを止めない（#1567）
             logger.error("[exec] %s: SL/TP の判定に失敗。次の保有へ進む", symbol, exc_info=True)
             stats["errors"] += 1
+            note_exception(stats, symbol, "sl_tp_check")
             continue
         try:
             # 損失の止めは約定を優先する。流動性の判定による指値は窓を開けた日に失効するため使わない（#881）
@@ -171,6 +172,7 @@ def _check_sl_tp_exits(
         except Exception:
             logger.error("[exec] SL/TP売り注文エラー (%s)", symbol, exc_info=True)
             stats["errors"] += 1
+            note_exception(stats, symbol, "sl_tp_order")
 
     _log_pending_skips("SL/TP", pending_skipped)
     if short_read_error is not None:
