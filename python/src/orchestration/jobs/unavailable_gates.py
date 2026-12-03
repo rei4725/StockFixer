@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from src.market_data.batch_db_write import has_price_step
 from src.orchestration.job_errors import NonRetryableJobError
 from src.orchestration.jobs.common import _notify_stage_failure
+from src.orchestration.jobs.fetch_record import record_fetch
 from src.prediction.predict_unified import (
     BASE_PRICE_DATE_MISMATCH,
     BasePriceSkip,
@@ -53,9 +54,11 @@ def _raise_if_fetch_mostly_unavailable(
     相場の指標の列が止まった・欠けた銘柄は、線の上なら止める文に原因を足し、線の下なら1回知らせる
     （#1634・#1642）。
     段差の足で外した銘柄は、線の下でも1件以上あれば1回知らせる（#1643）。
+    線の判定の前に、その日の取得の数を results/data_fetch に書く。線を超えて止まる日も残す（#2478）。
     """
     from config.settings import DAILY_FETCH_MAX_UNAVAILABLE_RATIO
 
+    record_fetch(total, batch_result, market_totals)
     if total <= 0:
         return
     unavailable = len(batch_result.skipped) + len(batch_result.failed)

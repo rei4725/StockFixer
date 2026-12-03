@@ -401,11 +401,14 @@ def _run_weekly_training_locked():
     else:
         logger.info("[4/4] Challenger 再学習開始")
         retrain_pairs = list(zip(["XGBoostModel", "LightGBMModel"], _UNIFIED_CHALLENGER_NAMES))
+    # 知らせには実際に学び直した名前だけを渡す（#2477）
+    retrained: list[str] = []
     for model_type, challenger_name in retrain_pairs:
         try:
             logger.info("Challenger 学習開始: %s", challenger_name)
             train_unified_model(model_type=model_type, model_name=challenger_name)
             logger.info("Challenger 学習完了: %s", challenger_name)
+            retrained.append(challenger_name)
         except Exception as e:
             if _handle_stage_error(
                 PipelineStage.CRITICAL, f"Challenger 学習 ({challenger_name})", e
@@ -433,8 +436,9 @@ def _run_weekly_training_locked():
         )
 
         send_weekly_training_completion(
-            _UNIFIED_CHALLENGER_NAMES,
-            training_rows=_latest_training_rows(_UNIFIED_CHALLENGER_NAMES),
+            retrained,
+            training_rows=_latest_training_rows(retrained) if retrained else None,
+            retrain_skipped=bool(record.get("retrain_skipped")),
         )
         if gate_result is not None:
             send_promotion_result(
