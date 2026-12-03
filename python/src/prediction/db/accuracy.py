@@ -1,7 +1,7 @@
 """prediction_accuracy / accuracy_weekly_snapshots テーブル: 予測精度追跡とドリフト集計。"""
 
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import pandas as pd
@@ -197,6 +197,7 @@ def load_drift_summary(
     recent_n: int = 30,
     model_name: str = "production",
     raise_on_error: bool = False,
+    since: Optional[datetime] = None,
 ) -> pd.DataFrame:
     """
     直近 recent_n 件の予測について銘柄ごとの方向正解率・平均誤差を集計する。
@@ -208,12 +209,21 @@ def load_drift_summary(
         model_name: 対象のモデル名ラベル（challenger の採点を混ぜない。#877）
         raise_on_error: True なら読み込みの失敗を空の表にせず投げ直す
             （日次ドリフト検査が「精度データなし」と分けるため。#1271）
+        since: この時刻より後の predicted_at の行だけを窓に入れる（production の版の境。
+            境と同じ時刻の行は入れない。None なら絞らない。#2536）
 
     Returns:
         pd.DataFrame: [market, symbol, direction_accuracy, mean_abs_error, n_samples,
             last_predicted_at]（last_predicted_at は銘柄ごとの最後の予想の時刻。
             月次レポートが今は予想していない銘柄を外すために使う。#1335）
     """
+    since_sql = ""
+    params: list = [horizon, model_name]
+    if since is not None:
+        if since.tzinfo is not None:
+            since = since.astimezone(timezone.utc)
+        since_sql = "AND LEFT(REGEXP_REPLACE(predicted_at, '[^0-9]', '', 'g'), 14) > %s"
+        params.append(since.strftime("%Y%m%d%H%M%S"))
     with _db_connection() as con:
         try:
             return pd.read_sql(
@@ -226,6 +236,7 @@ def load_drift_summary(
                     FROM prediction_accuracy
                     WHERE horizon = %s AND model_name = %s
                         AND direction_match IS NOT NULL
+                        {since_sql}
                 )
                 SELECT
                     market,
@@ -240,7 +251,7 @@ def load_drift_summary(
                 ORDER BY direction_accuracy ASC
                 """,
                 con,
-                params=[horizon, model_name],
+                params=params,
             )
         except Exception as e:
             logger.error(f"load_drift_summary 失敗: {e}", exc_info=True)
