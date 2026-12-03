@@ -106,12 +106,17 @@ def exit_expired_positions() -> list[str]:
     _log_pending_skips("horizon_exit", skipped)
 
     exited: list[str] = []
+    # 先に閉じた銘柄と株数0の銘柄も最後のログで数え、対象との差を読めるようにする (#2491)
+    no_position: list[str] = []
+    zero_qty: list[str] = []
     for symbol, side, pos in exits:
         if pos is None:
+            no_position.append(symbol)
             continue
         # 空売りは約定待ちの SHORT の分を返さない (#1252)
         qty = coverable_short_qty(pos) if side == OrderSide.SHORT_COVER else pos.get("qty", 0)
         if qty <= 0:
+            zero_qty.append(symbol)
             continue
         try:
             result = broker.send_order(symbol, side, qty)
@@ -134,7 +139,15 @@ def exit_expired_positions() -> list[str]:
             logger.error("[horizon_exit] 決済失敗: %s: %s", symbol, e, exc_info=True)
             failed.append(symbol)
 
-    logger.info("[horizon_exit] ホライズン決済完了: %d 件", len(exited))
+    logger.info(
+        "[horizon_exit] ホライズン決済完了: %d 件 内訳: 保有なし %d 件 %s・株数0 %d 件 %s・約定待ち %d 件",
+        len(exited),
+        len(no_position),
+        no_position,
+        len(zero_qty),
+        zero_qty,
+        len(skipped),
+    )
     return failed
 
 
