@@ -41,6 +41,8 @@ class OrderExecutionStats(TypedDict):
     sl_tp_unevaluable_symbols: list[str]
     sl_tp_rejected_symbols: list[str]  # SL/TP の決済を送ったが断られた銘柄（#2279）
     order_rejected_symbols: list[str]  # 予想の売り・新規・SHORT_COVER を送ったが断られた（#2297）
+    # 例外で落ちた注文の銘柄。行は symbol と step（sl_tp_check・sell・buy など。#2526）
+    order_exception_symbols: list[dict[str, str]]
     held_without_prediction_symbols: list[str] | None  # 判定をしなかった日は None（#1530）
     stale_prediction_reason: str | None
     # optimal_params.json が読めず新規を止めた朝の理由。読めた朝は None（#2191）
@@ -79,6 +81,7 @@ def _new_stats() -> OrderExecutionStats:
         "sl_tp_unevaluable_symbols": [],
         "sl_tp_rejected_symbols": [],
         "order_rejected_symbols": [],
+        "order_exception_symbols": [],
         "held_without_prediction_symbols": None,
         "stale_prediction_reason": None,
         "params_unreadable_reason": None,
@@ -117,6 +120,11 @@ def note_order(
             "is_market": order_type == OrderType.MARKET,
         }
     )
+
+
+def note_exception(stats: OrderExecutionStats, symbol: str, step: str) -> None:
+    """例外で落ちた注文の銘柄を step つきで1行足す（#2526）。errors は呼び出し元が数える。"""
+    stats.setdefault("order_exception_symbols", []).append({"symbol": str(symbol), "step": step})
 
 
 _MIN_CHANGE_KEYS = ("min_change", "sell_min_change")

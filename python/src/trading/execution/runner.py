@@ -67,7 +67,7 @@ from .selection import (
     _select_buy_signals,
 )
 from .sl_tp import _check_sl_tp_exits, _sl_tp_exits_only
-from .stats import OrderExecutionStats, count_skip, note_order
+from .stats import OrderExecutionStats, count_skip, note_exception, note_order
 
 logger = get_logger(__name__)
 
@@ -262,6 +262,7 @@ def run_order_steps(
         except Exception as e:
             logger.error(f"[exec] 売り注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1
+            note_exception(stats, symbol, "sell")
     _log_pending_skips("売りシグナル", pending_skipped)
     if sl_tp_error is not None:
         raise sl_tp_error  # 新規（買い・ショート）は出さない（#1281・#1548 と同じ形）
@@ -374,6 +375,7 @@ def run_order_steps(
         except Exception as e:
             logger.error(f"[exec] 買い注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1
+            note_exception(stats, symbol, "buy")
 
     # --- ショートサイド処理（R-215）: ENABLE_SHORT_SIDE=True かつ PaperBroker のみ ---
     if ENABLE_SHORT_SIDE and broker.broker_name == "paper":
@@ -434,6 +436,7 @@ def run_order_steps(
             except Exception as e:
                 logger.error(f"[exec] SHORT_COVER注文エラー ({symbol}): {e}", exc_info=True)
                 stats["errors"] += 1
+                note_exception(stats, symbol, "short_cover")
         _log_pending_skips("SHORT_COVER", cover_skipped)
 
         # 非保有（約定待ちの BUY を含む、#1333）かつ売りシグナルの銘柄に新規ショート（ゲート不合格は 0 件、下げの見込みの大きい順、#1383）
@@ -532,6 +535,7 @@ def run_order_steps(
             except Exception as e:
                 logger.error(f"[exec] ショート注文エラー ({symbol}): {e}", exc_info=True)
                 stats["errors"] += 1
+                note_exception(stats, symbol, "short")
 
     logger.info(
         f"=== 自動発注完了: 買い={stats['buy_orders']} 売り={stats['sell_orders']} "
