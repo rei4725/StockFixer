@@ -20,7 +20,6 @@ current_production_changed_at）より後の predicted_at の行だけで数え�
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -37,6 +36,7 @@ from src.prediction.challenger_window import (
     _rows_after,
     filter_current_challenger,
 )
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import ensure_dir, get_results_dir
 from src.utils.japan_time import isoformat_utc, now_jst
 from src.utils.logger import get_logger
@@ -353,10 +353,7 @@ class DailyAccuracyReport:
 
         ensure_dir(self.output_dir)
         path = os.path.join(self.output_dir, f"{self.report_date.isoformat()}.json")
-        tmp_path = f"{path}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(report, f, ensure_ascii=False, indent=2, allow_nan=False)
-        os.replace(tmp_path, path)
+        write_json_atomic(path, report, allow_nan=False)
 
         counts = ", ".join(
             f"{model}/h{h}={section['n_scored']}"
