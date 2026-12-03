@@ -240,8 +240,14 @@ def run_weekly_optimization():
             )
         else:
             from src.backtest.optimizer import run_optimize_batch
+            from src.orchestration.jobs.optimize_run_record import (
+                finish_optimize_run_record,
+                start_optimize_run_record,
+            )
 
             logger.info("最適化エンジン: グリッドサーチ")
+            # 回ごとの始まりと残りの数を残す。消えた回は終わりの欄が空のまま残る（#2479）
+            run_record = start_optimize_run_record(tasks, OPTIMIZATION_SKIP_DAYS)
             # 全銘柄で丸1日以上かかり、デプロイの起き直しで消えた回は補完で始め直す。
             # その週に済んだ銘柄を飛ばし、続きから進める（#1081）
             results = run_optimize_batch(
@@ -254,6 +260,7 @@ def run_weekly_optimization():
                 sort_by="sharpe_ratio",
                 skip_days=OPTIMIZATION_SKIP_DAYS,
             )
+            finish_optimize_run_record(run_record, results)
     except Exception as e:
         # 全体が落ちた回は失敗と知らせたうえで投げ直し、run_job に error と記録させる（#973）
         logger.error("週次バックテスト最適化失敗: %s", e, exc_info=True)
