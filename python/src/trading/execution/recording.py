@@ -13,9 +13,13 @@ from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
 from .rejection import _is_rejected
-from .stats import OrderExecutionStats
+from .stats import OrderExecutionStats, note_exception
 
 logger = get_logger(__name__)
+
+
+class OrderCancelledAfterRecordError(RuntimeError):
+    """期限を書けず、出した新規の注文を取り消したことを示す（#2535）。原因は __cause__ に持つ。"""
 
 
 def _nth_business_day(order_day: date, horizon: int) -> date:
@@ -146,11 +150,12 @@ def _record_order(
             _link_paper_order_metadata(
                 order_id, market, predicted_at, signal_price, horizon, target_exit_date
             )
-        except Exception:
+        except Exception as exc:
             if side in (OrderSide.BUY, OrderSide.SHORT):
                 # 期限の無い保有を残さないよう、期限を書けない新規の注文は取り消す (#1104)
                 logger.error("[exec] 注文の期限を書けず取り消す: order_id=%s", order_id)
                 broker.cancel_order(order_id)
+                raise OrderCancelledAfterRecordError(order_id) from exc
             raise
 
     fill_price_raw = order_result.get("fill_price")
@@ -176,14 +181,15 @@ def _recorder(record: Callable[..., None], stats: OrderExecutionStats) -> Callab
     """send_order が通った後の付帯の記録を、失敗しても数えを止めない形で包む（#1104）。
 
     注文はもう出ているため、記録の失敗で呼び出し元の数え（保有の上限・SL/TP の除外）を
-    止めない。失敗は order_id を添えて ERROR に出し、errors に数える。
+    止めない。失敗は order_id を添えて ERROR に出し、errors に数え、銘柄を
+    order_exception_symbols に step つきで残す（#2535）。
     record は呼び出し元のモジュールの _record_order（テストが差し替える名前）を渡す。
     """
 
     def _record_after_send(**kwargs: Any) -> None:
         try:
             record(**kwargs)
-        except Exception:
+        except Exception as exc:
             logger.error(
                 "[exec] 注文は出たが付帯の記録に失敗 (%s order_id=%s)",
                 kwargs["symbol"],
@@ -191,5 +197,9 @@ def _recorder(record: Callable[..., None], stats: OrderExecutionStats) -> Callab
                 exc_info=True,
             )
             stats["errors"] += 1
+            # 銘柄を results/orders に残す。取り消した新規は別の step にする (#2535)
+            cancelled = isinstance(exc, OrderCancelledAfterRecordError)
+            step = "record_cancelled" if cancelled else "record_after_send"
+            note_exception(stats, kwargs["symbol"], step)
 
     return _record_after_send
