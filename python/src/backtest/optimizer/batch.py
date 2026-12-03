@@ -21,6 +21,17 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _task_market_symbol(task: Any) -> tuple[str, str]:
+    """task（SymbolTask または dict）から (market, symbol) を読む。market を先に読む。
+
+    Raises:
+        KeyError: dict に market か symbol の鍵が無いとき
+    """
+    market = getattr(task, "market", None) or task["market"]
+    symbol = getattr(task, "symbol", None) or task["symbol"]
+    return market, symbol
+
+
 def _last_optimized_at(market: str, symbol: str) -> datetime:
     """最後に最適化した日時を返す。記録が無い・日時が読めない銘柄は最も古い日時とする。"""
     existing = get_optimal_params(market, symbol)
@@ -50,8 +61,7 @@ def count_optimization_backlog(tasks: list, skip_days: int) -> tuple[int, Option
     remaining = 0
     oldest: Optional[datetime] = None
     for task in tasks:
-        market = getattr(task, "market", None) or task["market"]
-        symbol = getattr(task, "symbol", None) or task["symbol"]
+        market, symbol = _task_market_symbol(task)
         last_optimized = _last_optimized_at(market, symbol)
         if last_optimized > cutoff:
             continue
@@ -70,8 +80,7 @@ def _oldest_optimized_first(tasks: list) -> list:
     """
     keyed = []
     for task in tasks:
-        market = getattr(task, "market", None) or task["market"]
-        symbol = getattr(task, "symbol", None) or task["symbol"]
+        market, symbol = _task_market_symbol(task)
         try:
             last_optimized = _last_optimized_date(market, symbol)
         except OptimalParamsCorruptedError as e:
@@ -155,8 +164,7 @@ def run_optimize_batch(
     logger.info(f"全銘柄最適化バッチ開始: {len(symbols)}銘柄 / 並列数={max_workers}")
 
     def _optimize_task(task: Any) -> dict[str, Any]:
-        market = getattr(task, "market", None) or task["market"]
-        symbol = getattr(task, "symbol", None) or task["symbol"]
+        market, symbol = _task_market_symbol(task)
 
         # スキップ判定: 直近 skip_days 日以内に最適化済みならスキップ
         if skip_days is not None:
@@ -335,8 +343,7 @@ def run_optuna_batch(
     )
 
     def _task(task: Any) -> dict[str, Any]:
-        m = getattr(task, "market", None) or task["market"]
-        s = getattr(task, "symbol", None) or task["symbol"]
+        m, s = _task_market_symbol(task)
         try:
             result_df = run_optuna_optimization(
                 market=m,

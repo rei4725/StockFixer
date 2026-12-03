@@ -401,6 +401,8 @@ def run_weekly_db_maintenance() -> None:
     size_before = _db_size_mb()
     start = time.monotonic()
     error_msg = None
+    deleted: dict[str, int] | None = None
+    vacuumed = False
 
     try:
         with _db_connection() as con:
@@ -418,6 +420,7 @@ def run_weekly_db_maintenance() -> None:
         if DB_COMPACT_ENABLED and _is_first_week_of_month(now):
             logger.info("月初週のためVACUUM (ANALYZE) を実行します")
             vacuum_database()
+            vacuumed = True
             logger.info("VACUUM (ANALYZE) 完了")
     except Exception as e:
         logger.error("週次 DB メンテナンス失敗: %s", e, exc_info=True)
@@ -440,6 +443,8 @@ def run_weekly_db_maintenance() -> None:
             size_before_mb=size_before,
             size_after_mb=size_after,
             error=error_msg,
+            deleted_rows=deleted,
+            vacuumed=vacuumed,
         )
         # サイズ監視: 閾値超なら警告
         size_after_gb = size_after / 1024
