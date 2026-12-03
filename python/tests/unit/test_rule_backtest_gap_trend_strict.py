@@ -206,3 +206,21 @@ def test_cli_without_table_prints_gap_table(strict_dir, monkeypatch, capsys):
     expected = format_gap_trend_markdown(load_rule_backtest_gap_trend(str(strict_dir), "jp"))
     assert out == expected + "\n"
     assert "n_approx" not in out
+
+
+def test_cli_output_writes_file_and_keeps_stdout_empty(strict_dir, tmp_path, monkeypatch, capsys):
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    dest = out_dir / "gap.md"
+    args = ["--dir", str(strict_dir), "--market", "jp", "--output", str(dest)]
+    assert _run_cli(monkeypatch, capsys, *args) == ""
+    expected = format_gap_trend_markdown(load_rule_backtest_gap_trend(str(strict_dir), "jp"))
+    with open(dest, encoding="utf-8", newline="") as f:
+        assert f.read() == expected + "\n"
+
+    dest_csv = out_dir / "strict.csv"
+    args = ["--dir", str(strict_dir), "--table", "strict", "--market", "us", "--format", "csv"]
+    assert _run_cli(monkeypatch, capsys, *args, "--output", str(dest_csv)) == ""
+    strict = load_rule_backtest_gap_trend(str(strict_dir), market="us", table="strict")
+    with open(dest_csv, encoding="utf-8", newline="") as f:
+        assert f.read() == strict.to_csv(index=False)
