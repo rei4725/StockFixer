@@ -330,6 +330,19 @@ class TestOutputTopWorstResultsShadowMode(unittest.TestCase):
 class TestEvaluateShadowModels(_TmpDbTestCase):
     """evaluate_shadow_models のテスト"""
 
+    def setUp(self):
+        super().setUp()
+        # 前のテストが patch の中で shadow_evaluation を初めて import すると、モジュールの名前
+        # load_prediction_accuracy が偽物のまま残る（#2530）。テストの順によらず本物の DB を読む
+        from src.prediction.db.accuracy import load_prediction_accuracy
+
+        patcher = patch(
+            "src.prediction.shadow_evaluation.load_prediction_accuracy",
+            load_prediction_accuracy,
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def _insert_accuracy_rows(self, model_name: str, rows: list[dict]):
         from src.prediction.db import save_prediction_accuracy
 
