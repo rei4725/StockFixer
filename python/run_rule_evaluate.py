@@ -119,6 +119,9 @@ def main(argv: list[str] | None = None) -> int:
                 skipped=summary["skipped"],
                 market=args.market,
                 errors=errors,
+                symbol_errors=summary.get("symbol_errors"),
+                other_errors=summary.get("other_errors"),
+                failed_symbols=summary.get("failed_symbols"),
             )
         except Exception as exc:
             logger.warning(f"Discord通知失敗: {exc}")
