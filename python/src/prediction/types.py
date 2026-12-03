@@ -201,6 +201,8 @@ class DriftMonitorResult:
         is_drifted: drop_ratio >= alert_threshold のとき True
         alert_weeks: 比較対象の週数
         alert_threshold: ドリフト判定閾値（例: 0.05 = 5%）
+        current_symbols: 当週の銘柄数（スナップショットの行数。直接集計の道では None）
+        current_samples: 当週の採点の件数（n_samples の合計か直接集計の n。不明なら None）
     """
 
     checked_at: str
@@ -211,3 +213,5 @@ class DriftMonitorResult:
     is_drifted: bool
     alert_weeks: int
     alert_threshold: float
+    current_symbols: Optional[int] = None
+    current_samples: Optional[int] = None
