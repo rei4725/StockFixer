@@ -108,7 +108,7 @@ StockFixer/
     │   │       └── kabu/                # KabuBroker（kabu STATION® API）
     │   │
     │   ├── watchlist/           # ウォッチリスト BC
-    │   │   ├── types.py                 # SymbolTask（バッチ実行単位）
+    │   │   ├── types.py                 # SymbolTask（バッチ実行単位。domain から再公開）
     │   │   └── ticker_list.py           # S&P500 / NASDAQ100 銘柄リスト取得
     │   │
     │   ├── domain/               # 共有カーネル（BC 横断の型・ポート・ルール定数・例外。何も import しない最下層）
@@ -208,7 +208,7 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 
 | クラス | 配置先モジュール | 説明 |
 |--------|----------------|------|
-| `SymbolTask` | `src.watchlist.types` | バッチ実行の単位タスク。`market`, `symbol`, `horizon` |
+| `SymbolTask` | `src.domain.types`（`src.watchlist.types` は再公開） | バッチ実行の単位タスク。`market`, `symbol`, `horizon` |
 | `FeatureLoadResult` | `src.prediction.types` | 特徴量ロード結果。`is_success` プロパティで判定 |
 | `TrainingMetrics` | `src.prediction.types` | モデル学習指標。`rmse`, `directional_accuracy`, `n_samples` |
 | `PredictionResult` | `src.prediction.types` | 単一銘柄の予測結果。`to_dataframe(results)` で DataFrame 変換 |

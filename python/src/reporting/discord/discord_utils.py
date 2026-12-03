@@ -408,6 +408,8 @@ def send_db_maintenance_completion(
     size_before_mb: float,
     size_after_mb: float,
     error: Optional[str] = None,
+    deleted_rows: Optional[dict[str, int]] = None,
+    vacuumed: Optional[bool] = None,
 ) -> bool:
     """
     DB メンテナンス（CHECKPOINT / VACUUM）完了通知を Discord に送信する。
@@ -417,6 +419,8 @@ def send_db_maintenance_completion(
         size_before_mb: 実行前 DB ファイルサイズ（MB）
         size_after_mb: 実行後 DB ファイルサイズ（MB）
         error: エラーメッセージ（None なら成功）
+        deleted_rows: retention のテーブルごとの削除行数（None なら欄を出さない。#2490）
+        vacuumed: VACUUM を流したか（None なら欄を出さない。#2490）
 
     Returns:
         成功時 True、失敗時 False
@@ -439,6 +443,13 @@ def send_db_maintenance_completion(
                 "inline": False,
             },
         ]
+        if deleted_rows is not None:
+            lines = [f"合計 {sum(deleted_rows.values()):,} 行"]
+            lines += [f"{table}: {rows:,} 行" for table, rows in deleted_rows.items()]
+            fields.append({"name": "🧹 retention 削除", "value": "\n".join(lines), "inline": False})
+        if vacuumed is not None:
+            vacuum_text = "実行した" if vacuumed else "実行せず"
+            fields.append({"name": "🧽 VACUUM", "value": vacuum_text, "inline": True})
     return send_status_fields(spec, fields)
 
 
