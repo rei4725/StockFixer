@@ -1,5 +1,6 @@
 """run_accuracy_trend.py（採点の JSON の流れの表の CLI）の枝のテスト（#2280）。"""
 
+import io
 import json
 import re
 import sys
@@ -143,3 +144,30 @@ def test_four_week_prints_four_week_rows_without_moving_average(tmp_path, monkey
     assert [float(r["direction_accuracy"]) for r in prod if r["market"] == "jp"] == pytest.approx(
         [0.53, 0.53]
     )
+
+
+def test_window_sets_moving_average_column_and_values(tmp_path, monkeypatch, capsys):
+    from src.reporting.accuracy_trend import load_accuracy_trend
+
+    _write_two_days(tmp_path)
+    _run(monkeypatch, "--dir", str(tmp_path), "--window", "1", "--format", "csv")
+    out = capsys.readouterr().out
+
+    # 本体を同じ書き方で呼んだものと同じ
+    assert out == load_accuracy_trend(str(tmp_path), window=1).to_csv(index=False)
+    df = pd.read_csv(io.StringIO(out))
+    # 移動平均の列の名前は渡した日数に従う
+    assert "direction_accuracy_ma1" in df.columns
+    assert not [c for c in df.columns if c.endswith("_ma5")]
+    prod_all = df[(df["model"] == "production") & (df["market"] == "ALL")]
+    # 1日の窓はその日の値のまま（既定の5日なら2日目は (0.5 + 0.7) / 2 = 0.6）
+    assert list(prod_all["direction_accuracy_ma1"]) == pytest.approx([0.5, 0.7])
+
+
+def test_window_three_names_markdown_column(tmp_path, monkeypatch, capsys):
+    _write_two_days(tmp_path)
+    _run(monkeypatch, "--dir", str(tmp_path), "--window", "3")
+    header = capsys.readouterr().out.splitlines()[0]
+
+    assert "direction_accuracy_ma3" in header
+    assert "direction_accuracy_ma5" not in header

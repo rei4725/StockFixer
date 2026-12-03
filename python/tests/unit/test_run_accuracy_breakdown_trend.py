@@ -4,6 +4,7 @@
 test_accuracy_breakdown_trend.py を写す。
 """
 
+import io
 import json
 import sys
 
@@ -153,3 +154,25 @@ def test_cli_magnitude_csv_to_output(accuracy_dir, tmp_path, monkeypatch, capsys
     challenger_q1 = df[df["model"] == "challenger"].iloc[0]
     assert challenger_q1["first_date"] == "2026-11-03"
     assert challenger_q1["n_scored_total"] == pytest.approx(6.0)
+
+
+def test_cli_window_limits_weighted_average_days(accuracy_dir, monkeypatch, capsys):
+    from src.reporting.accuracy_breakdown_trend import (
+        load_breakdown_trend,
+        summarize_breakdown_trend,
+    )
+
+    _run(monkeypatch, ["--dir", str(accuracy_dir), "--window", "1", "--format", "csv"])
+    out = capsys.readouterr().out
+
+    # 本体を同じ書き方で呼んだものと同じ
+    expected = summarize_breakdown_trend(
+        load_breakdown_trend(str(accuracy_dir), kind="sector"), window=1
+    ).to_csv(index=False)
+    assert out == expected
+    df = pd.read_csv(io.StringIO(out), dtype={"horizon": str})
+    tech = df[(df["model"] == "production") & (df["bucket"] == "Tech")].iloc[0]
+    # 直近1日（2026-11-03）だけ。既定の5日なら (0.4*10 + 0.6*30) / 40 = 0.55
+    assert tech["direction_accuracy_wavg"] == pytest.approx(0.6)
+    assert tech["n_scored_total"] == pytest.approx(30.0)
+    assert tech["n_days"] == 1
