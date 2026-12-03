@@ -50,6 +50,7 @@ from src.reporting.discord.notifications_model import (  # noqa: F401  # re-expo
     send_strategy_promotion_detected,
 )
 from src.reporting.discord.notifications_report import (  # noqa: F401  # re-export（#497 第2弾）
+    _DISCORD_FIELD_VALUE_MAX,
     send_monthly_report_notification,
     send_walk_forward_report_completion,
     send_walk_forward_report_failure,
@@ -502,8 +503,16 @@ def send_rule_evaluation_completion(
     skipped: int,
     market: str,
     errors: int = 0,
+    symbol_errors: Optional[int] = None,
+    other_errors: Optional[int] = None,
+    failed_symbols: Optional[Sequence[str]] = None,
 ) -> bool:
-    """週次ルール評価完了通知を Discord に送信する。"""
+    """週次ルール評価完了通知を Discord に送信する。
+
+    symbol_errors を渡したときは「評価失敗: N 銘柄」を銘柄の失敗の数だけにし、
+    銘柄でない失敗（保有の読み込み・外の行の削除）は別の行に出す。failed_symbols が
+    あれば、行が前の週のまま残る銘柄の欄を足す（#2509）。渡さなければ今までの行のまま。
+    """
     now = format_jst(fmt="%Y/%m/%d %H:%M JST")
     lines = [
         f"**[ルール評価完了] {now}**",
@@ -512,6 +521,13 @@ def send_rule_evaluation_completion(
         f"有効ルール発見: {effective} 銘柄",
         f"スキップ (有効ルールなし): {skipped} 銘柄",
     ]
-    if errors > 0:
-        lines.append(f"❌ 評価失敗: {errors} 銘柄（最優秀ルールの表が古いか欠けている）")
+    failed_count = errors if symbol_errors is None else symbol_errors
+    if failed_count > 0:
+        lines.append(f"❌ 評価失敗: {failed_count} 銘柄（最優秀ルールの表が古いか欠けている）")
+    if failed_symbols:
+        block = "\n".join(f"- {line}" for line in failed_symbols)
+        lines.append("失敗した銘柄:")
+        lines.append(block[:_DISCORD_FIELD_VALUE_MAX])
+    if other_errors:
+        lines.append(f"❌ 銘柄でない失敗: {other_errors} 件（保有の読み込みか外の行の削除）")
     return send_webhook_text("\n".join(lines))

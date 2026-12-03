@@ -13,6 +13,7 @@ from typing import Any
 
 from src.backtest.rule_backtester import run_rule_backtest
 from src.backtest.rules import ALL_RULES
+from src.backtest.walk_forward_report import _FAILED_RESULT_LIMIT, _failed_symbol_lines
 from src.utils.db.rule_results import (
     delete_rule_best,
     delete_rule_best_except,
@@ -104,7 +105,10 @@ def evaluate_all_symbols(
         symbols: 評価対象銘柄リスト（Noneでウォッチリスト全銘柄）
 
     Returns:
-        {"evaluated": int, "effective": int, "skipped": int, "errors": int}
+        {"evaluated": int, "effective": int, "skipped": int, "errors": int,
+         "symbol_errors": int, "other_errors": int, "failed_symbols": list[str]}
+        symbol_errors は評価が例外で落ちた銘柄の数、other_errors は errors のうち銘柄でない失敗の数、
+        failed_symbols は落ちた銘柄の `market/symbol: error`（先頭5件と「ほか N 件」、#2509）。
         skipped は有効ルールなしの銘柄の数、errors は値段の取得の失敗か終値の全欠けか、
         評価（ルール1つの例外と保存を含む）が例外で落ちた銘柄の数に、ウォッチリストから
         外れた銘柄の行の削除の失敗（1回）と保有の読み込みの失敗（1回）を足したもの。
@@ -123,6 +127,7 @@ def evaluate_all_symbols(
     effective = 0
     skipped = 0
     errors = 0
+    failed_rows: list[dict[str, Any]] = []
 
     held_symbols: set[str] | None = None
     try:
@@ -193,6 +198,7 @@ def evaluate_all_symbols(
             # ほかの銘柄の評価は止めない。
             logger.error(f"  [{symbol}] 評価失敗: {exc}", exc_info=True)
             errors += 1
+            failed_rows.append({"market": market, "symbol": symbol, "error": exc})
 
     if symbols is None and target_symbols:
         # 外れた銘柄の行を残すと、16:30 のルールの発注で新規買いが出続ける（#1294）
@@ -213,6 +219,11 @@ def evaluate_all_symbols(
         "effective": effective,
         "skipped": skipped,
         "errors": errors,
+        # どの銘柄の行が前の週のまま残るかを知らせに出す。errors から銘柄の分を除いた残りが
+        # 保有の読み込みと外の行の削除の失敗（#2509、#2495 と同じ形）
+        "symbol_errors": len(failed_rows),
+        "other_errors": errors - len(failed_rows),
+        "failed_symbols": _failed_symbol_lines(failed_rows, _FAILED_RESULT_LIMIT),
     }
     logger.info(
         f"ルール評価完了: 評価={evaluated}  有効={effective}  スキップ={skipped}  失敗={errors}"
