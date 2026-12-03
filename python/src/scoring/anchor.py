@@ -15,6 +15,18 @@ HORIZONS: tuple[int, ...] = (1, 5, 20)
 ANCHOR_HORIZON = 5
 # 1日の騰落率の絶対値がこれ以上なら、分割・併合などの価格の飛びとみなして採点から外す
 SPLIT_JUMP = 0.45
+# score_signals が返す列
+SCORED_COLS: list[str] = [
+    "date",
+    "symbol",
+    "key",
+    "direction",
+    "horizon",
+    "hit",
+    "baseline",
+    "signed_return",
+    "signed_excess_return",
+]
 
 
 def price_frame(raw: pd.DataFrame) -> pd.DataFrame:
@@ -67,6 +79,21 @@ def daily_baseline(fwd: pd.DataFrame, horizon: int) -> pd.DataFrame:
     return flags.groupby("date", as_index=False).mean()
 
 
+def excess_returns(fwd: pd.DataFrame, horizon: int) -> pd.DataFrame:
+    """[date, symbol, excess_return]: 同じ日の全銘柄の平均の騰落を引いた騰落（向きは掛けない）。
+
+    ret が NaN の行と、窓内に価格の飛びがある行（採点から外す行）は平均にも入れない。
+    日ごとの excess_return の平均は 0 になる。fwd は1つの市場の行だけを渡す。
+    """
+    ok = fwd[f"ret_{horizon}"].notna() & ~fwd[f"split_{horizon}"].astype(bool)
+    rows = fwd.loc[ok, ["date", "symbol", f"ret_{horizon}"]]
+    ret = rows[f"ret_{horizon}"]
+    mean = ret.groupby(rows["date"]).transform("mean")
+    return pd.DataFrame(
+        {"date": rows["date"], "symbol": rows["symbol"], "excess_return": ret - mean}
+    ).reset_index(drop=True)
+
+
 def score_signals(
     signals: pd.DataFrame,
     fwd: pd.DataFrame,
@@ -74,16 +101,21 @@ def score_signals(
 ) -> tuple[pd.DataFrame, int]:
     """シグナルを採点する。
 
+    signed_excess_return は、同じ日の全銘柄の平均を引いた騰落に向きを掛けたもの（#2520）。
+    hit・baseline・signed_return（と edge）はこの列に左右されない。
+
     Returns:
-        ([date, symbol, key, direction, horizon, hit, baseline, signed_return],
+        ([date, symbol, key, direction, horizon, hit, baseline, signed_return,
+          signed_excess_return],
          価格の飛びで除外した (シグナル, horizon) の件数)
     """
-    cols = ["date", "symbol", "key", "direction", "horizon", "hit", "baseline", "signed_return"]
+    cols = SCORED_COLS
     sig = signals.loc[signals["direction"] != 0, ["date", "symbol", "key", "direction"]]
     frames: list[pd.DataFrame] = []
     n_excluded = 0
     for h in horizons:
         base = daily_baseline(fwd, h)
+        excess = excess_returns(fwd, h)
         m = sig.merge(
             fwd[["date", "symbol", f"ret_{h}", f"split_{h}"]],
             on=["date", "symbol"],
@@ -92,6 +124,7 @@ def score_signals(
         m = m[m[f"ret_{h}"].notna()]
         n_excluded += int(m[f"split_{h}"].sum())
         m = m[~m[f"split_{h}"]].merge(base, on="date", how="left")
+        m = m.merge(excess, on=["date", "symbol"], how="left")
         ret = m[f"ret_{h}"]
         signed = m["direction"] * ret
         frames.append(
@@ -105,6 +138,7 @@ def score_signals(
                     "hit": signed > 0,
                     "baseline": m["up_rate"].where(m["direction"] > 0, m["down_rate"]),
                     "signed_return": signed,
+                    "signed_excess_return": m["direction"] * m["excess_return"],
                 }
             )
         )

@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS rule_signal_outcomes (
     hit           BOOLEAN,
     baseline      DOUBLE PRECISION,
     signed_return DOUBLE PRECISION,
+    signed_excess_return DOUBLE PRECISION,
     app_version   VARCHAR,
     scored_at     TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (signal_date, market, symbol, horizon)
@@ -76,6 +77,10 @@ CREATE TABLE IF NOT EXISTS rule_best_history (
     # 売りだけの印（#1889）。今ある表は migrations の 0011 でも足す。前の行は FALSE で読む
     "ALTER TABLE rule_best_history"
     " ADD COLUMN IF NOT EXISTS sell_only BOOLEAN NOT NULL DEFAULT FALSE",
+    # 同じ日の銘柄の平均を引いた超過の騰落（#2520）。今ある表は migrations の 0013 でも足す。
+    # 前の行は NULL で、日次の採点し直しが埋める
+    "ALTER TABLE rule_signal_outcomes"
+    " ADD COLUMN IF NOT EXISTS signed_excess_return DOUBLE PRECISION",
 )
 
 
@@ -267,6 +272,7 @@ _OUTCOME_COLS = [
     "hit",
     "baseline",
     "signed_return",
+    "signed_excess_return",
     "app_version",
     "scored_at",
 ]
