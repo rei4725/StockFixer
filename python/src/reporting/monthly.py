@@ -249,6 +249,9 @@ def save_monthly_report_to_file(
     def _drift_row(label: str, val) -> str:
         return f"| {label} | {val} |"
 
+    def _count(val: Optional[int]) -> str:
+        return "N/A" if val is None else str(val)
+
     weekly_lines = ["## 週次 Hit Rate トレンド", ""]
     if drift_result is not None and drift_result.current_week is not None:
         weekly_lines += [
@@ -256,6 +259,8 @@ def save_monthly_report_to_file(
             "|---|---|",
             _drift_row("当週", drift_result.current_week),
             _drift_row("当週 Hit Rate", _pct(drift_result.current_hit_rate)),
+            _drift_row("当週 銘柄数", _count(getattr(drift_result, "current_symbols", None))),
+            _drift_row("当週 サンプル数", _count(getattr(drift_result, "current_samples", None))),
             _drift_row(
                 f"過去 {drift_result.alert_weeks} 週平均 Hit Rate",
                 _pct(drift_result.avg_hit_rate),
