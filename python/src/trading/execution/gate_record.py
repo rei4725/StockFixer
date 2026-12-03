@@ -4,6 +4,7 @@
 results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない。同じ道のやり直しは上書きする）。
 ゲートの判定はそのまま写す。skipped の理由ごとの数 skip_reasons も写す（#1765）。
 8:50 の記録には SL/TP を評価できなかった保有の銘柄と数も写す（#1516）。
+断られた SL/TP の決済と予想の注文の銘柄と数も写し、16:30 は errors に数えた注文の銘柄を写す（#2514）。
 売りの判定に使える予想が無かった保有の銘柄と数も写し、判定をしなかった日は null にする（#1530）。
 16:30 の記録にはシグナルを出せなかった銘柄と、そのうち保有中の銘柄の一覧と数も写す（#1520）。
 その日のルールの判定の対象に入らなかった保有の一覧と数も写す（#1527）。
@@ -108,6 +109,13 @@ def save_order_gate_record(
         unevaluable = list(stats.get("sl_tp_unevaluable_symbols") or [])
         payload["sl_tp_unevaluable_symbols"] = unevaluable
         payload["sl_tp_unevaluable_count"] = len(unevaluable)
+        # 断られた SL/TP の決済と予想の注文の銘柄（#2514）。stats を写すだけ
+        sl_tp_rejected = list(stats.get("sl_tp_rejected_symbols") or [])
+        payload["sl_tp_rejected_symbols"] = sl_tp_rejected
+        payload["sl_tp_rejected_count"] = len(sl_tp_rejected)
+        order_rejected = list(stats.get("order_rejected_symbols") or [])
+        payload["order_rejected_symbols"] = order_rejected
+        payload["order_rejected_count"] = len(order_rejected)
         no_prediction = stats.get("held_without_prediction_symbols")
         payload["held_without_prediction_symbols"] = no_prediction
         payload["held_without_prediction_count"] = (
@@ -162,6 +170,12 @@ class RuleGateRecord:
     skipped: int = 0
     errors: int = 0
     zero_qty_symbols: list[dict[str, Any]] = field(default_factory=list)
+    # errors に数えた注文の銘柄（#2514）。行は symbol・side・kind（rejected か exception）
+    failed_symbols: list[dict[str, Optional[str]]] = field(default_factory=list)
+
+    def add_failed(self, symbol: str, side: Optional[str], kind: str) -> None:
+        """errors に数えた注文を1行足す（#2514）。判定と数には使わない。"""
+        self.failed_symbols.append({"symbol": symbol, "side": side, "kind": kind})
 
     def add_zero_qty(
         self, symbol: str, reason: str, *, price: float, lot: int, sized_qty: int, budget: float
@@ -212,6 +226,7 @@ def save_rule_gate_record(
         dest = Path(get_results_dir()) / "orders" / "rule" / f"{day}.json"
         payload: dict[str, Any] = {"date": day, "written_at": now.isoformat(), **asdict(record)}
         payload["zero_qty_count"] = len(record.zero_qty_symbols)
+        payload["failed_count"] = len(record.failed_symbols)
         rows = [
             {"symbol": u.symbol, "rule": u.rule, "reason": u.reason} for u in unavailable_symbols
         ]
