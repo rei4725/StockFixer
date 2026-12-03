@@ -1,5 +1,6 @@
 """run_rule_accuracy_trend.py（ルールの採点の流れの表の CLI）のテスト（#2367）。"""
 
+import io
 import json
 import sys
 
@@ -115,3 +116,73 @@ def test_cli_summary_csv_output_file(tmp_path, monkeypatch, capsys):
     ]
     assert set(df["window"]) == {"28d"}
     assert float(df.loc[0, "edge"]) == 0.02
+
+
+def _market_section(rule, edge):
+    return {
+        "rules": {rule: {"buy": {"1": _stats(5, edge), "5": _stats(10, edge)}}},
+        "overall": {"buy": {"1": _stats(15, edge), "5": _stats(30, edge)}},
+    }
+
+
+def _write_markets(directory):
+    # jp と us の2つの市場の JSON を、日を分けて同じ置き場に置く
+    for day, market, rule, edge in (
+        ("2026-11-29", "jp", "R-001", 0.1),
+        ("2026-11-30", "us", "R-002", 0.2),
+    ):
+        report = {"market": market, "windows": {"28d": _market_section(rule, edge)}}
+        (directory / f"{day}.json").write_text(json.dumps(report), encoding="utf-8")
+
+
+def _csv(out):
+    return pd.read_csv(io.StringIO(out), dtype=str)
+
+
+def test_cli_market_keeps_only_that_market_rules(tmp_path, monkeypatch, capsys):
+    import run_rule_accuracy_trend as cli
+
+    _write_markets(tmp_path)
+    both = _csv(_run(cli, monkeypatch, capsys, "--dir", str(tmp_path), "--format", "csv"))
+    assert set(both["market"]) == {"jp", "us"}
+
+    for market, rule in (("jp", "R-001"), ("us", "R-002")):
+        args = ["--dir", str(tmp_path), "--market", market, "--format", "csv"]
+        df = _csv(_run(cli, monkeypatch, capsys, *args))
+        assert set(df["market"]) == {market}
+        assert set(df["rule"]) == {rule}
+        assert len(df) == 2
+
+
+def test_cli_market_keeps_only_that_market_summary(tmp_path, monkeypatch, capsys):
+    import run_rule_accuracy_trend as cli
+
+    _write_markets(tmp_path)
+    args = ["--dir", str(tmp_path), "--table", "summary", "--format", "csv"]
+    both = _csv(_run(cli, monkeypatch, capsys, *args))
+    assert set(both["market"]) == {"jp", "us"}
+
+    df = _csv(_run(cli, monkeypatch, capsys, *args, "--market", "us"))
+    assert list(zip(df["date"], df["market"], df["rule"], df["horizon"])) == [
+        ("2026-11-30", "us", "overall", "1"),
+        ("2026-11-30", "us", "overall", "5"),
+    ]
+    assert float(df.loc[0, "edge"]) == 0.2
+
+
+def test_cli_horizon_keeps_only_that_horizon(tmp_path, monkeypatch, capsys):
+    import run_rule_accuracy_trend as cli
+
+    _write_markets(tmp_path)
+    args = ["--dir", str(tmp_path), "--horizon", "5", "--format", "csv"]
+    df = _csv(_run(cli, monkeypatch, capsys, *args))
+    assert list(zip(df["market"], df["rule"], df["horizon"], df["n"])) == [
+        ("jp", "R-001", "5", "10.0"),
+        ("us", "R-002", "5", "10.0"),
+    ]
+
+    args = ["--dir", str(tmp_path), "--table", "summary", "--horizon", "1", "--market", "jp"]
+    df = _csv(_run(cli, monkeypatch, capsys, *args, "--format", "csv"))
+    assert list(zip(df["market"], df["rule"], df["horizon"], df["n"])) == [
+        ("jp", "overall", "1", "15.0"),
+    ]

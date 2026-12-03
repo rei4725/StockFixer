@@ -200,3 +200,60 @@ def test_cli_summary_on_records_shaped_like_11_18_and_11_19(tmp_path, monkeypatc
     assert sum(" | 1 | 5 |" in line for line in lines) == 5
     with capsys.disabled():
         print("\n" + out)
+
+
+def _cli_dir(tmp_path):
+    rule_dir = tmp_path / "rule"
+    rule_dir.mkdir()
+    _write(rule_dir / "2026-11-18.json", _rule("2026-11-18", [_zero("9766"), _zero("3099")]))
+    _write(rule_dir / "2026-11-19.json", _rule("2026-11-19", [_zero("7203", price=2500.0)]))
+    _write(rule_dir / "2026-11-20.json", _rule("2026-11-20", [_zero("5019")]))
+    return rule_dir
+
+
+def _run_cli(monkeypatch, capsys, *args):
+    monkeypatch.setattr(sys, "argv", ["run_rule_zero_qty_trend.py", *args])
+    run_rule_zero_qty_trend.main()
+    return capsys.readouterr().out
+
+
+def test_cli_default_prints_daily_markdown(tmp_path, monkeypatch, capsys):
+    rule_dir = _cli_dir(tmp_path)
+
+    out = _run_cli(monkeypatch, capsys, "--dir", str(rule_dir))
+
+    days = load_zero_qty_days(str(rule_dir))
+    assert out == format_zero_qty_markdown(build_zero_qty_daily(days)) + "\n"
+    lines = out.splitlines()
+    assert lines[0].startswith("| date | symbol | reason |")
+    assert sum(line.startswith("| 2026-11-") for line in lines) == 4
+
+
+def test_cli_tail_and_csv_to_stdout(tmp_path, monkeypatch, capsys):
+    rule_dir = _cli_dir(tmp_path)
+
+    out = _run_cli(monkeypatch, capsys, "--dir", str(rule_dir), "--tail", "2", "--format", "csv")
+
+    days = tail_days(load_zero_qty_days(str(rule_dir)), 2)
+    assert out == format_zero_qty_csv(build_zero_qty_daily(days))
+    lines = out.splitlines()
+    assert lines[0].startswith("date,symbol,reason")
+    assert [line.split(",")[:2] for line in lines[1:]] == [
+        ["2026-11-19", "7203"],
+        ["2026-11-20", "5019"],
+    ]
+
+
+def test_cli_output_writes_file_and_keeps_stdout_empty(tmp_path, monkeypatch, capsys):
+    rule_dir = _cli_dir(tmp_path)
+    dest = tmp_path / "zero_qty.csv"
+
+    args = ["--dir", str(rule_dir), "--tail", "2", "--format", "csv", "--output", str(dest)]
+    out = _run_cli(monkeypatch, capsys, *args)
+
+    assert out == ""
+    days = tail_days(load_zero_qty_days(str(rule_dir)), 2)
+    expected = format_zero_qty_csv(build_zero_qty_daily(days))
+    with open(dest, encoding="utf-8", newline="") as f:
+        assert f.read() == expected
+    assert "2026-11-18" not in expected
