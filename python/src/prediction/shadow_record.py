@@ -36,6 +36,13 @@ _RANK_KEYS = (
     "production_daily_rank_corr",
     "challenger_daily_rank_corr",
     "win_rule",
+    # 順位相関の Newey-West の t と日数（全体と市場ごと、#2519）。判定には使わない
+    "production_daily_rank_corr_t",
+    "production_daily_rank_corr_n_days",
+    "production_daily_rank_corr_by_market",
+    "challenger_daily_rank_corr_t",
+    "challenger_daily_rank_corr_n_days",
+    "challenger_daily_rank_corr_by_market",
 )
 
 
