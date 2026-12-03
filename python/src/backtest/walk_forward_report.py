@@ -46,6 +46,11 @@ _REPORT_METRICS = [
     "short_num_trades",
 ]
 
+# 戻り値（完了の知らせ）と md に載せる失敗の銘柄の件数と、1件のエラーの長さ（#2495）
+_FAILED_RESULT_LIMIT = 5
+_FAILED_MARKDOWN_LIMIT = 30
+_FAILED_ERROR_MAX_CHARS = 150
+
 
 def _numeric_mean(df: pd.DataFrame, columns: list[str]) -> dict[str, Any]:
     available = [c for c in columns if c in df.columns]
@@ -116,7 +121,24 @@ def _build_comparison(current_df: pd.DataFrame, prev_df: Optional[pd.DataFrame])
     return merged
 
 
-def _to_markdown_summary(comparison_df: pd.DataFrame, previous_path: Optional[Path]) -> str:
+def _failed_symbol_lines(rows: list[dict[str, Any]], limit: int) -> list[str]:
+    """失敗した銘柄を `market/symbol: error` の列にする。多いときは先頭 limit 件と残りの件数（#2495）"""
+    lines: list[str] = []
+    for r in rows:
+        if r.get("error") is None:
+            continue
+        error = " ".join(str(r["error"]).split())[:_FAILED_ERROR_MAX_CHARS]
+        lines.append(f"{r.get('market')}/{r.get('symbol')}: {error}")
+    if len(lines) > limit:
+        return lines[:limit] + [f"ほか {len(lines) - limit} 件"]
+    return lines
+
+
+def _to_markdown_summary(
+    comparison_df: pd.DataFrame,
+    previous_path: Optional[Path],
+    failed_symbols: Optional[list[str]] = None,
+) -> str:
     lines: list[str] = []
     lines.append("# Walk-Forward 比較レポート")
     lines.append("")
@@ -124,6 +146,12 @@ def _to_markdown_summary(comparison_df: pd.DataFrame, previous_path: Optional[Pa
     lines.append(f"- symbols: {len(comparison_df)}")
     lines.append(f"- previous_snapshot: {previous_path.name if previous_path else 'none'}")
     lines.append("")
+
+    if failed_symbols:
+        lines.append("## 失敗した銘柄")
+        lines.append("")
+        lines.extend(f"- {line}" for line in failed_symbols)
+        lines.append("")
 
     if comparison_df.empty:
         lines.append("データがありません。")
@@ -302,6 +330,7 @@ def run_walk_forward_comparison_report(
         if (str(r.get("market")), str(r.get("symbol"))) in target_keys
     ]
     finished = done_keys(rows)
+    resumed = len(rows)
     failed = sum(1 for r in rows if r.get("error") is not None)
     if rows:
         logger.info(f"[WF] 途中のファイルから続ける: {progress_path.name} 済み={len(rows)}")
@@ -384,7 +413,9 @@ def run_walk_forward_comparison_report(
     comparison_path = report_dir / f"wf_comparison_{ts}.csv"
     comparison_df.to_csv(comparison_path, index=False, encoding="utf-8-sig")
 
-    markdown = _to_markdown_summary(comparison_df, previous_path)
+    markdown = _to_markdown_summary(
+        comparison_df, previous_path, _failed_symbol_lines(rows, _FAILED_MARKDOWN_LIMIT)
+    )
     markdown_path = report_dir / f"wf_comparison_{ts}.md"
     markdown_path.write_text(markdown, encoding="utf-8")
     # 全部済んだ週の途中のファイルは消す。wf_summary が済んだ記録になる（#1931）
@@ -401,6 +432,9 @@ def run_walk_forward_comparison_report(
         "success": int(success),
         "failed": int(failed),
         "total": int(len(targets)),
+        # 同じ週の消えた回から引き継いだ銘柄の数と、失敗した銘柄（#2495）
+        "resumed": int(resumed),
+        "failed_symbols": _failed_symbol_lines(rows, _FAILED_RESULT_LIMIT),
     }
 
     logger.info(

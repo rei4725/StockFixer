@@ -2,24 +2,11 @@
 watchlist BC の型定義。
 
 ウォッチリスト管理・バッチ実行で使用するドメイン型。
+共有型は正本の src.domain.types から再公開する（写しを持たない）。
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from src.domain.types import BatchFailure, BatchResult
+from src.domain.types import BatchFailure, BatchResult, SymbolTask
 
 __all__ = ["SymbolTask", "BatchFailure", "BatchResult"]
-
-
-@dataclass
-class SymbolTask:
-    """バッチ処理の単位タスク（market + symbol + horizon）。
-
-    batch_runner.load_target_symbols() / run_parallel() で使用する。
-    """
-
-    market: str
-    symbol: str
-    horizon: int = 1
