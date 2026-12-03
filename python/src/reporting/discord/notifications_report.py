@@ -288,7 +288,9 @@ def _training_row_line(row: dict) -> str:
 
 
 def send_weekly_training_completion(
-    models: list, training_rows: Optional[list[dict]] = None
+    models: list,
+    training_rows: Optional[list[dict]] = None,
+    retrain_skipped: bool = False,
 ) -> bool:
     """
     週次モデル学習完了通知を Discord Webhook に送信する。
@@ -298,6 +300,8 @@ def send_weekly_training_completion(
         training_rows: results/unified_training の各モデルの最後の行（#2435）。
             渡されたときはモデルごとに1行、学習の確かめの数の欄を足す。
             None・空なら欄は足さない
+        retrain_skipped: challenger の学び直しを飛ばした週なら True（#2477）。
+            飛ばしたことが分かる欄を足す
 
     Returns:
         成功時 True、失敗時 False
@@ -308,6 +312,14 @@ def send_weekly_training_completion(
         {"name": "📦 学習モデル数", "value": f"{len(models):,} 件", "inline": True},
         {"name": "🏷 学習済みモデル", "value": models_str, "inline": False},
     ]
+    if retrain_skipped:
+        fields.append(
+            {
+                "name": "⏭ 学び直し",
+                "value": "challenger の学び直しを飛ばした（入れ替えで窓が空。続けて1週まで）",
+                "inline": False,
+            }
+        )
     if training_rows:
         fields.append(
             {
