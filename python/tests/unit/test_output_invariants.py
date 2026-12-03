@@ -259,10 +259,10 @@ class TestRegressionInvariants(unittest.TestCase):
         # B-3 がちょうど 1 件だけ（二重発火しない）
         self.assertEqual(report.violation_ids.count("B-3"), 1)
 
-        # 残った B-3 は絶対条件のもの（分散ゼロ）
+        # 残った B-3 は絶対条件のもの（定数の線より小さい）
         b3_violations = [v for v in report.violations if v.violation_id == "B-3"]
         self.assertEqual(len(b3_violations), 1)
-        self.assertIn("分散ゼロ", b3_violations[0].description)
+        self.assertIn("ほぼ同一", b3_violations[0].description)
 
 
 class TestPreloadModelsReturnValue(unittest.TestCase):
