@@ -38,6 +38,9 @@ from src.utils.sector_constraints import get_symbol_sector
 
 logger = get_logger(__name__)
 
+# 例外で落ちた注文の向き。シグナルの値から決める（#2514）
+_SIGNAL_SIDES = {1: "BUY", -1: "SELL"}
+
 
 def _str_or_none(value: Any) -> str | None:
     """判定の理由を記録に写す。文字列でない値（未設定など）は None にする。"""
@@ -323,6 +326,7 @@ def execute_rule_paper_trades(
                 if _is_rejected(result):
                     logger.error("  %s BUY 注文が断られた: %s", symbol, result)
                     errors += 1
+                    record.add_failed(str(symbol), "BUY", "rejected")
                     continue
                 buy_orders += 1
                 buy_orders_this_run += 1
@@ -348,6 +352,7 @@ def execute_rule_paper_trades(
                 if _is_rejected(result):
                     logger.error("  %s SELL 注文が断られた: %s", symbol, result)
                     errors += 1
+                    record.add_failed(str(symbol), "SELL", "rejected")
                     continue
                 sell_orders += 1
                 logger.info(f"  SELL 注文: {symbol}  {qty}株  現在値={price:.0f}円")
@@ -367,6 +372,7 @@ def execute_rule_paper_trades(
             # ほかの銘柄の注文は止めない。
             logger.error(f"  {symbol} 注文失敗: {exc}", exc_info=True)
             errors += 1
+            record.add_failed(str(symbol), _SIGNAL_SIDES.get(signal), "exception")
 
     _log_pending_skips("ルールの売りシグナル", pending_skipped)
     logger.info(
