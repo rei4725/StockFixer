@@ -28,6 +28,12 @@ from src.trading.brokers.paper.bar_timing import parse_predicted_date as _parse_
 from src.trading.brokers.paper.fill import apply_fill
 from src.trading.brokers.paper.fill import claim_pending as _claim_pending
 from src.trading.brokers.paper.fill import limit_fill_price, record_trade_diff
+from src.trading.brokers.paper.order_queries import (
+    read_pending_buy_symbols,
+    read_realized_pnl,
+    read_rule_buy_symbols_placed,
+    read_today_orders,
+)
 from src.trading.brokers.paper.pending_short import read_pending_shorts
 from src.trading.brokers.paper.position_rows import long_position_row, short_position_row
 from src.trading.brokers.paper.short_registration import (
@@ -441,11 +447,7 @@ class PaperBroker(BrokerBase):
     def get_pending_buy_symbols(self) -> set[str]:
         """約定待ちの BUY がある銘柄コードを返す（get_positions は約定前の買いを含まない、#1137）"""
         with _db_connection() as con:
-            rows = con.execute(
-                "SELECT DISTINCT symbol FROM paper_orders WHERE status='pending' AND side=%s",
-                [int(OrderSide.BUY)],
-            ).fetchall()
-        return {str(sym).replace(".T", "") for (sym,) in rows}
+            return read_pending_buy_symbols(con)
 
     def get_rule_buy_symbols_placed_today(self) -> set[str]:
         """今日の 16:30 のルールの回が出した約定待ちの BUY の銘柄コードを返す（#1660）
@@ -454,17 +456,7 @@ class PaperBroker(BrokerBase):
         8:50 の道の注文（predicted_at を持つ・引けの前）と前の日より前の残りは入らない。
         """
         with _db_connection() as con:
-            rows = con.execute(
-                "SELECT symbol, created_at FROM paper_orders "
-                "WHERE status='pending' AND side=%s AND predicted_at IS NULL",
-                [int(OrderSide.BUY)],
-            ).fetchall()
-        today = _today_jst()
-        return {
-            str(sym).replace(".T", "")
-            for (sym, created_at) in rows
-            if _created_after_bar_close(created_at, today)
-        }
+            return read_rule_buy_symbols_placed(con, _today_jst(), _created_after_bar_close)
 
     def get_pnl_summary(self) -> dict[str, Any]:
         """
@@ -482,21 +474,7 @@ class PaperBroker(BrokerBase):
             }
         """
         with _db_connection() as con:
-            row = con.execute(
-                "SELECT SUM(realized_pnl), COUNT(*), MIN(filled_at) "
-                "FROM paper_orders WHERE status='filled' AND side IN (%s, %s) "
-                "AND realized_pnl IS NOT NULL",
-                [int(OrderSide.SELL), int(OrderSide.SHORT_COVER)],
-            ).fetchone()
-        # SUM/COUNT クエリは必ず 1 行を返すが fetchone() の型は Optional なので明示ガード
-        if row is None:
-            realized_pnl = 0.0
-            trade_count = 0
-            started_at = None
-        else:
-            realized_pnl = float(row[0] or 0.0)
-            trade_count = int(row[1] or 0)
-            started_at = str(row[2]) if row[2] else None
+            realized_pnl, trade_count, started_at = read_realized_pnl(con)
 
         # 含み損益（現在ポジションから計算）
         # 評価できない（NaN の）保有は WARNING を出して飛ばす（#1162）
@@ -535,20 +513,4 @@ class PaperBroker(BrokerBase):
     def get_orders(self) -> list[dict[str, Any]]:
         """当日の注文一覧を返す"""
         with _db_connection() as con:
-            rows = con.execute("""
-                SELECT order_id, symbol, side, qty, price, status
-                FROM paper_orders
-                WHERE DATE(created_at) = CURRENT_DATE
-                ORDER BY created_at DESC
-                """).fetchall()
-        return [
-            {
-                "order_id": oid,
-                "symbol": sym,
-                "side": side,
-                "qty": qty,
-                "price": prc,
-                "status": st,
-            }
-            for oid, sym, side, qty, prc, st in rows
-        ]
+            return read_today_orders(con)
