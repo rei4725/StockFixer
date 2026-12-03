@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 _BASELINE_MODEL = "production"
 _BASELINE_HORIZON = "1"
 _BASELINE_WINDOW = "four_week"
+# Discord の embed の欄の値の長さの上限
+_DISCORD_FIELD_VALUE_MAX = 1024
 
 
 def _ratio(value: Any) -> Optional[float]:
@@ -362,6 +364,21 @@ def send_walk_forward_report_completion(result: dict) -> bool:
             "inline": False,
         },
     ]
+    # 引き継いだ数と失敗した銘柄は、あるときだけ足す。キーの無い古い辞書は今の欄のまま（#2495）
+    resumed = result.get("resumed") or 0
+    if resumed > 0:
+        fields.append(
+            {"name": "♻️ 前の回から引き継いだ", "value": f"{resumed:,} 銘柄", "inline": True}
+        )
+    failed_symbols = result.get("failed_symbols") or []
+    if failed_symbols:
+        fields.append(
+            {
+                "name": "❌ 失敗した銘柄",
+                "value": "\n".join(failed_symbols)[:_DISCORD_FIELD_VALUE_MAX],
+                "inline": False,
+            }
+        )
     ok = send_status_fields(spec, fields)
 
     if markdown_path:

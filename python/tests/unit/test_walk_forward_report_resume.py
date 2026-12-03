@@ -94,6 +94,9 @@ def test_resumed_run_skips_done_symbols_and_writes_all_rows(report_dir):
     assert result["success"] == 4
     assert result["failed"] == 0
     assert result["total"] == 4
+    # 途中のファイルから引き継いだのは AAA・BBB の2銘柄（#2495）
+    assert result["resumed"] == 2
+    assert result["failed_symbols"] == []
     # 全部済んだら途中のファイルは消す
     assert not (report_dir / "wf_partial_2026-W46.jsonl").exists()
 
@@ -102,9 +105,11 @@ def test_partial_file_of_another_week_is_not_used(report_dir):
     called, _ = _run(report_dir, "2026-W45", kill_at="CCC")
     assert called == ["AAA", "BBB"]
 
-    called, _ = _run(report_dir, "2026-W46")
+    called, result = _run(report_dir, "2026-W46")
 
     assert called == ["AAA", "BBB", "CCC", "DDD"]
+    # 別の週の途中のファイルは使わないので、引き継ぎは0（#2495）
+    assert result["resumed"] == 0
     df = pd.read_csv(next(report_dir.glob("wf_summary_*.csv")))
     assert df["symbol"].tolist() == _SYMBOLS
     assert not (report_dir / "wf_partial_2026-W45.jsonl").exists()
