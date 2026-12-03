@@ -4,6 +4,7 @@ weekly.py の行数の上限（600 行）を超えないよう、run_weekly_rule
 """
 
 from datetime import date
+from typing import Any
 
 import pandas as pd
 
@@ -27,7 +28,7 @@ def rule_evaluation_window(
     return window_start.strftime("%Y-%m-%d"), window_end.strftime("%Y-%m-%d")
 
 
-def finish_rule_evaluation(summary: dict[str, int], market: str) -> None:
+def finish_rule_evaluation(summary: dict[str, Any], market: str) -> None:
     """評価の結果を Discord へ知らせ、評価の失敗があればジョブを失敗にする（#1087）。
 
     失敗した銘柄は rule_best_by_symbol が前の週の行のまま（または行が無いまま）
@@ -38,6 +39,8 @@ def finish_rule_evaluation(summary: dict[str, int], market: str) -> None:
     補完が1回走り、知らせが1通増える。
     評価が0銘柄の回（ウォッチリストに市場が無い・空）も、何も評価していないのに
     成功に見えないよう同じく失敗にする（#1588）。
+    知らせには落ちた銘柄の名前と銘柄でない失敗の数を分けて渡す（#2509）。失敗の判定は
+    今までどおり両方を足した errors で行う。
     """
     errors = summary.get("errors", 0)
     try:
@@ -49,6 +52,9 @@ def finish_rule_evaluation(summary: dict[str, int], market: str) -> None:
             skipped=summary["skipped"],
             market=market,
             errors=errors,
+            symbol_errors=summary.get("symbol_errors"),
+            other_errors=summary.get("other_errors"),
+            failed_symbols=summary.get("failed_symbols"),
         )
     except Exception as e:
         logger.error("ルール評価通知失敗: %s", e, exc_info=True)
