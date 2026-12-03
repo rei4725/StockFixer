@@ -21,7 +21,14 @@ import numpy as np
 import pandas as pd
 
 from src.scoring import db
-from src.scoring.anchor import ANCHOR_HORIZON, HORIZONS, forward_returns, price_frame, score_signals
+from src.scoring.anchor import (
+    ANCHOR_HORIZON,
+    HORIZONS,
+    SCORED_COLS,
+    forward_returns,
+    price_frame,
+    score_signals,
+)
 from src.scoring.predicted_at import base_day as _base_day
 from src.scoring.predicted_at import day_key as _day
 from src.scoring.predicted_at import parse_predicted_at as _parse_predicted_at
@@ -162,8 +169,7 @@ def _rule_signal_frame(raw: pd.DataFrame, as_of: date) -> pd.DataFrame:
 
 def _score(signals: pd.DataFrame, fwd: pd.DataFrame) -> tuple[pd.DataFrame, int]:
     if signals.empty:
-        cols = ["date", "symbol", "key", "direction", "horizon", "hit", "baseline", "signed_return"]
-        return pd.DataFrame(columns=cols), 0
+        return pd.DataFrame(columns=SCORED_COLS), 0
     return score_signals(signals[_SIG_COLS], fwd, HORIZONS)
 
 
@@ -306,6 +312,7 @@ def _outcome_rows(rule_scored: pd.DataFrame, signals: pd.DataFrame, market: str)
         "hit",
         "baseline",
         "signed_return",
+        "signed_excess_return",
         "app_version",
         "scored_at",
     ]
@@ -324,6 +331,7 @@ def _outcome_rows(rule_scored: pd.DataFrame, signals: pd.DataFrame, market: str)
             "hit": m["hit"].astype(bool),
             "baseline": m["baseline"],
             "signed_return": m["signed_return"],
+            "signed_excess_return": m["signed_excess_return"],
             "app_version": m["app_version"].astype(object).where(m["app_version"].notna(), None),
             "scored_at": now_utc().replace(tzinfo=None),
         }

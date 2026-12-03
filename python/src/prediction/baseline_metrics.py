@@ -72,24 +72,51 @@ def _day_col(rows: pd.DataFrame) -> Optional[str]:
     return next((c for c in ("date", "predicted_at") if c in rows.columns), None)
 
 
+def _daily_rank_corr_items(
+    pred: pd.Series, actual: pd.Series, rows: pd.DataFrame, valid: pd.Series
+) -> list[tuple[str, float]]:
+    """数えられる日ごとの (日の鍵, 銘柄の間の Spearman) を日の鍵の順で返す。
+
+    銘柄が2つより少ない日と、その日の予想か実際が定数の日（予想は標準偏差が
+    CONSTANT_PREDICTION_STD より小さい日、#1967）は数えない。日の列が無ければ空。
+    """
+    day_col = _day_col(rows)
+    if day_col is None:
+        return []
+    days = rows[day_col][valid].to_numpy()
+    items = []
+    for day, idx in pred.groupby(days).groups.items():
+        corr = _spearman(pred.loc[idx], actual.loc[idx])
+        if corr is not None:
+            items.append((str(day), corr))
+    return items
+
+
 def _daily_rank_corr(
     pred: pd.Series, actual: pd.Series, rows: pd.DataFrame, valid: pd.Series
 ) -> Optional[float]:
     """日ごとの銘柄の間の Spearman の平均を返す（#1796）。
 
-    日の水準の差を銘柄の並べの腕と取り違えないため。銘柄が2つより少ない日と、その日の予想か
-    実際が定数の日（予想は標準偏差が CONSTANT_PREDICTION_STD より小さい日、#1967）は数えない。日の列が無いか、数えられる日が無ければ None。
+    日の水準の差を銘柄の並べの腕と取り違えないため。数えない日は _daily_rank_corr_items と同じ。
+    日の列が無いか、数えられる日が無ければ None。
     """
-    day_col = _day_col(rows)
-    if day_col is None:
-        return None
-    days = rows[day_col][valid].to_numpy()
-    corrs = []
-    for _, idx in pred.groupby(days).groups.items():
-        corr = _spearman(pred.loc[idx], actual.loc[idx])
-        if corr is not None:
-            corrs.append(corr)
+    corrs = [corr for _, corr in _daily_rank_corr_items(pred, actual, rows, valid)]
     return float(sum(corrs) / len(corrs)) if corrs else None
+
+
+def daily_rank_corr_items(rows: pd.DataFrame) -> list[tuple[str, float]]:
+    """行から、数えられる日ごとの (日の鍵, 銘柄の間の Spearman) を返す（#2519）。
+
+    平均は baseline_metrics の daily_rank_corr と同じ値になる。列が無い・行が無いときは空。
+    """
+    if rows is None or rows.empty:
+        return []
+    if "predicted_ratio" not in rows.columns or "actual_ratio" not in rows.columns:
+        return []
+    pred = pd.to_numeric(rows["predicted_ratio"], errors="coerce")
+    actual = pd.to_numeric(rows["actual_ratio"], errors="coerce")
+    valid = pred.notna() & actual.notna()
+    return _daily_rank_corr_items(pred[valid], actual[valid], rows, valid)
 
 
 def _prediction_std(pred: pd.Series, rows: pd.DataFrame, valid: pd.Series) -> Optional[float]:

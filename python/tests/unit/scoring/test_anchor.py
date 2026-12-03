@@ -5,6 +5,7 @@ import pandas as pd
 
 from src.scoring.anchor import (
     daily_baseline,
+    excess_returns,
     forward_returns,
     price_frame,
     score_signals,
@@ -175,3 +176,49 @@ def test_jump_on_signal_bar_itself_is_not_excluded() -> None:
     scored, n_excl = score_signals(sig, fwd, horizons=(2,))
     assert n_excl == 0
     assert len(scored) == 1
+
+
+def test_excess_return_daily_mean_is_zero() -> None:
+    """同じ日の全銘柄の超過の騰落（向きを掛ける前）の平均は 0 になる（#2520）。"""
+    d1, d2 = "2026-01-05", "2026-01-06"
+    fwd = _fwd(
+        [
+            ("A", d1, 0.10),
+            ("B", d1, 0.02),
+            ("C", d1, -0.03),
+            ("D", d1, 0.05),
+            ("A", d2, -0.04),
+            ("B", d2, -0.01),
+            ("C", d2, 0.07),
+        ]
+    )
+    ex = excess_returns(fwd, 5)
+    assert len(ex) == 7
+    means = ex.groupby("date")["excess_return"].mean()
+    assert np.allclose(means.to_numpy(), 0.0, atol=1e-12)
+    a1 = ex[(ex["symbol"] == "A") & (ex["date"] == pd.Timestamp(d1).date())]
+    assert abs(a1["excess_return"].iloc[0] - (0.10 - 0.035)) < 1e-12
+
+
+def test_signed_excess_return_multiplies_direction() -> None:
+    d = "2026-01-05"
+    fwd = _fwd([("A", d, 0.10), ("B", d, 0.02), ("C", d, -0.03), ("D", d, 0.05)])
+    sig = _sig([(d, "A", "k", 1), (d, "C", "k", -1)])
+    scored, _ = score_signals(sig, fwd, horizons=(5,))
+    scored = scored.sort_values("symbol").reset_index(drop=True)
+    assert abs(scored["signed_excess_return"].iloc[0] - 0.065) < 1e-12
+    assert abs(scored["signed_excess_return"].iloc[1] - 0.065) < 1e-12
+    # 今の列は変わらない
+    assert scored["hit"].tolist() == [True, True]
+    assert scored["baseline"].tolist() == [0.75, 0.25]
+    assert np.allclose(scored["signed_return"].to_numpy(), [0.10, 0.03])
+
+
+def test_excess_return_mean_skips_split_rows() -> None:
+    """価格の飛びの行は平均に入れない（採点からも外れる行のため）。"""
+    d = "2026-01-05"
+    fwd = _fwd([("A", d, 0.10), ("B", d, 0.02), ("C", d, 1.00)])
+    fwd.loc[fwd["symbol"] == "C", "split_5"] = True
+    ex = excess_returns(fwd, 5)
+    assert ex["symbol"].tolist() == ["A", "B"]
+    assert np.allclose(ex["excess_return"].to_numpy(), [0.04, -0.04])
