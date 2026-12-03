@@ -7,6 +7,7 @@
 
 from typing import Sequence
 
+from src.orchestration.jobs.challenger_direction_record import write_challenger_direction_record
 from src.orchestration.jobs.common import _handle_stage_error, _notify_stage_failure
 from src.orchestration.jobs.prediction_errors import notify_prediction_errors
 from src.orchestration.types import PipelineStage
@@ -38,6 +39,7 @@ def run_challenger_shadow_stage() -> None:
             )
             logger.info("%s完了: %d 銘柄", _STAGE, len(challenger_rows))
             _log_same_direction(challenger_rows)
+            write_challenger_direction_record(challenger_rows)
         elif errors or available_unified_challengers():
             logger.warning("%s: Challenger モデルは在るが予想が0件だった", _STAGE)
         else:
