@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.logger import get_logger
 
@@ -83,11 +84,11 @@ def save_weekly_shadow_record(
     """記録を ISO 週の名前の JSON に書き、ファイルのパスを返す。"""
     now = now or datetime.now(timezone.utc)
     dest = weekly_shadow_record_path(now, results_dir)
-    dest.parent.mkdir(parents=True, exist_ok=True)
 
     year, week, _ = now.isocalendar()
     payload = {"week": f"{year}-W{week:02d}", "written_at": now.isoformat(), **record}
-    dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    # 書く途中で落ちても半端なファイルを残さない（#2489）
+    write_json_atomic(dest, payload)
 
     logger.info("影の比べの記録を保存: %s", dest)
     return str(dest)
