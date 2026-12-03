@@ -5,6 +5,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 ゲートの判定はそのまま写す。skipped の理由ごとの数 skip_reasons も写す（#1765）。
 8:50 の記録には SL/TP を評価できなかった保有の銘柄と数も写す（#1516）。
 断られた SL/TP の決済と予想の注文の銘柄と数も写し、16:30 は errors に数えた注文の銘柄を写す（#2514）。
+8:50 の記録には例外で落ちた SL/TP と予想の注文の銘柄も step つきで写す（#2526）。
 売りの判定に使える予想が無かった保有の銘柄と数も写し、判定をしなかった日は null にする（#1530）。
 16:30 の記録にはシグナルを出せなかった銘柄と、そのうち保有中の銘柄の一覧と数も写す（#1520）。
 その日のルールの判定の対象に入らなかった保有の一覧と数も写す（#1527）。
@@ -116,6 +117,10 @@ def save_order_gate_record(
         order_rejected = list(stats.get("order_rejected_symbols") or [])
         payload["order_rejected_symbols"] = order_rejected
         payload["order_rejected_count"] = len(order_rejected)
+        # 例外で落ちた SL/TP と予想の注文の銘柄を step つきで（#2526）。stats を写すだけ
+        exceptions = [dict(row) for row in stats.get("order_exception_symbols") or []]
+        payload["order_exception_symbols"] = exceptions
+        payload["order_exception_count"] = len(exceptions)
         no_prediction = stats.get("held_without_prediction_symbols")
         payload["held_without_prediction_symbols"] = no_prediction
         payload["held_without_prediction_count"] = (
