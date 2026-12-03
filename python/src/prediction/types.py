@@ -69,15 +69,6 @@ class FeatureLoadResult:
 
 
 @dataclass
-class MarketPredictionSnapshot:
-    """Discord などの表示用にまとめた市場別予測スナップショット。"""
-
-    market: str
-    top_results: list[PredictionResult] = field(default_factory=list)
-    worst_results: list[PredictionResult] = field(default_factory=list)
-
-
-@dataclass
 class EnsembleOutcome:
     """統合モデルのアンサンブルの芯（ensemble_diff_ratio）の結果。
 
