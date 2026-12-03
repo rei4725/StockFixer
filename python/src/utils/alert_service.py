@@ -13,10 +13,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, field
-from enum import Enum
-
 # ドリフトの知らせの決めは alert_drift_notice に置き、今までの import と差し替えのため同じ名前で再公開する
 from src.utils.alert_drift_notice import (  # noqa: F401
     _DRIFT_NOTICE_NAMES,
@@ -26,6 +22,8 @@ from src.utils.alert_drift_notice import (  # noqa: F401
     _parse_fields,
     decide_drift_notice,
 )
+from src.utils.alert_prediction_output import check_prediction_output_rule
+from src.utils.alert_types import AlertDispatch, AlertResult, NotifierFn
 from src.utils.logger import get_logger
 from src.utils.scheduler_failure_count import (
     _DAILY_PIPELINE_JOB_ID,
@@ -35,8 +33,6 @@ from src.utils.scheduler_failure_count import (
 
 logger = get_logger(__name__)
 
-NotifierFn = Callable[[str, str, int], bool]
-
 # ---------------------------------------------------------------------------
 # 閾値定数
 # ---------------------------------------------------------------------------
@@ -44,7 +40,6 @@ NotifierFn = Callable[[str, str, int], bool]
 PIPELINE_FAIL_THRESHOLD = 2  # 連続失敗回数
 LOSS_LIMIT_THRESHOLD = 3  # 連続損失上限発動日数
 HEALTH_DEGRADED_THRESHOLD = 2  # 連続 degraded 確認回数
-PREDICTION_OUTPUT_THRESHOLD = 1  # 予測出力 invariant はストリークを使わず即発報
 
 # ---------------------------------------------------------------------------
 # system_config キー（ストリーク永続化）
@@ -55,48 +50,6 @@ _KEY_DRIFT_WARN_STREAK = "alert.drift_warn_streak"
 _KEY_DRIFT_STATS = "alert.drift_warn_streak.stats"  # 割合|閾値超過の数|判定した数
 _KEY_DRIFT_NOTIFIED = "alert.drift_warn_streak.notified"  # 前の知らせの連続回数|割合
 _KEY_HEALTH_DEGRADED_STREAK = "alert.health_degraded_streak"
-
-
-# ---------------------------------------------------------------------------
-# データクラス
-# ---------------------------------------------------------------------------
-
-
-class AlertDispatch(Enum):
-    """run_conditional_notification の結果。真になるのは SENT だけ（#1609）。"""
-
-    SENT = "sent"
-    NOT_SENT = "not_sent"
-    FAILED = "failed"
-
-    def __bool__(self) -> bool:
-        return self is AlertDispatch.SENT
-
-
-@dataclass
-class AlertResult:
-    """1 つのアラートルール評価結果。"""
-
-    rule_id: str
-    name: str
-    triggered: bool
-    consecutive_count: int
-    threshold: int
-    details: dict = field(default_factory=dict)
-
-    def as_discord_lines(self) -> list[str]:
-        status = "🚨 **アラート**" if self.triggered else "✅ 正常"
-        lines = [
-            f"{status} [{self.rule_id}] {self.name}",
-            f"  連続回数: {self.consecutive_count} / 閾値: {self.threshold}",
-        ]
-        for violation in self.details.get("violations", []):
-            lines.append(
-                f"  - [{violation.get('id')}] {violation.get('description')} "
-                f"(実測 {violation.get('observed')} / 閾値 {violation.get('threshold')})"
-            )
-        lines.extend(self.details.get("notes", []))
-        return lines
 
 
 # ---------------------------------------------------------------------------
@@ -400,74 +353,9 @@ def check_health_degraded_rule() -> AlertResult:
 
 
 # ---------------------------------------------------------------------------
-# ルール 5: 予測出力の健全性（出力 invariant）
-# ---------------------------------------------------------------------------
-
-
-def check_prediction_output_rule(
-    violation_ids: list[str] | None,
-    details: dict | None = None,
-) -> AlertResult:
-    """予測出力の不変条件違反を評価する。
-
-    判定ロジック本体は src/prediction/output_invariants.py にある。本モジュールは
-    src.utils 層にあり src.prediction を import できない（.importlinter Contract 1）
-    ため、プリミティブのみを受け取る。
-
-    Args:
-        violation_ids: 違反 ID のリスト。None は「評価が実行されなかった」を意味し、
-            違反として扱う。空リストは「評価した結果、違反なし」を意味する。
-        details: 評価の内訳（銘柄数・中央値など）
-
-    Returns:
-        AlertResult（rule_id="NF-303-5"）
-    """
-    payload = dict(details or {})
-
-    if violation_ids is None:
-        payload["violation_ids"] = ["A-0"]
-        payload["note"] = "出力 invariant の評価が実行されなかった"
-        # as_discord_lines() は details["violations"] しか描画しない。ここを
-        # 空のままにすると、A-0 発報時に Discord 本文へ理由が一切出ず、運用者は
-        # 「連続回数: 1 / 閾値: 1」しか受け取れない（I-3 対策）。
-        payload["violations"] = [
-            {
-                "id": "A-0",
-                "description": (
-                    "出力 invariant の評価が実行されなかった"
-                    "（[2.1/5] 出力 invariant 評価ステージで例外が発生した可能性がある。"
-                    "ログを確認すること）"
-                ),
-                "observed": 0.0,
-                "threshold": 1.0,
-            }
-        ]
-        logger.warning("予測出力チェック: 評価が実行されていない（違反として扱う）")
-        return AlertResult(
-            rule_id="NF-303-5",
-            name="予測出力の健全性",
-            triggered=True,
-            consecutive_count=1,
-            threshold=PREDICTION_OUTPUT_THRESHOLD,
-            details=payload,
-        )
-
-    payload["violation_ids"] = list(violation_ids)
-    count = len(violation_ids)
-    triggered = count >= PREDICTION_OUTPUT_THRESHOLD
-    logger.info("予測出力チェック: violations=%d triggered=%s", count, triggered)
-    return AlertResult(
-        rule_id="NF-303-5",
-        name="予測出力の健全性",
-        triggered=triggered,
-        consecutive_count=count,
-        threshold=PREDICTION_OUTPUT_THRESHOLD,
-        details=payload,
-    )
-
-
-# ---------------------------------------------------------------------------
 # アラート条件の一括評価
+# ルール 5（予測出力の健全性）は alert_prediction_output にあり、この名前空間の名前で呼ぶ
+# （src.utils.alert_service.check_prediction_output_rule の差し替えが効くようにする）
 # ---------------------------------------------------------------------------
 
 

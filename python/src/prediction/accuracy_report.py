@@ -36,6 +36,7 @@ from src.prediction.challenger_window import (
     _rows_after,
     filter_current_challenger,
 )
+from src.prediction.rank_corr_tstat import daily_rank_corr_tstat
 from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import ensure_dir, get_results_dir
 from src.utils.japan_time import isoformat_utc, now_jst
@@ -121,6 +122,25 @@ def _four_week_summary(rows: pd.DataFrame) -> dict:
         }
     )
     return summary
+
+
+def four_week_rank_corr_tstat(window_rows: pd.DataFrame, horizon: int) -> dict:
+    """4週の窓の日ごとの順位相関の Newey-West の t と日数を、全体と市場ごとに返す（#2519）。
+
+    日は four_week の daily_rank_corr と同じ市場と取引日の束。ラグは horizon - 1。
+    four_week の欄の形は変えず、モデル・ホライズンの欄の daily_rank_corr_tstat に置く。
+    """
+    window = _with_abs_error(window_rows)
+    by_market = {
+        str(market): daily_rank_corr_tstat(group, horizon)
+        for market, group in window.groupby(window["market"], sort=True)
+    }
+    return {
+        "window": "four_week",
+        "lag": max(0, horizon - 1),
+        **daily_rank_corr_tstat(window, horizon),
+        "by_market": by_market,
+    }
 
 
 def _breakdown(rows: pd.DataFrame, keys: pd.Series) -> dict:
@@ -419,6 +439,8 @@ def prepare_daily_accuracy_report(
             section = build_horizon_report(today_rows, window_rows, None)
             if model in (CHALLENGER_LABEL, PRODUCTION_LABEL):
                 section["version_since"] = version_since
+                # 順位相関の平均が偶然のぶれかを見る t。並べるだけで判定には使わない（#2519）
+                section["daily_rank_corr_tstat"] = four_week_rank_corr_tstat(window_rows, horizon)
             sections[model][str(horizon)] = section
             today_by_key[(model, str(horizon))] = today_rows
 

@@ -37,6 +37,11 @@ from src.prediction.challenger_window import (
 )
 from src.prediction.constant_prediction import is_constant_prediction
 from src.prediction.db import load_prediction_accuracy
+from src.prediction.rank_corr_tstat import (
+    DAILY_RANK_CORR_N_DAYS_KEY,
+    DAILY_RANK_CORR_T_KEY,
+    daily_rank_corr_tstat,
+)
 from src.utils.db.experiment import generate_run_id, save_experiment_run
 from src.utils.logger import get_logger
 
@@ -130,6 +135,28 @@ def _with_market_day(df: pd.DataFrame) -> pd.DataFrame:
     if "market" in df.columns:
         days = df["market"].astype(str) + ":" + days
     return df.assign(date=days)
+
+
+def _rank_corr_t_fields(role: str, df: pd.DataFrame, horizon: int) -> dict:
+    """role の日ごとの順位相関の t と日数を、全体と市場ごとの欄にして返す（#2519）。
+
+    鍵: <role>_daily_rank_corr_t・<role>_daily_rank_corr_n_days（全体）と
+    <role>_daily_rank_corr_by_market（市場 → 順位相関の平均・t・日数）。
+    """
+    rows = _with_market_day(df)
+    overall = daily_rank_corr_tstat(rows, horizon)
+    by_market: dict = {}
+    if not rows.empty and "market" in rows.columns:
+        for market, group in rows.groupby(rows["market"].astype(str), sort=True):
+            by_market[str(market)] = {
+                "daily_rank_corr": baseline_metrics(group)["daily_rank_corr"],
+                **daily_rank_corr_tstat(group, horizon),
+            }
+    return {
+        f"{role}_{DAILY_RANK_CORR_T_KEY}": overall[DAILY_RANK_CORR_T_KEY],
+        f"{role}_{DAILY_RANK_CORR_N_DAYS_KEY}": overall[DAILY_RANK_CORR_N_DAYS_KEY],
+        f"{role}_daily_rank_corr_by_market": by_market,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -263,12 +290,15 @@ def evaluate_shadow_models(
 
     evaluated_at = datetime.now().strftime("%Y%m%d_%H%M%S")
 
-    # 順位相関と勝ちの条件の版は、比べる行があるときだけ載せる（週の記録の欄は常にある）
+    # 順位相関と勝ちの条件の版は、比べる行があるときだけ載せる（週の記録の欄は常にある）。
+    # 順位相関の Newey-West の t と日数は並べるだけで、勝ちの判定には使わない（#2519）
     rank_info: dict = (
         {
             "production_daily_rank_corr": prod_rank_corr,
             "challenger_daily_rank_corr": chal_rank_corr,
             "win_rule": win_rule,
+            **_rank_corr_t_fields("production", df_prod, horizon),
+            **_rank_corr_t_fields("challenger", df_chal, horizon),
         }
         if not (df_prod.empty and df_chal.empty)
         else {}
