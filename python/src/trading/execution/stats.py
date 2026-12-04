@@ -133,6 +133,21 @@ def count_params_default_holdings(stats: Mapping[str, Any]) -> int:
     return sum(1 for row in rows if row.get("step") == SL_TP_PARAMS_DEFAULT_STEP)
 
 
+def count_params_gate(stats: Mapping[str, Any]) -> int:
+    """optimal_params.json が読めず新規を止めた日は1（#2191）。"""
+    return 1 if stats.get("params_unreadable_reason") else 0
+
+
+def order_failure_count(stats: Mapping[str, Any]) -> int:
+    """errors から params の門の1件と既定の線の保有を引いた、注文の失敗の数（#2570）。
+
+    完了の知らせ・ジョブの失敗の文（orchestration の auto_order_notify）と 8:50 の記録
+    （gate_record）が同じ数を出すよう、ここの1か所で数える（#2583）。
+    """
+    errors = int(stats.get("errors", 0))
+    return errors - count_params_gate(stats) - count_params_default_holdings(stats)
+
+
 def note_exception(stats: OrderExecutionStats, symbol: str, step: str) -> None:
     """例外で落ちた注文の銘柄を step つきで1行足す（#2526）。errors は呼び出し元が数える。"""
     stats.setdefault("order_exception_symbols", []).append({"symbol": str(symbol), "step": step})

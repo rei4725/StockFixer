@@ -1449,6 +1449,36 @@ def test_weekly_without_promotion_keeps_watch(env):
     assert st.load_state().watch is not None
 
 
+def test_weekly_promotion_clear_watch_failure_notifies_once_and_keeps_going(env):
+    """昇格後の見張りの解除が落ちても、昇格ゲートの失敗にせず学び直しへ進む（#2587）。"""
+    from src.orchestration.jobs.weekly import run_weekly_training
+
+    mock_train = MagicMock()
+    mock_send = MagicMock()
+    mock_save = MagicMock()
+    with ExitStack() as stack:
+        _weekly_patches(stack, mock_train, {"promoted": ["x"], "skipped": []}, mock_send)
+        stack.enter_context(
+            patch("src.prediction.shadow_record.save_weekly_shadow_record", mock_save)
+        )
+        stack.enter_context(
+            patch(
+                "src.prediction.backtest_promotion.state.clear_watch",
+                MagicMock(side_effect=OSError("state file not writable")),
+            )
+        )
+        run_weekly_training()
+
+    texts = [c.args[0] for c in mock_send.call_args_list]
+    assert sum("仮の入れ替えの見張りの解除" in t for t in texts) == 1
+    assert not any("昇格ゲート評価" in t for t in texts)
+    assert mock_train.call_count == 2
+    mock_save.assert_called_once()
+    record = mock_save.call_args[0][0]
+    assert record["promoted"] is True
+    assert record["gate_failed"] is False
+
+
 # ---------------------------------------------------------------------------
 # スケジュール・入口
 # ---------------------------------------------------------------------------

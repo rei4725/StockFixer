@@ -6,7 +6,13 @@ from datetime import date
 from src.market_data.morning_quotes import CloseQuote
 from src.orchestration.jobs import morning_view_job
 from src.reporting.morning_view import IndexMove
-from src.reporting.morning_view_claude import ask_claude_view, parse_stream, parse_view
+from src.reporting.morning_view_claude import (
+    SYSTEM_PROMPT,
+    ask_claude_view,
+    build_prompt,
+    parse_stream,
+    parse_view,
+)
 
 TOOL_URL = "https://news.example.com/a"
 FAKE_URL = "https://made-up.example.com/b"
@@ -176,3 +182,30 @@ def test_claude_ask_off_by_default(monkeypatch):
     assert morning_view_job.claude_ask() is None
     monkeypatch.setattr(flags, "MORNING_VIEW_CLAUDE_ENABLED", True)
     assert morning_view_job.claude_ask() is not None
+
+
+def test_claude_ask_passes_system_model_and_tools_to_cli(monkeypatch):
+    from config.feature_flags import flags
+    from src.infrastructure.llm import cli_adapter
+
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_run_cli_stream(prompt: str, **kwargs: object) -> list[str]:
+        calls.append((prompt, kwargs))
+        return _stream(_result_json({"^GSPC": "up"}))
+
+    monkeypatch.setattr(flags, "MORNING_VIEW_CLAUDE_ENABLED", True)
+    monkeypatch.setattr(cli_adapter, "run_cli_stream", fake_run_cli_stream)
+    ask = morning_view_job.claude_ask()
+    assert ask is not None
+    view = ask(MOVES)
+
+    assert view is not None
+    assert len(calls) == 1
+    prompt, kwargs = calls[0]
+    assert prompt == build_prompt(MOVES)
+    assert kwargs == {
+        "system": SYSTEM_PROMPT,
+        "model": "sonnet",
+        "allowed_tools": "WebSearch,WebFetch",
+    }
