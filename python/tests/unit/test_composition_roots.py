@@ -282,7 +282,7 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
             )
 
         def _fake_save_monthly_report_to_file(
-            summary, drift_checker=None, *, analytics, baseline_fn=None
+            summary, drift_checker=None, *, analytics, baseline_fn=None, drift_since=None
         ):
             captured["save_monthly_report_to_file_analytics"] = analytics
             captured["baseline_fn"] = baseline_fn
