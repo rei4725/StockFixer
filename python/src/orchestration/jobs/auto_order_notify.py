@@ -2,12 +2,15 @@
 
 run_daily_auto_order から行数の上限を離すために移した（#2096）。
 注文の失敗の数は order_failure_count の1か所で数え、完了の知らせとジョブの失敗の文で
-同じ数を出す（#2570）。
+同じ数を出す（#2570）。order_failure_count は 8:50 の記録も使うので trading/execution/stats.py
+に置き、ここから同じ関数を出す（#2583）。
 """
 
 from collections.abc import Mapping
 from typing import Any
 
+from src.trading.execution.stats import count_params_default_holdings, count_params_gate
+from src.trading.execution.stats import order_failure_count as order_failure_count
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -15,20 +18,12 @@ logger = get_logger(__name__)
 
 def _params_gate(stats: Mapping[str, Any]) -> int:
     """optimal_params.json が読めず新規を止めた日は1（#2191）。"""
-    return 1 if stats.get("params_unreadable_reason") else 0
+    return count_params_gate(stats)
 
 
 def _params_default_holdings(stats: Mapping[str, Any]) -> int:
     """SL/TP を既定の損切りの線で判定した保有の数（#2548）。"""
-    from src.trading.execution.stats import count_params_default_holdings
-
     return count_params_default_holdings(stats)
-
-
-def order_failure_count(stats: Mapping[str, Any]) -> int:
-    """errors から params の門の1件と既定の線の保有を引いた、注文の失敗の数（#2570）。"""
-    errors = int(stats.get("errors", 0))
-    return errors - _params_gate(stats) - _params_default_holdings(stats)
 
 
 def auto_order_failure_message(stats: Mapping[str, Any]) -> str:

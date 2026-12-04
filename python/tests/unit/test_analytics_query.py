@@ -191,7 +191,7 @@ class TestPostgresAnalyticsQueryAccuracyDelegation(unittest.TestCase):
                 horizon=3, recent_n=20, model_name="challenger"
             )
         mock_load.assert_called_once_with(
-            horizon=3, recent_n=20, model_name="challenger", raise_on_error=False
+            horizon=3, recent_n=20, model_name="challenger", raise_on_error=False, since=None
         )
         self.assertIs(result, sentinel)
 

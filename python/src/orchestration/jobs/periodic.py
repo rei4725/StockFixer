@@ -61,6 +61,7 @@ def run_monthly_report_job() -> None:
     from config.settings import DRIFT_ALERT_THRESHOLD, DRIFT_ALERT_WEEKS
     from src.infrastructure.persistence.analytics_query import PostgresAnalyticsQuery
     from src.prediction.baseline_metrics import baseline_metrics
+    from src.prediction.challenger_window import current_production_changed_at
     from src.prediction.drift_monitor import check_weekly_hit_rate_drift
     from src.reporting.discord.discord_utils import send_monthly_report_notification
     from src.reporting.monthly import run_monthly_report, save_monthly_report_to_file
@@ -77,6 +78,9 @@ def run_monthly_report_job() -> None:
             drift_checker=_drift_checker,
             analytics=analytics,
             baseline_fn=baseline_metrics,
+            # 閾値超過銘柄数は production の版の境より後の採点だけで数え、日次のドリフト検査と
+            # 揃える。境が分からなければ絞らない（#2576）
+            drift_since=current_production_changed_at(),
         )
         logger.info("=== 月次レポート保存完了: %s ===", report_path)
     except Exception as e:

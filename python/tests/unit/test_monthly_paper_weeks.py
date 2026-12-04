@@ -1,0 +1,170 @@
+"""月次レポートの「紙の売買の週の成績」の節のテスト（#2577）"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import patch
+
+import pandas as pd
+
+from src.infrastructure.in_memory import InMemoryAnalyticsQuery
+from src.reporting.kpi import MonthlyKPI
+from src.reporting.monthly import run_monthly_report, save_monthly_report_to_file
+from src.reporting.monthly_paper_weeks import paper_weeks_lines
+from src.reporting.monthly_report_trend import parse_monthly_market_rows, parse_monthly_report
+
+_SECTION = "## 紙の売買の週の成績"
+_HEADER = "| 週 | 市場 | 開始 | 終了 | 騰落率 | ベンチマーク | 超過 | 投資比率 | 約定数 |"
+_NO_DATA = "紙の週の成績データなし"
+_DIFF_SUMMARY = {
+    "tracked_count": 0,
+    "comparable_count": 0,
+    "avg_abs_price_diff": 0.0,
+    "avg_abs_diff_ratio": 0.0,
+    "avg_paper_slippage": 0.0,
+    "avg_real_slippage": 0.0,
+}
+
+
+def _section(weekly: float | None, bench: float, excess: float, exposure: float, fills: int):
+    return {
+        "weekly_return": weekly,
+        "benchmark_ticker": "^N225",
+        "benchmark_return": bench,
+        "excess_return": excess,
+        "exposure": exposure,
+        "fills": fills,
+    }
+
+
+def _write_week(paper_dir, week: str, start: str, end: str, markets: dict) -> None:
+    paper_dir.mkdir(parents=True, exist_ok=True)
+    report = {"week": week, "start": start, "end": end, "markets": markets}
+    (paper_dir / f"{week}.json").write_text(json.dumps(report), encoding="utf-8")
+
+
+def _three_months(paper_dir) -> None:
+    """10月末の週・11月の2週・12月頭の週。11月の週は jp と us を持つ。"""
+    _write_week(
+        paper_dir,
+        "2026-W44",
+        "2026-10-26",
+        "2026-10-30",
+        {"jp": _section(0.01, 0.02, -0.01, 0.5, 3)},
+    )
+    _write_week(
+        paper_dir,
+        "2026-W45",
+        "2026-11-02",
+        "2026-11-06",
+        {
+            "us": _section(0.002, 0.01, -0.001, 0.3, 0),
+            "jp": _section(-0.000729, 0.0394, -0.0016, 0.25, 2),
+        },
+    )
+    _write_week(
+        paper_dir,
+        "2026-W48",
+        "2026-11-23",
+        "2026-11-27",
+        {"jp": _section(None, 0.005, 0.001, 0.4, 1)},
+    )
+    _write_week(
+        paper_dir,
+        "2026-W49",
+        "2026-11-30",
+        "2026-12-04",
+        {"jp": _section(0.03, 0.01, 0.02, 0.6, 5)},
+    )
+
+
+def _table_rows(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.startswith("| 2026-W")]
+
+
+def test_only_weeks_ending_in_target_month(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _three_months(paper_dir)
+
+    rows = _table_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
+
+    weeks = [row.split("|")[1].strip() for row in rows]
+    # 10月に end のある W44 と、11-30 に始まり 12-04 に end のある W49 は載らない
+    assert weeks == ["2026-W45", "2026-W45", "2026-W48"]
+
+
+def test_one_row_per_week_and_market_matches_json(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _three_months(paper_dir)
+
+    lines = paper_weeks_lines(str(paper_dir), "2026-11")
+
+    assert lines[0] == _SECTION
+    assert _HEADER in lines
+    assert _table_rows(lines) == [
+        "| 2026-W45 | jp | 2026-11-02 | 2026-11-06 | -0.07% | 3.94% | -0.16% | 25.00% | 2 |",
+        "| 2026-W45 | us | 2026-11-02 | 2026-11-06 | 0.20% | 1.00% | -0.10% | 30.00% | 0 |",
+        # 値の無い週の騰落率は N/A
+        "| 2026-W48 | jp | 2026-11-23 | 2026-11-27 | N/A | 0.50% | 0.10% | 40.00% | 1 |",
+    ]
+    assert lines[-1] == ""
+
+
+def test_no_paper_dir_shows_no_data(tmp_path):
+    lines = paper_weeks_lines(str(tmp_path / "paper"), "2026-11")
+
+    assert lines == [_SECTION, "", _NO_DATA, ""]
+
+
+def test_no_week_in_target_month_shows_no_data(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _three_months(paper_dir)
+
+    lines = paper_weeks_lines(str(paper_dir), "2026-09")
+
+    assert lines == [_SECTION, "", _NO_DATA, ""]
+
+
+def _report(tmp_path) -> str:
+    with (
+        patch("src.reporting.monthly._load_latest_wf_summary", return_value=(pd.DataFrame(), None)),
+        patch(
+            "src.reporting.monthly.get_monthly_kpis",
+            return_value=MonthlyKPI(
+                hit_rate=0.55,
+                avg_slippage=0.001,
+                drift_count=3,
+                diff_summary=_DIFF_SUMMARY,
+            ),
+        ),
+        patch("src.reporting.monthly.get_results_dir", return_value=str(tmp_path)),
+    ):
+        analytics = InMemoryAnalyticsQuery()
+        summary = run_monthly_report(target_month="2026-11", analytics=analytics)
+        path = save_monthly_report_to_file(summary, analytics=analytics)
+    return open(path, encoding="utf-8").read()
+
+
+def test_report_appends_section_after_drift(tmp_path):
+    _three_months(tmp_path / "paper")
+
+    text = _report(tmp_path)
+    lines = text.splitlines()
+
+    assert text.index("## ドリフト状況") < text.index(_SECTION)
+    assert lines[lines.index(_SECTION) - 2] == "閾値超過銘柄数: 3"
+    assert len(_table_rows(lines)) == 3
+
+
+def test_report_trend_ignores_new_section(tmp_path):
+    _three_months(tmp_path / "paper")
+
+    text = _report(tmp_path)
+    row = parse_monthly_report(text, "2026-11")
+    market_rows = parse_monthly_market_rows(text, "2026-11")
+
+    assert row is not None
+    assert row["drift_symbol_count"] == "3"
+    assert market_rows is not None
+    assert all(r["section"] in ("wf", "baseline") for r in market_rows)
+    assert not any(r["market"].startswith("2026-W") for r in market_rows)

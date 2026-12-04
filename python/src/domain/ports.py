@@ -5,6 +5,7 @@
 """
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 from enum import Enum
 from typing import Any, Optional
 
@@ -137,11 +138,14 @@ class AnalyticsQuery(ABC):
         recent_n: int = 30,
         model_name: str = "production",
         raise_on_error: bool = False,
+        since: Optional[datetime] = None,
     ) -> pd.DataFrame:
         """銘柄ごとに直近 recent_n 件の方向正解率・平均誤差を返す（model_name の採点だけ）。
 
         列: market, symbol, direction_accuracy, mean_abs_error, n_samples
         raise_on_error が True なら読み込みの失敗を空の表にせず投げる（#1306）
+        since を渡すと、その時刻より後の predicted_at の行だけを窓に入れる（production の
+        版の境。None なら絞らない。#2576）
         """
 
     @abstractmethod
