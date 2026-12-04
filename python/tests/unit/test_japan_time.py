@@ -4,12 +4,14 @@ import unittest
 from datetime import datetime, timezone
 
 from src.utils.japan_time import (
+    JAPAN_TIMEZONE,
     format_jst,
     format_jst_from_iso,
     isoformat_jst,
     isoformat_utc,
     now_utc,
     parse_iso_datetime,
+    predicted_at_to_jst,
     to_jst,
     to_utc,
 )
@@ -99,6 +101,30 @@ class TestJapanTime(unittest.TestCase):
     def test_format_jst_from_iso_custom_fallback(self):
         result = format_jst_from_iso(None, fallback="N/A")
         self.assertEqual(result, "N/A")
+
+
+class TestPredictedAtToJst(unittest.TestCase):
+    def test_utc_clock_shifts_to_next_jst_day(self):
+        result = predicted_at_to_jst("20261001_223000", timezone.utc)
+
+        self.assertEqual(result, datetime(2026, 10, 2, 7, 30, tzinfo=JAPAN_TIMEZONE))
+        self.assertEqual(result.strftime("%Y%m%d %H:%M"), "20261002 07:30")
+
+    def test_jst_clock_keeps_same_time(self):
+        result = predicted_at_to_jst("20261001_223000", JAPAN_TIMEZONE)
+
+        self.assertEqual(result.strftime("%Y%m%d %H:%M"), "20261001 22:30")
+        self.assertEqual(result.utcoffset().total_seconds(), 9 * 3600)
+
+    def test_trailing_suffix_is_ignored(self):
+        result = predicted_at_to_jst("20261001_223000_extra", timezone.utc)
+
+        self.assertEqual(result.strftime("%Y%m%d %H:%M"), "20261002 07:30")
+
+    def test_unreadable_values_return_none(self):
+        for value in ("abc", "", None):
+            with self.subTest(value=value):
+                self.assertIsNone(predicted_at_to_jst(value, timezone.utc))
 
 
 if __name__ == "__main__":
