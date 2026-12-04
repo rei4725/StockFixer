@@ -9,6 +9,7 @@ from typing import Any
 import pandas as pd
 
 from src.orchestration.job_errors import NonRetryableJobError
+from src.orchestration.jobs.rule_evaluation_record import write_rule_evaluation_record
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -41,7 +42,9 @@ def finish_rule_evaluation(summary: dict[str, Any], market: str) -> None:
     成功に見えないよう同じく失敗にする（#1588）。
     知らせには落ちた銘柄の名前と銘柄でない失敗の数を分けて渡す（#2509）。失敗の判定は
     今までどおり両方を足した errors で行う。
+    知らせの前に、回の数と落ちた銘柄を results/rule_evaluation に残す（#2533）。
     """
+    write_rule_evaluation_record(summary, market)
     errors = summary.get("errors", 0)
     try:
         from src.reporting.discord.discord_utils import send_rule_evaluation_completion
