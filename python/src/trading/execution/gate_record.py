@@ -12,6 +12,9 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 16:30 に保有を読めなかった日は、保有で分ける一覧と数を null にする（#1549）。
 8:50 にトークンを取れなかった朝は、その失敗を token_error に写す（#1533）。
 手順が例外で途中で落ちた朝は、その例外を entry_error に写す（#1548）。
+8:50 の errors は注文の失敗に、params が読めず新規を止めた門の1件（#2191）と SL/TP を既定の
+損切りの線で判定した保有（#2548）を足した数のまま残す。それらを引いた注文の失敗の数は
+order_failure_count に写す（#2583。数え方は stats.order_failure_count の1か所）。
 書き込みの失敗は ERROR のログで知らせ、発注は止めない。
 """
 
@@ -27,7 +30,7 @@ from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
-from .stats import OrderExecutionStats
+from .stats import OrderExecutionStats, order_failure_count
 
 logger = get_logger(__name__)
 
@@ -102,6 +105,8 @@ def save_order_gate_record(
         }
         for key in _GATE_KEYS:
             payload[key] = stats.get(key)
+        # errors には params の門の1件と既定の線の保有も入る。それらを引いた注文の失敗の数（#2583）
+        payload["order_failure_count"] = order_failure_count(stats)
         # skipped の理由ごとの数（#1765）。鍵は 16:30 の RuleGateRecord とそろえる
         payload["skip_reasons"] = dict(stats.get("skip_reasons") or {})
         # 業種の上限で落とした候補の業種ごとの数（#1908）。和は skip_reasons の sector_cap
