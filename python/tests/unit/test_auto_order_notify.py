@@ -4,9 +4,13 @@ from unittest.mock import patch
 
 from config.settings import CORRELATION_ENC_THRESHOLD
 from src.orchestration.jobs.auto_order_notify import (
+    auto_order_failure_message,
     notify_auto_order_completion,
     notify_correlation_blocked,
+    order_failure_count,
 )
+from src.reporting.discord.discord_utils import send_daily_order_completion
+from src.trading.execution.stats import SL_TP_PARAMS_DEFAULT_STEP
 
 _COMPLETION = "src.reporting.discord.discord_utils.send_daily_order_completion"
 _CORRELATION = "src.reporting.discord.discord_utils.send_correlation_alert"
@@ -35,6 +39,8 @@ class TestNotifyAutoOrderCompletion:
             skipped=0,
             skip_reasons=None,
             details=["line"],
+            params_default_holdings=0,
+            params_gate_stopped=False,
         )
 
     def test_passes_given_values(self):
@@ -74,6 +80,82 @@ class TestNotifyAutoOrderCompletion:
         with patch(_COMPLETION) as send:
             notify_auto_order_completion({}, "paper")
         send.assert_not_called()
+
+
+def _default_line_stats(n_default: int, errors_extra: int = 0) -> dict:
+    """params の門の1件と既定の線の保有 n_default 件（と注文の失敗 errors_extra 件）の stats。"""
+    rows = [{"symbol": f"{7000 + i}", "step": SL_TP_PARAMS_DEFAULT_STEP} for i in range(n_default)]
+    rows += [{"symbol": f"{8000 + i}", "step": "sell"} for i in range(errors_extra)]
+    return {
+        "buy_orders": 0,
+        "sell_orders": 0,
+        "errors": 1 + n_default + errors_extra,
+        "params_unreadable_reason": "optimal_params.json が無い",
+        "order_exception_symbols": rows,
+    }
+
+
+class TestOrderErrorCountExcludesGate:
+    """完了の知らせの「注文エラー」から params の門と既定の線を引く（#2570）。"""
+
+    def test_gate_and_default_line_only_gives_zero_errors(self):
+        stats = _default_line_stats(n_default=3)
+        with patch(_COMPLETION) as send, patch(_TRADE_LINES, return_value=[]):
+            notify_auto_order_completion(stats, "paper")
+        kwargs = send.call_args.kwargs
+        assert kwargs["errors"] == 0
+        assert kwargs["params_default_holdings"] == 3
+        assert kwargs["params_gate_stopped"] is True
+
+    def test_gate_fields_shown_separately_in_discord(self):
+        with patch("src.reporting.discord.discord_utils.send_status_fields") as sf:
+            send_daily_order_completion(
+                buy_orders=0,
+                sell_orders=0,
+                errors=0,
+                params_default_holdings=3,
+                params_gate_stopped=True,
+            )
+        fields = sf.call_args.args[1]
+        by_name = {f["name"]: f["value"] for f in fields}
+        assert by_name["⚠️ 注文エラー"] == "0 件"
+        gate = by_name["⚠️ optimal_params.json が読めない"]
+        assert "既定の損切りの線で判定した保有 3 件" in gate
+        assert "新規を止めた" in gate
+
+    def test_no_gate_field_on_normal_day(self):
+        with patch("src.reporting.discord.discord_utils.send_status_fields") as sf:
+            send_daily_order_completion(buy_orders=1, sell_orders=0, errors=2)
+        names = [f["name"] for f in sf.call_args.args[1]]
+        assert "⚠️ optimal_params.json が読めない" not in names
+
+    def test_order_exceptions_only_keep_count(self):
+        stats = {
+            "buy_orders": 1,
+            "sell_orders": 0,
+            "errors": 2,
+            "order_exception_symbols": [
+                {"symbol": "7203", "step": "sell"},
+                {"symbol": "6758", "step": "buy"},
+            ],
+        }
+        with patch(_COMPLETION) as send, patch(_TRADE_LINES, return_value=[]):
+            notify_auto_order_completion(stats, "paper")
+        kwargs = send.call_args.kwargs
+        assert kwargs["errors"] == 2
+        assert kwargs["params_default_holdings"] == 0
+        assert kwargs["params_gate_stopped"] is False
+        assert auto_order_failure_message(stats) == "自動発注で注文の失敗が 2 件あった"
+
+    def test_notice_count_matches_failure_message(self):
+        stats = _default_line_stats(n_default=2, errors_extra=1)
+        with patch(_COMPLETION) as send, patch(_TRADE_LINES, return_value=[]):
+            notify_auto_order_completion(stats, "paper")
+        assert send.call_args.kwargs["errors"] == order_failure_count(stats) == 1
+        message = auto_order_failure_message(stats)
+        assert message.startswith("自動発注で注文の失敗が 1 件")
+        assert "既定の損切りの線で判定した保有 2 件" in message
+        assert "optimal_params.json が読めず新規を止めた" in message
 
 
 class TestNotifyCorrelationBlocked:
