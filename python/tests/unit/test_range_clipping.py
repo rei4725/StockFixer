@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import unittest
 
-from src.prediction.range_clipping import clip_diff_ratio_to_atr_range
+from src.prediction.range_clipping import atr_clip_max_ratio, clip_diff_ratio_to_atr_range
 
 
 class TestClipDiffRatioToAtrRange(unittest.TestCase):
@@ -67,6 +67,68 @@ class TestClipDiffRatioToAtrRange(unittest.TestCase):
     def test_zero_diff_ratio_unchanged(self):
         result = clip_diff_ratio_to_atr_range(0.0, atr=10.0, current_price=1000.0)
         self.assertAlmostEqual(result, 0.0)
+
+
+class TestAtrClipMaxRatio(unittest.TestCase):
+    """atr_clip_max_ratio の直接のテスト。
+
+    record_clip が数える上限の幅と、実際に丸める幅が同じ関数から出ることを留める。
+    """
+
+    def test_default_value(self):
+        # 3.0 * (10/1000) * sqrt(1) = 0.03
+        self.assertAlmostEqual(atr_clip_max_ratio(10.0, 1000.0), 0.03)
+
+    def test_returns_none_when_atr_is_none(self):
+        self.assertIsNone(atr_clip_max_ratio(None, 1000.0))
+
+    def test_returns_none_when_atr_is_zero(self):
+        self.assertIsNone(atr_clip_max_ratio(0.0, 1000.0))
+
+    def test_returns_none_when_atr_is_negative(self):
+        self.assertIsNone(atr_clip_max_ratio(-5.0, 1000.0))
+
+    def test_returns_none_when_current_price_is_zero(self):
+        self.assertIsNone(atr_clip_max_ratio(10.0, 0.0))
+
+    def test_returns_none_when_current_price_is_negative(self):
+        self.assertIsNone(atr_clip_max_ratio(10.0, -100.0))
+
+    def test_returns_none_when_multiplier_is_zero(self):
+        self.assertIsNone(atr_clip_max_ratio(10.0, 1000.0, horizon=1, atr_multiplier=0.0))
+
+    def test_zero_multiplier_leaves_diff_ratio_unchanged(self):
+        result = clip_diff_ratio_to_atr_range(
+            0.50, atr=10.0, current_price=1000.0, atr_multiplier=0.0
+        )
+        self.assertEqual(result, 0.50)
+
+    def test_horizon_below_one_is_raised_to_one(self):
+        h1 = atr_clip_max_ratio(10.0, 1000.0, horizon=1)
+        self.assertIsNotNone(h1)
+        self.assertEqual(atr_clip_max_ratio(10.0, 1000.0, horizon=0), h1)
+        self.assertEqual(atr_clip_max_ratio(10.0, 1000.0, horizon=-3), h1)
+
+    def test_horizon_four_doubles_range(self):
+        result = atr_clip_max_ratio(10.0, 1000.0, horizon=4)
+        self.assertIsNotNone(result)
+        self.assertAlmostEqual(result, 3.0 * (10.0 / 1000.0) * 2)
+
+    def test_clipped_value_matches_max_ratio(self):
+        cases = [
+            (10.0, 1000.0, 1, 3.0),
+            (10.0, 1000.0, 4, 3.0),
+            (10.0, 1000.0, 0, 3.0),
+            (25.0, 3000.0, 5, 10.0),
+        ]
+        for atr, price, horizon, mult in cases:
+            with self.subTest(atr=atr, price=price, horizon=horizon, mult=mult):
+                max_ratio = atr_clip_max_ratio(atr, price, horizon, mult)
+                self.assertIsNotNone(max_ratio)
+                up = clip_diff_ratio_to_atr_range(5.0, atr, price, horizon, mult)
+                down = clip_diff_ratio_to_atr_range(-5.0, atr, price, horizon, mult)
+                self.assertEqual(up, max_ratio)
+                self.assertEqual(down, -max_ratio)
 
 
 if __name__ == "__main__":
