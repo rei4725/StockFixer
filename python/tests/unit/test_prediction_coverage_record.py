@@ -72,6 +72,31 @@ def test_production_and_challenger_sections_both_remain() -> None:
     assert record["challenger"]["error_symbols"] == [{"market": "us", "symbol": "MSFT"}]
 
 
+def test_other_symbols_are_the_rest_when_predicted_keys_given() -> None:
+    all_keys = [("us", "AAPL"), ("jp", "1111"), ("us", "MSFT"), ("jp", "7203")]
+    with patch(NOW_PATH, return_value=FIXED_NOW):
+        log_unified_prediction_summary(
+            n_rows=1,
+            n_total=len(all_keys),
+            stale_keys=[("jp", "1111")],
+            error_keys=[("us", "MSFT")],
+            all_keys=all_keys,
+            predicted_keys=[("jp", "7203")],
+        )
+    section = _read_record()["production"]
+    assert section["other_symbols"] == [{"market": "us", "symbol": "AAPL"}]
+    assert section["n_other"] == 1
+    assert len(section["other_symbols"]) == section["n_other"]
+
+
+def test_other_symbols_key_absent_without_predicted_keys() -> None:
+    with patch(NOW_PATH, return_value=FIXED_NOW):
+        log_unified_prediction_summary(1, 4, [("jp", "1111")], [("us", "MSFT")])
+    section = _read_record()["production"]
+    assert "other_symbols" not in section
+    assert section["n_other"] == 1
+
+
 def test_rerun_of_same_section_overwrites() -> None:
     with patch(NOW_PATH, return_value=FIXED_NOW):
         log_unified_prediction_summary(781, 783, [("jp", "1111"), ("jp", "2222")], [])
