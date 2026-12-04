@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from src.utils.data_path_utils import get_results_dir
+from src.utils.japan_time import parse_iso_datetime
 from src.utils.logger import get_logger
 from src.utils.scheduler_state_read import (
     SCHEDULER_STATE_FILE_NAME,
@@ -106,11 +107,9 @@ def is_scheduler_stale(
     if not latest_ts:
         return False
     try:
-        last_dt = datetime.fromisoformat(latest_ts)
+        last_dt = parse_iso_datetime(latest_ts)
     except ValueError:
         return False
-    if last_dt.tzinfo is None:
-        last_dt = last_dt.replace(tzinfo=timezone.utc)
     current = now if now is not None else datetime.now(timezone.utc)
     return (current - last_dt).total_seconds() > stale_secs
 

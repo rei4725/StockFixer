@@ -25,7 +25,7 @@ from src.prediction.backtest_promotion.old_production import with_base_market_da
 from src.prediction.baseline_metrics import baseline_metrics
 from src.prediction.db import load_prediction_accuracy
 from src.prediction.types import BacktestPromotionState
-from src.utils.japan_time import JAPAN_TIMEZONE, now_jst
+from src.utils.japan_time import now_jst, predicted_at_to_jst
 from src.utils.logger import get_logger
 from src.watchlist.batch_runner import load_target_symbols
 
@@ -36,11 +36,7 @@ _WATCH_MARKET = "jp"  # 見張りの採点済みの日を決める市場（発�
 
 def _predicted_at_jst(predicted_at: Any) -> Optional[datetime]:
     """predicted_at（プロセスの時計の YYYYMMDD_HHMMSS）を JST の時刻にする。読めなければ None。"""
-    try:
-        naive = datetime.strptime(str(predicted_at)[:15], "%Y%m%d_%H%M%S")
-    except ValueError:
-        return None
-    return naive.replace(tzinfo=_local_now().tzinfo).astimezone(JAPAN_TIMEZONE)
+    return predicted_at_to_jst(predicted_at, _local_now().tzinfo)
 
 
 def _scored_rows_since_swap(watch: dict) -> pd.DataFrame:
