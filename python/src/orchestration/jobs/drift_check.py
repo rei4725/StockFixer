@@ -74,6 +74,7 @@ def run_daily_drift_check():
     """
     import os
 
+    from src.prediction import challenger_window
     from src.prediction.db import load_drift_summary
     from src.utils.db.system_config import get_config_value
 
@@ -87,9 +88,15 @@ def run_daily_drift_check():
         f"最小サンプル数={thresholds.min_samples}, 再学習上限={max_retrain_per_run}) ==="
     )
 
+    # 採点の行は版にかかわらず model_name="production" なので、production が最後に変わった
+    # 時刻より後の予想だけで数え、入れ替え前のモデルの採点を窓に混ぜない（#2536）。
+    # 境が分からなければ絞らない
+    changed_at = challenger_window.current_production_changed_at()
+    load_kwargs: dict[str, datetime] = {} if changed_at is None else {"since": changed_at}
+    logger.info("ドリフトチェック: production の版の境=%s", changed_at)
     # 読み込みの失敗は投げて [4/6] の NON_CRITICAL の扱いに乗せる。行が無いだけの日はスキップ（#1271）
     summary = load_drift_summary(
-        horizon=1, recent_n=20, model_name="production", raise_on_error=True
+        horizon=1, recent_n=20, model_name="production", raise_on_error=True, **load_kwargs
     )
     if summary is None or summary.empty:
         logger.info("ドリフトチェック: 精度データなし（スキップ）")
