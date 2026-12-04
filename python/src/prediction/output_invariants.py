@@ -13,6 +13,7 @@ import statistics
 from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
+from src.prediction.constant_prediction import CONSTANT_PREDICTION_STD, is_constant_prediction
 from src.prediction.types import PredictionResult
 from src.utils.logger import get_logger
 
@@ -200,7 +201,7 @@ def _check_absolute(
 def check_same_direction(output_rows: Sequence[PredictionResult]) -> list[InvariantViolation]:
     """A-4: 市場ごとに、上げか下げの片方の予想が大半を占めた形を見る。
 
-    B-3 はばらつき 0 しか見ないため、値はばらつくが全銘柄が同じ向きの形
+    B-3 はばらつきがほぼ無い形しか見ないため、値はばらつくが全銘柄が同じ向きの形
     （11-13 に上げ 99%）を見落とす。0 の予想はどちらの向きにも数えない。
     challenger の影の予想の段も同じ線で見る（#2080）。
     """
@@ -271,8 +272,9 @@ def _check_regression(
             )
         )
 
-    # B-3: 予測分布の急変
-    if previous.diff_ratio_stdev > 0:
+    # B-3: 予測分布の急変。前の回が定数の線より小さいと比が丸めの揺れになるため取らない。
+    # 今の回が定数なら絶対の条件の B-3 に任せる（#2531）。
+    if not is_constant_prediction(previous.diff_ratio_stdev):
         ratio = stats.diff_ratio_stdev / previous.diff_ratio_stdev
         if ratio < DIFF_RATIO_STDEV_SHRINK_FACTOR:
             violations.append(
@@ -327,16 +329,24 @@ def evaluate_output_invariants(
     stats = build_run_stats_from_results(output_rows)
     violations = _check_absolute(requested_model_names, loaded_model_names, output_rows)
 
-    # B-3 の絶対条件: 全銘柄が同じ予測値（分散ゼロ）。前回統計を要さない。
-    # 1 銘柄しかない場合は分散 0 が自然なので除外する。
+    # B-3 の絶対条件: 全銘柄がほぼ同じ予測値。前回統計を要さない。
+    # 定数のモデルでも価格の往復の丸めで標準偏差は 1e-16 の桁に揺れるため、== 0 でなく
+    # 定数の線で見る（#2531）。1 銘柄しかない場合はばらつきが無いのが自然なので除外する。
     b3_absolute_fired = False
-    if stats is not None and stats.symbol_count >= 2 and stats.diff_ratio_stdev == 0.0:
+    if (
+        stats is not None
+        and stats.symbol_count >= 2
+        and is_constant_prediction(stats.diff_ratio_stdev)
+    ):
         violations.append(
             InvariantViolation(
                 violation_id="B-3",
-                description="全銘柄の予測変化率が同一（分散ゼロ）",
-                observed=0.0,
-                threshold=0.0,
+                description=(
+                    f"全銘柄の予測変化率がほぼ同一（標準偏差 {stats.diff_ratio_stdev:.3g} が"
+                    f"線 {CONSTANT_PREDICTION_STD:g} より小さい）"
+                ),
+                observed=stats.diff_ratio_stdev,
+                threshold=CONSTANT_PREDICTION_STD,
             )
         )
         b3_absolute_fired = True
