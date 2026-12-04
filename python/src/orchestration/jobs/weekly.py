@@ -56,6 +56,7 @@ def run_weekly_report():
 
         from src.infrastructure.llm.factory import get_text_review_port
         from src.infrastructure.persistence.analytics_query import PostgresAnalyticsQuery
+        from src.prediction.challenger_window import current_production_changed_at
         from src.prediction.db import (
             load_drift_summary,
             load_weekly_accuracy_summary,
@@ -67,7 +68,14 @@ def run_weekly_report():
         from src.utils import japan_time
 
         analytics = PostgresAnalyticsQuery()
-        summary = load_drift_summary(horizon=1, model_name="production", raise_on_error=True)
+        # production の版の境より後の採点だけで数え、入れ替え前のモデルの採点を混ぜない。
+        # 境が分からなければ絞らない。週の記録と前週比較は版をまたいだ推移なので絞らない（#2556）
+        summary = load_drift_summary(
+            horizon=1,
+            model_name="production",
+            raise_on_error=True,
+            since=current_production_changed_at(),
+        )
 
         # 直前に終わった JST の週の月曜を week_start として週次スナップショットを保存。
         # 直近 N 件の窓は週をまたいで重なるため、その週に予想した採点の行だけで
