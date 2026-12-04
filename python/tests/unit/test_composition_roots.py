@@ -669,12 +669,17 @@ class TestRunWeeklyReportCompositionRoot(unittest.TestCase):
             "src.prediction.miss_analysis.run_miss_analysis_batch", return_value=[]
         ), patch(
             "src.reporting.discord.discord_utils.send_miss_analysis_summary"
+        ), patch(
+            "src.prediction.challenger_window.current_production_changed_at", return_value=None
         ):
             weekly.run_weekly_report()
 
         self.assertEqual(order, ["save_snapshot", "load_snapshots"])
         # 読み込みの失敗を失敗の知らせに届けるため、週次レポートの道だけ投げる（#1305）
-        mock_drift.assert_called_once_with(horizon=1, model_name="production", raise_on_error=True)
+        # production の版の境が分からなければ絞らない（#2556）
+        mock_drift.assert_called_once_with(
+            horizon=1, model_name="production", raise_on_error=True, since=None
+        )
         fake_query.weekly_accuracy_snapshots.assert_called_once_with(n_weeks=4)
         # 週の記録は今週に予想した採点の行だけで作る（#1023）
         week_start = mock_save.call_args.args[0]
