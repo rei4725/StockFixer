@@ -182,6 +182,8 @@ def send_daily_order_completion(
     details: Optional[Sequence[TradeLine]] = None,
     skipped: int = 0,
     skip_reasons: Optional[dict[str, int]] = None,
+    params_default_holdings: int = 0,
+    params_gate_stopped: bool = False,
 ) -> bool:
     """
     自動発注完了通知を Discord Webhook に送信する。
@@ -194,11 +196,14 @@ def send_daily_order_completion(
         stop_reason: 停止理由
         daily_loss: 当日損失額
         daily_loss_limit: 当日損失上限額
-        errors: 例外で出せなかった注文の数（SL/TP の売りを含む）
+        errors: 例外で出せなかった注文の数（SL/TP の売りを含む）。params の門と
+            既定の線の保有は含めない（#2570）
         sl_tp_unevaluable_symbols: 現在値が取れず SL/TP を評価できなかった保有の銘柄
         details: 出した注文の1件ごとの明細（#1876）。作れなければ件数だけで出す
         skipped: 飛ばした候補の数（#2113）。0 なら理由ごとの数の和を使う
         skip_reasons: 飛ばした理由ごとの数（#2113）。無い・空なら欄を出さない
+        params_default_holdings: SL/TP を既定の損切りの線で判定した保有の数（#2570）
+        params_gate_stopped: optimal_params.json が読めず新規を止めたか（#2570）
 
     Returns:
         成功時 True、失敗時 False
@@ -221,6 +226,20 @@ def send_daily_order_completion(
                 "name": "⚠️ SL/TP 評価できず",
                 "value": f"{len(sl_tp_unevaluable_symbols):,} 件: "
                 + ", ".join(symbol_label("jp", s) for s in sl_tp_unevaluable_symbols),
+                "inline": False,
+            }
+        )
+    if params_gate_stopped or params_default_holdings:
+        # 注文の失敗と分けて出す（#2570）
+        parts = []
+        if params_default_holdings:
+            parts.append(f"SL/TP を既定の損切りの線で判定した保有 {params_default_holdings:,} 件")
+        if params_gate_stopped:
+            parts.append("新規を止めた")
+        fields.append(
+            {
+                "name": "⚠️ optimal_params.json が読めない",
+                "value": "、".join(parts),
                 "inline": False,
             }
         )

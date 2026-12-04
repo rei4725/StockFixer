@@ -28,6 +28,7 @@ from src.reporting.kpi import (
 )
 from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
+from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_wf_market import wf_market_lines
 from src.reporting.types import MonthlyReportSummary, WfMarketKPI
 from src.utils.data_path_utils import get_results_dir
@@ -108,11 +109,15 @@ def _load_window_accuracy(analytics: AnalyticsQuery, days: int = _REPORT_DAYS) -
 
 
 def _load_monthly_kpis(
-    analytics: AnalyticsQuery, accuracy_df: Optional[pd.DataFrame] = None
+    analytics: AnalyticsQuery,
+    accuracy_df: Optional[pd.DataFrame] = None,
+    drift_since: Optional[datetime] = None,
 ) -> MonthlyKPI:
     """AnalyticsQuery から補助 KPI の材料を取得し、kpi.get_monthly_kpis で集約する。
 
     accuracy_df は読み込み済みの窓（_load_window_accuracy の戻り値）。省略時はここで読む。
+    drift_since は production の版の境。閾値超過銘柄数を日次のドリフト検査と同じく境より後の
+    採点だけで数える。None なら絞らない。Hit Rate は直近30日の期間の数字なので絞らない（#2576）。
     diff_summary の取得失敗だけは握りつぶして None（＝データなし）として扱う。
     精度・ドリフトの取得失敗は空の表にせず呼び出し元へ伝播させ、
     「データなし・ドリフト0件」のレポートを保存しない（#1306）。
@@ -125,7 +130,9 @@ def _load_monthly_kpis(
     return get_monthly_kpis(
         diff_summary=diff_summary,
         accuracy_df=_load_window_accuracy(analytics) if accuracy_df is None else accuracy_df,
-        drift_df=analytics.drift_summary(horizon=1, recent_n=_REPORT_DAYS, raise_on_error=True),
+        drift_df=analytics.drift_summary(
+            horizon=1, recent_n=_REPORT_DAYS, raise_on_error=True, since=drift_since
+        ),
         drift_thresholds=load_drift_thresholds(),
     )
 
@@ -201,6 +208,7 @@ def save_monthly_report_to_file(
     *,
     analytics: AnalyticsQuery,
     baseline_fn: Optional[BaselineFn] = None,
+    drift_since: Optional[datetime] = None,
 ) -> str:
     """
     月次KPIサマリーを Markdown ファイルとして保存する（R-203）。
@@ -212,6 +220,8 @@ def save_monthly_report_to_file(
         drift_checker: 週次 Hit Rate ドリフト検査を実行するコールバック（省略可）
         analytics: paper/real 乖離・予測精度・ドリフトの読み取りポート
         baseline_fn: 基準の物差し（prediction.baseline_metrics）。合成ルートが渡す（#1816）
+        drift_since: production の版の境。閾値超過銘柄数をこれより後の採点だけで数える。
+            合成ルートが渡す。None なら絞らない（#2576）
 
     Returns:
         保存先ファイルパス
@@ -222,7 +232,7 @@ def save_monthly_report_to_file(
 
     # paper/real 乖離サマリー・ドリフト集計
     accuracy_df = _load_window_accuracy(analytics)
-    _kpi = _load_monthly_kpis(analytics, accuracy_df)
+    _kpi = _load_monthly_kpis(analytics, accuracy_df, drift_since)
     diff = _kpi.diff_summary
     drift_count = _kpi.drift_count
     # 件数が0のときの平均はアダプタが 0.0 で補った値なので、計測値として出さない
@@ -310,6 +320,7 @@ def save_monthly_report_to_file(
         "",
         f"閾値超過銘柄数: {drift_count}",
         "",
+        *paper_weeks_lines(str(Path(get_results_dir()) / "paper"), summary.target_month),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
