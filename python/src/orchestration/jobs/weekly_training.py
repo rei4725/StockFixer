@@ -9,6 +9,7 @@ from typing import Optional
 from src.orchestration.job_errors import LockWaitExpiredJobError
 from src.orchestration.jobs.common import _handle_stage_error, _notify_stage_failure
 from src.orchestration.types import PipelineStage
+from src.utils.japan_time import parse_iso_datetime
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -130,12 +131,9 @@ def _parse_utc(value) -> Optional[datetime]:
     if not isinstance(value, str):
         return None
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parse_iso_datetime(value)
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed
 
 
 def _window_emptied_by_production_change(result: dict) -> bool:
