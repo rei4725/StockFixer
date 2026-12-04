@@ -74,12 +74,14 @@ class PostgresAnalyticsQuery(AnalyticsQuery):
         recent_n: int = 30,
         model_name: str = "production",
         raise_on_error: bool = False,
+        since: Optional[datetime] = None,
     ) -> pd.DataFrame:
         return _accuracy.load_drift_summary(
             horizon=horizon,
             recent_n=recent_n,
             model_name=model_name,
             raise_on_error=raise_on_error,
+            since=since,
         )
 
     def prediction_accuracy(
