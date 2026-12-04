@@ -3,6 +3,7 @@
 各ポートのインメモリ実装。ユニットテストで DuckDB や外部 API なしに動作確認できる。
 """
 
+from datetime import datetime
 from typing import Any, Optional
 
 import pandas as pd
@@ -299,8 +300,12 @@ class InMemoryAnalyticsQuery(AnalyticsQuery):
         recent_n: int = 30,
         model_name: str = "production",
         raise_on_error: bool = False,
+        since: Optional[datetime] = None,
     ) -> pd.DataFrame:
-        self.calls.append(("drift_summary", {"horizon": horizon, "recent_n": recent_n}))
+        args: dict[str, Any] = {"horizon": horizon, "recent_n": recent_n}
+        if since is not None:
+            args["since"] = since
+        self.calls.append(("drift_summary", args))
         return self._drift.copy()
 
     def prediction_accuracy(
