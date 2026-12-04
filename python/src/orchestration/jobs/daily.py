@@ -6,7 +6,9 @@
 
 import threading
 from collections import Counter
+from collections.abc import Mapping
 from datetime import date
+from typing import Any
 
 from src.orchestration.jobs.accuracy_json import (
     append_accuracy_json_sectors,
@@ -353,13 +355,27 @@ def run_daily_auto_order():
     # 注文ごとの失敗（SL/TP の売りを含む）も知らせの後にジョブの失敗にする（#1074）。
     # daily_auto_order は max_retries: 0 のため、失敗にしても発注は呼び直されない。
     if stats.get("errors", 0) > 0:
-        # params の門の1件は注文の失敗と分けて書く（#2191）
-        if stats.get("params_unreadable_reason"):
-            raise RuntimeError(
-                f"自動発注で注文の失敗が {stats['errors'] - 1} 件、"
-                "optimal_params.json が読めず新規を止めた"
-            )
-        raise RuntimeError(f"自動発注で注文の失敗が {stats['errors']} 件あった")
+        raise RuntimeError(_auto_order_failure_message(stats))
+
+
+def _auto_order_failure_message(stats: Mapping[str, Any]) -> str:
+    """自動発注のジョブの失敗の文。注文の失敗でない errors は分けて書く。
+
+    params の門の1件（#2191）と、SL/TP を既定の損切りの線で判定した保有（#2548）は、
+    注文の失敗の数から引いて別に書く。
+    """
+    from src.trading.execution.stats import count_params_default_holdings
+
+    params_gate = 1 if stats.get("params_unreadable_reason") else 0
+    default_line = count_params_default_holdings(stats)
+    if not params_gate and not default_line:
+        return f"自動発注で注文の失敗が {stats['errors']} 件あった"
+    parts = [f"自動発注で注文の失敗が {stats['errors'] - params_gate - default_line} 件"]
+    if default_line:
+        parts.append(f"SL/TP を既定の損切りの線で判定した保有 {default_line} 件")
+    if params_gate:
+        parts.append("optimal_params.json が読めず新規を止めた")
+    return "、".join(parts)
 
 
 # 8:50 の自動発注と 9:00 のホライズン決済のジョブが同時に判定して二重に決済しないため（#1321）
