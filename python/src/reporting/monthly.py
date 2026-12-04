@@ -28,6 +28,7 @@ from src.reporting.kpi import (
 )
 from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
+from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_wf_market import wf_market_lines
 from src.reporting.types import MonthlyReportSummary, WfMarketKPI
 from src.utils.data_path_utils import get_results_dir
@@ -310,6 +311,7 @@ def save_monthly_report_to_file(
         "",
         f"閾値超過銘柄数: {drift_count}",
         "",
+        *paper_weeks_lines(str(Path(get_results_dir()) / "paper"), summary.target_month),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
