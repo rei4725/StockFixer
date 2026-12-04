@@ -378,6 +378,7 @@ def run_weekly_db_maintenance() -> None:
     from datetime import datetime, timezone
 
     from config.settings import DB_COMPACT_ENABLED, DB_LOG_RETENTION_DAYS, DB_SIZE_ALERT_GB
+    from src.orchestration.jobs.db_maintenance_record import write_db_maintenance_record
     from src.reporting.discord.discord_utils import (
         send_db_maintenance_completion,
         send_webhook_text,
@@ -434,6 +435,7 @@ def run_weekly_db_maintenance() -> None:
         size_before,
         size_after,
     )
+    write_db_maintenance_record(size_before, size_after, deleted, vacuumed, elapsed, error_msg)
     # 銘柄マスタ（社名）を JPX 一覧から埋め直す。落ちても WARNING で戻り、通知は続ける（#1080）
     run_symbol_master_refresh()
 

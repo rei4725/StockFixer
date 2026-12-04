@@ -10,6 +10,12 @@ from unittest.mock import MagicMock, patch
 import pandas as pd
 import pytest
 
+# challenger_window は関数の中で shadow_evaluation を遅れて import する。下のテストが
+# src.prediction.db.load_prediction_accuracy を patch している間にその import が初めて走ると、
+# shadow_evaluation のモジュールの名前 load_prediction_accuracy が偽物に結びついたまま残り、
+# 後の test_shadow_mode の DB を読むテストが0行になる（#2530）。patch の前に読み込んでおく。
+import src.prediction.shadow_evaluation  # noqa: F401,E402
+
 _TODAY_AT = "20261019_223000"
 _SECTORS = {
     "7203": "Consumer Cyclical",
