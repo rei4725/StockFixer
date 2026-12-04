@@ -9,15 +9,13 @@
 - 無い項目は空（None）にする
 """
 
-import glob
-import json
 import math
-import os
 import re
 from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import read_named_json_files
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -82,23 +80,7 @@ def _detail_counts(entries: list[dict] | None, previous: list[dict] | None) -> d
 
 def read_drift_check_files(record_dir: str) -> list[tuple[str, dict]]:
     """record_dir の YYYY-MM-DD.json を日の順に読み、(日付, 中身) を返す（読めないものは飛ばす）。"""
-    records: list[tuple[str, dict]] = []
-    for path in sorted(glob.glob(os.path.join(record_dir, "*.json"))):
-        match = _DATE_PATTERN.match(os.path.basename(path))
-        if match is None:
-            logger.warning("ドリフトチェックの記録の名前の形が違うため飛ばす: %s", path)
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            logger.warning("ドリフトチェックの記録を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(data, dict):
-            logger.warning("ドリフトチェックの記録の形が違うため飛ばす: %s", path)
-            continue
-        records.append((match.group(1), data))
-    return records
+    return read_named_json_files(record_dir, _DATE_PATTERN, "ドリフトチェックの記録", logger)
 
 
 def load_drift_check_records(record_dir: str) -> list[dict]:
