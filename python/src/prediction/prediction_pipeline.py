@@ -531,5 +531,14 @@ def run_accuracy_check(
             + ", ".join(ohlcv_read_failed[:_NO_FUTURE_SAMPLE_LIMIT])
         )
 
+    # 採点の行は版にかかわらず model_name="production" なので、production の版の境より後の
+    # 予想だけで数える。境が分からなければ絞らず、challenger には境を当てない（#2556）
+    since: datetime | None = None
+    if model_name == "production":
+        from src.prediction.challenger_window import current_production_changed_at
+
+        since = current_production_changed_at()
     # 集計の読み込みの失敗も空の表にせず例外にする（#2392）
-    return load_drift_summary(horizon=horizon, model_name=model_name, raise_on_error=True)
+    return load_drift_summary(
+        horizon=horizon, model_name=model_name, raise_on_error=True, since=since
+    )
