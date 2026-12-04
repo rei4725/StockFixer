@@ -51,7 +51,8 @@ from src.prediction.promotion_criteria import (  # noqa: F401  基準4の線と 
     _hit_rate_criterion,
     _wf_mean,
 )
-from src.prediction.shadow_evaluation import DEFAULT_EVALUATION_DAYS, _with_market_day
+from src.prediction.shadow_evaluation import DEFAULT_EVALUATION_DAYS
+from src.prediction.shadow_metrics import _with_market_day
 from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.db.experiment import load_experiment_runs
