@@ -368,7 +368,16 @@ def run_walk_forward_comparison_report(
 
             summary = _summarize_wf_result(wf_df, market=market, symbol=symbol)
             _record_row(rows, progress_path, summary)
-            # 実験記録（R-211）: WF実行ごとにパフォーマンスを記録する
+        except Exception as exc:
+            failed += 1
+            _record_row(
+                rows, progress_path, {"market": market, "symbol": symbol, "error": str(exc)}
+            )
+            logger.error(f"[WF] 実行失敗: {market}/{symbol}: {exc}", exc_info=True)
+            continue
+        # 実験記録（R-211）: WF実行ごとにパフォーマンスを記録する。
+        # 記録だけが落ちても成績の行は成功のまま残し、失敗に数えない（#2611）
+        try:
             save_experiment_run(
                 run_id=generate_run_id(),
                 market=market,
@@ -389,13 +398,12 @@ def run_walk_forward_comparison_report(
                     "sharpe_ratio": summary.get("sharpe_ratio"),
                 },
             )
-            logger.info(f"[WF] 実行完了: {market}/{symbol}")
         except Exception as exc:
-            failed += 1
-            _record_row(
-                rows, progress_path, {"market": market, "symbol": symbol, "error": str(exc)}
+            logger.error(
+                f"[WF] 実験記録の保存失敗: {market}/{symbol}: {type(exc).__name__}: {exc}",
+                exc_info=True,
             )
-            logger.error(f"[WF] 実行失敗: {market}/{symbol}: {exc}", exc_info=True)
+        logger.info(f"[WF] 実行完了: {market}/{symbol}")
 
     current_df = pd.DataFrame(rows)
     summary_path = report_dir / f"wf_summary_{ts}.csv"
