@@ -85,6 +85,8 @@ class TestRunDailyAutoOrder(unittest.TestCase):
             skipped=0,
             skip_reasons=None,
             details=None,
+            params_default_holdings=0,
+            params_gate_stopped=False,
         )
 
     @patch("src.reporting.discord.discord_utils.send_daily_order_completion")

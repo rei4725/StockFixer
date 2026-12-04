@@ -11,6 +11,7 @@ import glob
 import json
 import logging
 import os
+import re
 
 
 def read_json_reports(
@@ -35,3 +36,34 @@ def read_json_reports(
         report.setdefault(name_key, os.path.splitext(os.path.basename(path))[0])
         reports.append(report)
     return reports
+
+
+def read_named_json_files(
+    directory: str,
+    name_pattern: re.Pattern[str],
+    label: str,
+    logger: logging.Logger,
+) -> list[tuple[str, dict]]:
+    """directory の *.json を名前の順に読み、(名前の1つ目の組, 中身) を返す（#2572）。
+
+    drift_check_trend と prediction_coverage_trend に写していた本文を1か所にする。
+    名前が name_pattern に合わないもの、読めないもの、dict でないものは、
+    呼び手の logger で「<label>の…」の警告を出して飛ばす（label の後に空白を入れない）。
+    """
+    records: list[tuple[str, dict]] = []
+    for path in sorted(glob.glob(os.path.join(directory, "*.json"))):
+        match = name_pattern.match(os.path.basename(path))
+        if match is None:
+            logger.warning("%sの名前の形が違うため飛ばす: %s", label, path)
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            logger.warning("%sを読めず飛ばす: %s (%s)", label, path, e)
+            continue
+        if not isinstance(data, dict):
+            logger.warning("%sの形が違うため飛ばす: %s", label, path)
+            continue
+        records.append((match.group(1), data))
+    return records
