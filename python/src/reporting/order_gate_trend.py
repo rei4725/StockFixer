@@ -21,6 +21,9 @@
   8:50 と 16:30 の記録から同じ鍵で読み、連続損失の列のさらに右に置く（#2262）。鍵の無い記録・null は欠け
 - params が読めずに新規を止めた朝の理由（params_unreadable_reason）は、どれかの記録に鍵があるときだけ、
   有無にして銘柄の数の列のさらに右に置く（#2404）。文は True、null は False、鍵の無い記録（16:30 も）は欠け
+- errors の列は記録の errors をそのまま写し、8:50 では params の門の1件と既定の線の保有も含む。
+  それらを引いた注文の失敗の数（order_failure_count）は、どれかの記録に鍵があるときだけ、
+  params の列のさらに右に置く（#2583）。鍵の無い古い記録と 16:30 の記録は欠け
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -96,6 +99,8 @@ CONSECUTIVE_COLUMNS: tuple[str, ...] = (
 N_SYMBOLS_COLUMN = "correlation_n_symbols"
 # params が読めずに新規を止めた朝の有無の列（#2404）。どれかの記録に鍵があるときだけ、表の右端に置く
 PARAMS_UNREADABLE_COLUMN = "params_unreadable_reason"
+# 門と既定の線の保有を引いた注文の失敗の数の列（#2583）。どれかの記録に鍵があるときだけ、表の右端に置く
+ORDER_FAILURE_COLUMN = "order_failure_count"
 SKIP_PREFIX = "skip_"
 _KEY_COLUMNS = ["date", "route"]
 _BASE_COLUMNS = (
@@ -247,6 +252,10 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
     for row, record in zip(rows, records):
         for key in params:
             row[key] = _has_error(record, key)
+    failures = [ORDER_FAILURE_COLUMN] if any(ORDER_FAILURE_COLUMN in r for r in records) else []
+    for row, record in zip(rows, records):
+        for key in failures:
+            row[key] = _count(record.get(key))
     columns = (
         _BASE_COLUMNS
         + [SKIP_PREFIX + k for k in reason_keys]
@@ -254,9 +263,10 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
         + consecutive
         + n_symbols
         + params
+        + failures
     )
     df = pd.DataFrame(rows, columns=columns)
-    for column in consecutive + n_symbols:
+    for column in consecutive + n_symbols + failures:
         df[column] = df[column].astype("Int64")
     for column in params:
         df[column] = df[column].astype("boolean")
