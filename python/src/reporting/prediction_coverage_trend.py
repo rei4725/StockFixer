@@ -11,15 +11,13 @@
 - n_stale_repeated は前の記録の同じ節の stale_symbols と重なる数で、前が無ければ空にする
 """
 
-import glob
-import json
 import math
-import os
 import re
 from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import read_named_json_files
 from src.reporting.markdown_table import format_markdown_table
 from src.utils.logger import get_logger
 
@@ -53,23 +51,7 @@ _DATE_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
 def read_prediction_coverage_files(record_dir: str) -> list[tuple[str, dict]]:
     """record_dir の YYYY-MM-DD.json を日の順に読み、(日付, 中身) を返す（読めないものは飛ばす）。"""
-    records: list[tuple[str, dict]] = []
-    for path in sorted(glob.glob(os.path.join(record_dir, "*.json"))):
-        match = _DATE_PATTERN.match(os.path.basename(path))
-        if match is None:
-            logger.warning("予想の回の記録の名前の形が違うため飛ばす: %s", path)
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            logger.warning("予想の回の記録を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(data, dict):
-            logger.warning("予想の回の記録の形が違うため飛ばす: %s", path)
-            continue
-        records.append((match.group(1), data))
-    return records
+    return read_named_json_files(record_dir, _DATE_PATTERN, "予想の回の記録", logger)
 
 
 def _stale_keys(section: dict) -> set[tuple[str, str]] | None:

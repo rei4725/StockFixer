@@ -2,10 +2,16 @@
 
 import json
 import logging
+import re
 from pathlib import Path
 
-from src.reporting import paper_weekly_trend, volatility_compare_trend
-from src.reporting.json_reports import read_json_reports
+from src.reporting import (
+    drift_check_trend,
+    paper_weekly_trend,
+    prediction_coverage_trend,
+    volatility_compare_trend,
+)
+from src.reporting.json_reports import read_json_reports, read_named_json_files
 
 _LOGGER = logging.getLogger("test_json_reports")
 
@@ -113,3 +119,85 @@ def test_load_compare_reports_keeps_result_and_warnings(tmp_path, caplog):
     assert len(messages) == 2
     assert messages[0].startswith(f"比べの JSON を読めず飛ばす: {tmp_path / '2026-W03.json'} (")
     assert messages[1] == f"比べの JSON の形が違うため飛ばす: {tmp_path / '2026-W04.json'}"
+
+
+# --- read_named_json_files（#2572） ---
+
+_DATE_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
+
+
+def _fill_dated_dir(directory: Path) -> None:
+    _write(directory / "2026-01-03.json", {"v": 3})
+    _write(directory / "2026-01-01.json", {"v": 1})
+    _write(directory / "notes.json", {"v": 0})
+    (directory / "2026-01-02.json").write_text("{broken", encoding="utf-8")
+    _write(directory / "2026-01-04.json", [1, 2])
+    _write(directory / "2026-01-05.txt", {"v": 5})
+
+
+def test_named_reads_in_name_order_and_returns_first_group(tmp_path):
+    _write(tmp_path / "2026-01-03.json", {"v": 3})
+    _write(tmp_path / "2026-01-01.json", {"v": 1})
+    _write(tmp_path / "2026-01-02.json", {"v": 2})
+
+    records = read_named_json_files(str(tmp_path), _DATE_PATTERN, "テストの記録", _LOGGER)
+
+    assert records == [
+        ("2026-01-01", {"v": 1}),
+        ("2026-01-02", {"v": 2}),
+        ("2026-01-03", {"v": 3}),
+    ]
+
+
+def test_named_skips_bad_name_broken_and_non_dict_with_warnings(tmp_path, caplog):
+    _fill_dated_dir(tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger=_LOGGER.name):
+        records = read_named_json_files(str(tmp_path), _DATE_PATTERN, "テストの記録", _LOGGER)
+
+    assert records == [("2026-01-01", {"v": 1}), ("2026-01-03", {"v": 3})]
+    messages = _messages(caplog, _LOGGER.name)
+    assert len(messages) == 3
+    assert messages[0].startswith(f"テストの記録を読めず飛ばす: {tmp_path / '2026-01-02.json'} (")
+    assert messages[1] == f"テストの記録の形が違うため飛ばす: {tmp_path / '2026-01-04.json'}"
+    assert messages[2] == f"テストの記録の名前の形が違うため飛ばす: {tmp_path / 'notes.json'}"
+
+
+def test_named_empty_or_missing_directory_returns_empty(tmp_path):
+    assert read_named_json_files(str(tmp_path), _DATE_PATTERN, "x", _LOGGER) == []
+    assert read_named_json_files(str(tmp_path / "none"), _DATE_PATTERN, "x", _LOGGER) == []
+
+
+def _assert_dated_reader_keeps_result_and_warnings(tmp_path, caplog, module, reader, label):
+    _fill_dated_dir(tmp_path)
+    name = module.logger.name
+
+    with caplog.at_level(logging.WARNING, logger=name):
+        records = reader(str(tmp_path))
+
+    assert records == [("2026-01-01", {"v": 1}), ("2026-01-03", {"v": 3})]
+    messages = _messages(caplog, name)
+    assert len(messages) == 3
+    assert messages[0].startswith(f"{label}を読めず飛ばす: {tmp_path / '2026-01-02.json'} (")
+    assert messages[1] == f"{label}の形が違うため飛ばす: {tmp_path / '2026-01-04.json'}"
+    assert messages[2] == f"{label}の名前の形が違うため飛ばす: {tmp_path / 'notes.json'}"
+
+
+def test_read_drift_check_files_keeps_result_and_warnings(tmp_path, caplog):
+    _assert_dated_reader_keeps_result_and_warnings(
+        tmp_path,
+        caplog,
+        drift_check_trend,
+        drift_check_trend.read_drift_check_files,
+        "ドリフトチェックの記録",
+    )
+
+
+def test_read_prediction_coverage_files_keeps_result_and_warnings(tmp_path, caplog):
+    _assert_dated_reader_keeps_result_and_warnings(
+        tmp_path,
+        caplog,
+        prediction_coverage_trend,
+        prediction_coverage_trend.read_prediction_coverage_files,
+        "予想の回の記録",
+    )
