@@ -7,18 +7,18 @@
 
 from dataclasses import replace
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from src.trading.types import TradingGateStatus
+from src.utils.japan_time import JAPAN_TIMEZONE, predicted_at_to_jst
 from src.utils.logger import get_logger
 
 from .stats import OrderExecutionStats
 
 logger = get_logger(__name__)
 
-_JST = ZoneInfo("Asia/Tokyo")
+_JST = JAPAN_TIMEZONE
 
 
 def _local_now() -> datetime:
@@ -28,11 +28,10 @@ def _local_now() -> datetime:
 
 def _jst_day(predicted_at: object, local_now: datetime) -> str:
     """predicted_at（YYYYMMDD_HHMMSS、プロセスの時計の時刻）の JST の日付を返す。読めなければ空。"""
-    try:
-        naive = datetime.strptime(str(predicted_at)[:15], "%Y%m%d_%H%M%S")
-    except ValueError:
+    jst = predicted_at_to_jst(predicted_at, local_now.tzinfo)
+    if jst is None:
         return ""
-    return naive.replace(tzinfo=local_now.tzinfo).astimezone(_JST).strftime("%Y%m%d")
+    return jst.strftime("%Y%m%d")
 
 
 def _note_no_predictions(market: str, stats: OrderExecutionStats) -> None:

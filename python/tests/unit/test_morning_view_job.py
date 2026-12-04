@@ -299,6 +299,21 @@ def test_judge_skips_holiday(monkeypatch, flag_on):
     assert calls.order == []
 
 
+def test_judge_change_pct_is_none_when_previous_close_is_zero():
+    # 今日の足でも前日の終値が 0 なら比を割れないので None
+    quotes = [CloseQuote("^N225", 38380.0, 0.0, TODAY)]
+    assert job.judge_change_pct(TODAY, quotes) is None
+
+
+def test_judge_change_pct_is_none_without_nikkei_bar():
+    # 日経平均以外の銘柄の今日の足だけでは比を出さない
+    quotes = [
+        CloseQuote("^GSPC", 6060.0, 6000.0, TODAY),
+        CloseQuote("NIY=F", 38380.0, 38000.0, TODAY),
+    ]
+    assert job.judge_change_pct(TODAY, quotes) is None
+
+
 # ── SCHEDULE_CONFIG ────────────────────────────────────
 
 
