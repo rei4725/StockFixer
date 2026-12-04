@@ -1,6 +1,7 @@
 """OrderExecutionPipeline の集計型定義。"""
 
-from typing import TypedDict
+from collections.abc import Mapping
+from typing import Any, TypedDict
 
 from src.trading.brokers.base import OrderSide, OrderType
 
@@ -120,6 +121,16 @@ def note_order(
             "is_market": order_type == OrderType.MARKET,
         }
     )
+
+
+# SL/TP の判定で optimal_params.json が読めず、既定の損切りの線にした保有の段（#2548）
+SL_TP_PARAMS_DEFAULT_STEP = "sl_tp_params_default"
+
+
+def count_params_default_holdings(stats: Mapping[str, Any]) -> int:
+    """order_exception_symbols のうち、SL/TP を既定の損切りの線で判定した保有の数（#2548）。"""
+    rows = stats.get("order_exception_symbols") or []
+    return sum(1 for row in rows if row.get("step") == SL_TP_PARAMS_DEFAULT_STEP)
 
 
 def note_exception(stats: OrderExecutionStats, symbol: str, step: str) -> None:
