@@ -55,7 +55,7 @@ class FetchErrorSymbol:
 
 @dataclass
 class FetchSymbol:
-    """段差の足で外した1銘柄。"""
+    """スキップで外した1銘柄（段差の足・相場の指標・そのほかの一覧で使う）。"""
 
     market: str
     symbol: str
@@ -80,6 +80,8 @@ class DataFetchRecord:
     failed_symbols: list[FetchErrorSymbol] = field(default_factory=list)
     price_step_symbols: list[FetchSymbol] = field(default_factory=list)
     stale_bar_symbols: list[StaleBarSymbol] = field(default_factory=list)
+    skipped_macro_symbols: list[FetchSymbol] = field(default_factory=list)
+    skipped_other_symbols: list[FetchSymbol] = field(default_factory=list)
 
 
 def _field(item: object, name: str) -> Any:
@@ -113,6 +115,8 @@ def build_fetch_record(
         _key(s) for s in batch_result.macro_missing
     }
     price_steps: list[FetchSymbol] = []
+    macro_skips: list[FetchSymbol] = []
+    other_skips: list[FetchSymbol] = []
     for item in batch_result.skipped:
         market, symbol = _key(item)
         c = _counts(market)
@@ -122,8 +126,10 @@ def build_fetch_record(
             price_steps.append(FetchSymbol(market=market, symbol=symbol))
         elif (market, symbol) in macro_keys:
             c.skipped_macro += 1
+            macro_skips.append(FetchSymbol(market=market, symbol=symbol))
         else:
             c.skipped_other += 1
+            other_skips.append(FetchSymbol(market=market, symbol=symbol))
 
     failed_symbols: list[FetchErrorSymbol] = []
     for item in batch_result.failed:
@@ -156,6 +162,8 @@ def build_fetch_record(
         failed_symbols=sorted(failed_symbols, key=by_symbol),
         price_step_symbols=sorted(price_steps, key=by_symbol),
         stale_bar_symbols=sorted(stale_symbols, key=by_symbol),
+        skipped_macro_symbols=sorted(macro_skips, key=by_symbol),
+        skipped_other_symbols=sorted(other_skips, key=by_symbol),
     )
 
 
