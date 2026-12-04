@@ -100,6 +100,19 @@ def test_counts_and_lists_by_market(tmp_path):
     ]
 
 
+def test_skipped_macro_and_other_symbols_are_named(tmp_path):
+    """相場の指標とそのほかで外した銘柄が、市場と銘柄の順の一覧で残ること（#2549）"""
+    record = build_fetch_record(9, _batch(), {"jp": 5, "us": 4})
+    path = write_fetch_record(record, out_dir=str(tmp_path), now=datetime(2026, 12, 3, 6, 0))
+
+    data = _read(path)
+    assert data["skipped_macro_symbols"] == [
+        {"market": "jp", "symbol": "4063"},
+        {"market": "us", "symbol": "NVDA"},
+    ]
+    assert data["skipped_other_symbols"] == [{"market": "us", "symbol": "TSLA"}]
+
+
 def test_market_total_from_results_without_market_totals():
     """市場ごとの対象が渡らない回は、結果の数から対象を組むこと"""
     record = build_fetch_record(9, _batch())
