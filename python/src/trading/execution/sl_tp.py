@@ -19,7 +19,7 @@ from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 from .pending import _load_pending_exits, _log_pending_skips
 from .recording import _record_order, _recorder
 from .rejection import _is_rejected
-from .stats import OrderExecutionStats, note_exception, note_order
+from .stats import SL_TP_PARAMS_DEFAULT_STEP, OrderExecutionStats, note_exception, note_order
 
 logger = get_logger(__name__)
 
@@ -41,6 +41,8 @@ def _sl_tp_risk(
             exc_info=True,
         )
         stats["errors"] += 1
+        # どの保有を既定の線で判定したかを、記録で注文の失敗と見分けられるよう残す（#2548）
+        note_exception(stats, symbol, SL_TP_PARAMS_DEFAULT_STEP)
         risk = RiskManager(broker, market)
         if DEFAULT_STOP_LOSS_PCT > 0:
             risk.stop_loss_pct = float(DEFAULT_STOP_LOSS_PCT)

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable, Optional
 from src.domain.jp_market_holidays import is_jp_business_day
 from src.orchestration.jobs.jp_holiday_table_notice import notify_jp_holiday_table_if_needed
 from src.orchestration.types import PipelineStage
-from src.utils.japan_time import now_jst
+from src.utils.japan_time import now_jst, predicted_at_to_jst
 from src.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -52,15 +52,10 @@ def is_today_jst(predicted_at: object) -> bool:
     UTC）の時刻なので、その時計の時差で JST に直して JST の今日と比べる。UTC の 00:00
     （JST 09:00）をまたいだやり直しでも、同じ朝の回を今日と見なす。読めなければ False。
     """
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    try:
-        naive = datetime.strptime(str(predicted_at)[:15], "%Y%m%d_%H%M%S")
-    except ValueError:
+    jst = predicted_at_to_jst(predicted_at, _local_now().tzinfo)
+    if jst is None:
         return False
-    local = naive.replace(tzinfo=_local_now().tzinfo)
-    return local.astimezone(ZoneInfo(_JST_NAME)).strftime("%Y%m%d") == today_jst_key()
+    return jst.strftime("%Y%m%d") == today_jst_key()
 
 
 def skip_if_running(lock: threading.Lock, job_label: str) -> Callable:

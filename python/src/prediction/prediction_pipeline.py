@@ -190,7 +190,14 @@ def predict_all_unified(
                 if result is not None:
                     output_rows.append(result)
 
-    log_unified_prediction_summary(len(output_rows), len(all_keys), stale_keys, error_keys)
+    log_unified_prediction_summary(
+        len(output_rows),
+        len(all_keys),
+        stale_keys,
+        error_keys,
+        all_keys=[(m, s) for m, s in all_keys],
+        predicted_keys=[(r.market, r.symbol) for r in output_rows],
+    )
     if on_error is not None:
         for market, symbol in error_keys:
             on_error(market, symbol)

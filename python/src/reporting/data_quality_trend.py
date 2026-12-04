@@ -9,13 +9,14 @@
 - 銘柄の数は、同じ日・市場・check_name・level に同じ銘柄が何度書かれても1つに数える
 """
 
-from datetime import datetime, timezone
+from datetime import timezone
 from typing import Iterable
 
 import pandas as pd
 
 from src.reporting.markdown_table import format_markdown_table
 from src.utils.db.quality_log import QualityLogRecord
+from src.utils.japan_time import parse_iso_datetime
 
 _KEY_COLUMNS = ["date", "market", "check_name", "level"]
 _COLUMNS = _KEY_COLUMNS + ["count", "symbols"]
@@ -23,9 +24,7 @@ _COLUMNS = _KEY_COLUMNS + ["count", "symbols"]
 
 def checked_date(checked_at: str) -> str:
     """checked_at（ISO 8601 の文字列）を UTC の日付 YYYY-MM-DD にする（tz の無い値は UTC とみなす）。"""
-    value = datetime.fromisoformat(checked_at)
-    if value.tzinfo is None:
-        value = value.replace(tzinfo=timezone.utc)
+    value = parse_iso_datetime(checked_at)
     return value.astimezone(timezone.utc).date().isoformat()
 
 

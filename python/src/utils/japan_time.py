@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 JAPAN_TIMEZONE = ZoneInfo("Asia/Tokyo")
 DEFAULT_JA_DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S JST"
 DEFAULT_UTC_DATETIME_FORMAT = "%Y-%m-%dT%H:%M:%S%z"
+PREDICTED_AT_FORMAT = "%Y%m%d_%H%M%S"
+
+
+def predicted_at_to_jst(predicted_at: object, local_tz: tzinfo | None) -> datetime | None:
+    """predicted_at（プロセスの時計の YYYYMMDD_HHMMSS）を JST の時刻にする。読めなければ None。
+
+    predicted_at は保存の側の datetime.now() なので、その時計の tzinfo（local_tz）を付けてから
+    JST に直す。呼ぶ側はテストで差し替えられる自分の時計の tzinfo を渡す。
+    """
+    try:
+        naive = datetime.strptime(str(predicted_at)[:15], PREDICTED_AT_FORMAT)
+    except ValueError:
+        return None
+    return naive.replace(tzinfo=local_tz).astimezone(JAPAN_TIMEZONE)
 
 
 def now_jst() -> datetime:
