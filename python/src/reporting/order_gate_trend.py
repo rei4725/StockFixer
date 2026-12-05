@@ -27,13 +27,12 @@
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
-import glob
-import json
 import os
 from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import read_json_reports
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -119,20 +118,7 @@ def read_order_records(dir_path: str, label: str = "発注の記録") -> list[di
     読めないファイル・dict でない JSON は label を頭にした WARNING を出して飛ばす。
     date の鍵が無い記録にはファイル名の語幹を date に足す（ある記録は上書きしない）。
     """
-    records: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(dir_path, "*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                record = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("%sの JSON を読めず飛ばす: %s (%s)", label, path, e)
-            continue
-        if not isinstance(record, dict):
-            logger.warning("%sの JSON の形が違うため飛ばす: %s", label, path)
-            continue
-        record.setdefault("date", os.path.splitext(os.path.basename(path))[0])
-        records.append(record)
-    return records
+    return read_json_reports(dir_path, "*.json", "date", f"{label}の JSON", logger)
 
 
 def _load_dir(dir_path: str, route: str) -> list[dict]:
