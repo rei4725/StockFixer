@@ -523,6 +523,9 @@ def run_accuracy_check(
         f"精度チェック完了: {len(new_rows)}件 採点, {saved}件 保存 "
         f"(読み込み={len(df_pred)}件, 飛ばした理由: {skipped_str})"
     )
+    from src.prediction.accuracy_skip_record import write_accuracy_skip_record  # #2648
+
+    write_accuracy_skip_record(model_name, horizon, len(df_pred), len(new_rows), saved, skipped)
 
     # 足を読めなかった銘柄があれば、保存の後に例外にして日次の [2/6] の知らせに乗せる（#2392）
     if ohlcv_read_failed:
