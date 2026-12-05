@@ -9,12 +9,11 @@
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
-import math
 from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import read_json_reports
+from src.reporting.json_reports import finite_number, read_json_reports
 from src.reporting.markdown_table import format_markdown_table
 from src.utils.logger import get_logger
 
@@ -42,13 +41,6 @@ def load_compare_reports(compare_dir: str) -> list[dict]:
     return read_json_reports(compare_dir, "*.json", "week", "比べの JSON", logger)
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
-
-
 def _diff(value: float | None, base: float | None) -> float | None:
     if value is None or base is None:
         return None
@@ -67,22 +59,22 @@ def _market_rows(week: str, market: str, section: dict) -> list[dict]:
         "market": market,
         "period_start": period.get("start"),
         "period_end": period.get("end"),
-        "symbols": _number(section.get("symbols")),
-        "symbols_failed": _number(section.get("symbols_failed")),
+        "symbols": finite_number(section.get("symbols")),
+        "symbols_failed": finite_number(section.get("symbols_failed")),
     }
     for column in _LIMIT_COLUMNS:
-        base[column] = _number(section.get(column))
+        base[column] = finite_number(section.get(column))
     entries = [form for form in forms if isinstance(form, dict)]
     fixed = next((form for form in entries if form.get("form") == FIXED_FORM), None)
     rows: list[dict] = []
     for form in entries:
         row: dict[str, Any] = dict(base)
         row["form"] = str(form.get("form", ""))
-        row["k"] = _number(form.get("k"))
+        row["k"] = finite_number(form.get("k"))
         for metric in FORM_METRICS:
-            row[metric] = _number(form.get(metric))
+            row[metric] = finite_number(form.get(metric))
         for metric, column in zip(DIFF_METRICS, _DIFF_COLUMNS):
-            fixed_value = None if fixed is None else _number(fixed.get(metric))
+            fixed_value = None if fixed is None else finite_number(fixed.get(metric))
             row[column] = _diff(row[metric], fixed_value)
         rows.append(row)
     return rows

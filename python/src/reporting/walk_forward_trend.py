@@ -17,6 +17,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -100,26 +101,9 @@ def load_walk_forward_trend(report_dir: str) -> pd.DataFrame:
     return build_walk_forward_trend(load_walk_forward_summaries(report_dir))
 
 
-def _cell(value: Any) -> str:
-    if value is None or value is pd.NA:
-        return "null"
-    if isinstance(value, float):
-        return "null" if value != value else f"{value:.4g}"
-    return str(value)
-
-
 def format_walk_forward_trend_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（欠けは null。行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df, null_cell)
 
 
 def format_walk_forward_trend_csv(df: pd.DataFrame) -> str:
