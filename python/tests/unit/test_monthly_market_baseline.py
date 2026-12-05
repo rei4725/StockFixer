@@ -11,6 +11,7 @@ from src.infrastructure.in_memory import InMemoryAnalyticsQuery
 from src.prediction.baseline_metrics import baseline_metrics
 from src.reporting.monthly import save_monthly_report_to_file
 from src.reporting.monthly_market_baseline import market_baseline_lines
+from src.reporting.monthly_report_trend import parse_monthly_market_rows
 from src.reporting.types import MonthlyReportSummary
 
 _HEADER = "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr | 予想の上げ率 |"
@@ -134,6 +135,96 @@ class TestMarketBaselineLines:
         )
         lines = market_baseline_lines(df, baseline_metrics)
         assert "| jp | 1 | 100.00% | 100.00% | +0.00pt | N/A | 100.00% |" in lines
+
+
+_CHALLENGER_HEADING = "## challenger の市場別の的中率と基準（直近30日）"
+_CH_JP = "| jp | 2 | 50.00% | 50.00% | +0.00pt | 1.00 | 100.00% |"
+_CH_US = "| us | 1 | 100.00% | 100.00% | +0.00pt | N/A | 100.00% |"
+
+
+def _window_with_challenger() -> pd.DataFrame:
+    """_window に challenger の行を足す（#2617）。
+
+    窓の中の challenger は jp 2件（的中 1/2、実際の上げ 1/2）と us 1件（_window の行）。
+    窓の外の challenger の行は数えない。
+    """
+    recent = _utc_stamp(2)
+    extra = pd.DataFrame(
+        [
+            ("jp", "challenger", recent, 0.01, -0.01),
+            ("jp", "challenger", recent, 0.02, 0.02),
+            ("jp", "challenger", _utc_stamp(60), -0.05, 0.05),
+        ],
+        columns=["market", "model_name", "predicted_at", "predicted_ratio", "actual_ratio"],
+    )
+    return pd.concat([_window(), extra], ignore_index=True)
+
+
+def _production_only() -> pd.DataFrame:
+    df = _window_with_challenger()
+    return df[df["model_name"] == "production"].reset_index(drop=True)
+
+
+class TestChallengerSection:
+    def test_challenger_section_after_production(self):
+        lines = market_baseline_lines(_window_with_challenger(), baseline_metrics)
+        assert _CHALLENGER_HEADING in lines
+        start = lines.index(_CHALLENGER_HEADING)
+        # production の節は前のまま先頭に出る
+        assert lines[:start] == market_baseline_lines(_production_only(), baseline_metrics)
+        challenger = lines[start:]
+        assert _HEADER in challenger
+        assert challenger.index(_CH_JP) < challenger.index(_CH_US)
+        rows = [
+            line for line in challenger if line.startswith("| jp |") or line.startswith("| us |")
+        ]
+        assert rows == [_CH_JP, _CH_US]
+
+    def test_no_challenger_rows_no_section(self):
+        df = _production_only()
+        lines = market_baseline_lines(df, baseline_metrics)
+        assert _CHALLENGER_HEADING not in lines
+        assert not any("challenger" in line for line in lines)
+        assert lines[-2] == "予想の上げ率が 100% に近い市場は、的中率が実際の上げ率と同じになる。"
+
+    def test_out_of_window_challenger_not_counted(self):
+        df = _production_only()
+        old = pd.DataFrame(
+            [("jp", "challenger", _utc_stamp(60), 0.05, 0.05)],
+            columns=df.columns,
+        )
+        lines = market_baseline_lines(pd.concat([df, old], ignore_index=True), baseline_metrics)
+        assert _CHALLENGER_HEADING not in lines
+        # 窓の中と外が混ざるときも、窓の中の2件だけを数える
+        lines = market_baseline_lines(_window_with_challenger(), baseline_metrics)
+        assert _CH_JP in lines
+
+    def test_trend_parser_reads_production_only(self, tmp_path):
+        analytics = InMemoryAnalyticsQuery(accuracy=_window_with_challenger())
+        summary = MonthlyReportSummary(
+            generated_at="2026-11-01T00:00:00",
+            target_month="2026-10",
+            net_return=None,
+            max_drawdown=None,
+            sharpe_ratio=None,
+            hit_rate=None,
+            avg_slippage=None,
+            wf_snapshot_file=None,
+            symbol_count=None,
+        )
+        with patch("src.reporting.monthly.get_results_dir", return_value=str(tmp_path)):
+            path = save_monthly_report_to_file(
+                summary, analytics=analytics, baseline_fn=baseline_metrics
+            )
+        text = open(path, encoding="utf-8").read()
+        assert _CHALLENGER_HEADING in text
+        rows = parse_monthly_market_rows(text, "2026-10")
+        assert rows is not None
+        baseline = [row for row in rows if row["section"] == "baseline"]
+        assert [(row["market"], row["count"], row["hit_rate"]) for row in baseline] == [
+            ("jp", "4", "75.00%"),
+            ("us", "4", "25.00%"),
+        ]
 
 
 class TestMonthlyReportHasSection:
