@@ -193,8 +193,13 @@ def _safe_sector(sector_getter: SectorGetter, market: str, symbol: str) -> str:
         return UNKNOWN_SECTOR
 
 
-def _sector_breakdown(today_rows: pd.DataFrame, sector_getter: SectorGetter) -> dict:
-    """今日の採点の行の業種ごとの内訳を返す（引けない銘柄は UNKNOWN）。"""
+def _sector_breakdown_with_unknowns(
+    today_rows: pd.DataFrame, sector_getter: SectorGetter
+) -> tuple[dict, list[dict]]:
+    """今日の採点の行の業種ごとの内訳と、業種を引けず UNKNOWN にした銘柄の一覧を返す。
+
+    業種は銘柄ごとに1回だけ引く。一覧は {market, symbol} を銘柄の順に並べる（#2596）。
+    """
     today = _with_abs_error(today_rows)
     sectors: dict[tuple[str, str], str] = {}
     for market, symbol in today[["market", "symbol"]].drop_duplicates().itertuples(index=False):
@@ -204,7 +209,16 @@ def _sector_breakdown(today_rows: pd.DataFrame, sector_getter: SectorGetter) -> 
         index=today.index,
         dtype=object,
     )
-    return _breakdown(today, sector_keys)
+    unknowns = [
+        {"market": str(m), "symbol": str(s)}
+        for m, s in sorted(k for k, sector in sectors.items() if sector == UNKNOWN_SECTOR)
+    ]
+    return _breakdown(today, sector_keys), unknowns
+
+
+def _sector_breakdown(today_rows: pd.DataFrame, sector_getter: SectorGetter) -> dict:
+    """今日の採点の行の業種ごとの内訳を返す（引けない銘柄は UNKNOWN）。"""
+    return _sector_breakdown_with_unknowns(today_rows, sector_getter)[0]
 
 
 def build_horizon_report(
@@ -357,11 +371,16 @@ class DailyAccuracyReport:
         """JSON を output_dir/YYYY-MM-DD.json に書き、そのパスを返す。
 
         Args:
-            sector_getter: (market, symbol) → 業種名（None なら業種を引かず by_sector は空）
+            sector_getter: (market, symbol) → 業種名（None なら業種を引かず by_sector は空、
+                unknown_sector_symbols の欄も足さない）
         """
         if sector_getter is not None:
             for (model, horizon), rows in self.today_rows.items():
-                self.sections[model][horizon]["by_sector"] = _sector_breakdown(rows, sector_getter)
+                section = self.sections[model][horizon]
+                by_sector, unknowns = _sector_breakdown_with_unknowns(rows, sector_getter)
+                section["by_sector"] = by_sector
+                # 同一業種の上限で1つに数えられる業種不明の銘柄を読み返せるように残す（#2596）
+                section["unknown_sector_symbols"] = unknowns
 
         report = {
             "date": self.report_date.isoformat(),
