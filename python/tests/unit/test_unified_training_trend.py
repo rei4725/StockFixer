@@ -89,8 +89,8 @@ def test_run_without_validation_rows_shows_null_not_zero_or_false(tmp_path):
     assert present["up_rate_gap"] == "0"
 
     lines = format_unified_training_csv(df).splitlines()
-    assert lines[1].endswith(",12,500,0,null,null,null,null,null")
-    assert lines[2].endswith(",12,500,173433,0.005,False,0.0,0.0,0.0")
+    assert lines[1].endswith(",12,500,0,null,null,null,null,null,null,null")
+    assert lines[2].endswith(",12,500,173433,0.005,False,0.0,0.0,0.0,null,null")
 
 
 @pytest.mark.parametrize("missing", ["val_predicted_up_rate", "val_actual_up_rate"])
@@ -143,6 +143,26 @@ def test_empty_or_missing_dir_gives_no_data(tmp_path):
         assert format_unified_training_markdown(df) == "データなし"
 
 
+def test_val_accuracy_columns_come_last_and_old_records_show_null(tmp_path):
+    """検証の的中率と順位相関は末尾の2列に出て、鍵の無い古い記録では null になる（#2663）。"""
+    _write(tmp_path, "2026-12-03", LGB)
+    _write(tmp_path, "2026-12-05", LGB, val_direction_accuracy=0.4977, val_rank_corr=0.0113)
+    df = load_unified_training_trend(str(tmp_path))
+
+    assert TREND_COLUMNS[-3:] == ["up_rate_gap", "val_direction_accuracy", "val_rank_corr"]
+    assert df.loc[0, "val_direction_accuracy"] is None
+    assert df.loc[0, "val_rank_corr"] is None
+    assert df.loc[1, "val_direction_accuracy"] == 0.4977
+    assert df.loc[1, "val_rank_corr"] == 0.0113
+
+    old, new = _cells(df, 0), _cells(df, 1)
+    assert (old["val_direction_accuracy"], old["val_rank_corr"]) == ("null", "null")
+    assert (new["val_direction_accuracy"], new["val_rank_corr"]) == ("0.4977", "0.0113")
+    lines = format_unified_training_csv(df).splitlines()
+    assert lines[1].endswith(",-0.25,null,null")
+    assert lines[2].endswith(",-0.25,0.4977,0.0113")
+
+
 def test_reads_what_the_writer_writes(tmp_path, monkeypatch):
     """write_training_record が書いた JSON を、そのまま1行に読む。"""
     now = datetime(2026, 11, 24, 8, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
@@ -175,6 +195,8 @@ def test_reads_what_the_writer_writes(tmp_path, monkeypatch):
         "val_predicted_up_rate": 0.25,
         "val_actual_up_rate": 0.5,
         "up_rate_gap": -0.25,
+        "val_direction_accuracy": 0.5,
+        "val_rank_corr": pytest.approx(2 * 6**0.5 / 9),
     }
 
 
