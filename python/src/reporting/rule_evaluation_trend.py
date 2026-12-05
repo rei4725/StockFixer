@@ -11,15 +11,13 @@
 - 落ちた銘柄の名前は空白でつなぐ（CSV の区切りとぶつけない）
 """
 
-import glob
-import json
-import os
 import re
 from typing import Any
 
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
+from src.reporting.json_reports import read_named_json_files
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -42,23 +40,10 @@ _NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{6})\.json$")
 
 def read_rule_evaluation_files(record_dir: str) -> list[tuple[str, dict]]:
     """record_dir の YYYY-MM-DD_HHMMSS.json を回の順に読み、(名前の時刻, 中身) を返す。"""
-    records: list[tuple[str, dict]] = []
-    for path in sorted(glob.glob(os.path.join(record_dir, "*.json"))):
-        match = _NAME_PATTERN.match(os.path.basename(path))
-        if match is None:
-            logger.warning("週次ルール評価の回の記録の名前の形が違うため飛ばす: %s", path)
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            logger.warning("週次ルール評価の回の記録を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(data, dict):
-            logger.warning("週次ルール評価の回の記録の形が違うため飛ばす: %s", path)
-            continue
-        records.append((match.group(1), data))
-    return sorted(records, key=lambda r: r[0])
+    return sorted(
+        read_named_json_files(record_dir, _NAME_PATTERN, "週次ルール評価の回の記録", logger),
+        key=lambda r: r[0],
+    )
 
 
 def _integer(value: Any) -> int | None:
