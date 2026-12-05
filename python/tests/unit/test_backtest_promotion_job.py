@@ -554,6 +554,28 @@ def test_win_swaps_and_starts_watch(env):
     env["rollback"].assert_not_called()
 
 
+def test_write_result_failure_still_notifies_swap_and_result(env, monkeypatch, caplog):
+    """結果の JSON を書けなくても、入れ替えと評価の結果を知らせ、ジョブを落とさない（#2657）。"""
+    monkeypatch.setattr(job, "write_json_atomic", MagicMock(side_effect=OSError("disk full")))
+
+    with caplog.at_level("ERROR"):
+        result = job.run_backtest_promotion()
+
+    assert result["outcome"] == "won"
+    assert result["swapped"] is True
+    assert result["result_path"] is None
+    assert st.load_state().watch is not None
+    env["result"].assert_called_once()
+    env["swap"].assert_called_once()
+    assert env["swap"].call_args.args[0]["result_path"] is None
+    assert any(
+        r.levelname == "ERROR" and r.exc_info and "結果の JSON" in r.getMessage()
+        for r in caplog.records
+    )
+    # 勝ちの回は記録の失敗でもスケジューラの失敗にしない
+    job.raise_if_backtest_promotion_failed(result)
+
+
 def test_result_file_is_named_by_jst_timestamp(env):
     result = job.run_backtest_promotion()
 
