@@ -13,7 +13,6 @@
 
 import glob
 import json
-import math
 import os
 import re
 from typing import Any, Optional
@@ -21,7 +20,7 @@ from typing import Any, Optional
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv
-from src.reporting.markdown_table import format_markdown_table
+from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -151,17 +150,9 @@ def tail_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
     return df[df["date"].isin(keep)].reset_index(drop=True)
 
 
-def _cell(value: Any) -> str:
-    if value is None or value is pd.NA:
-        return "null"
-    if isinstance(value, float):
-        return "null" if math.isnan(value) else f"{value:.4g}"
-    return str(value)
-
-
 def format_run_stats_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（欠けは null。行が無ければ「データなし」）。"""
-    return format_markdown_table(df, cell=_cell)
+    return format_markdown_table(df, null_cell)
 
 
 def format_run_stats_csv(df: pd.DataFrame) -> str:
