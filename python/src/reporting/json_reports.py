@@ -5,13 +5,28 @@ paper_weekly_trend と volatility_compare_trend に同じ本文で写してい�
 - ファイル名の順に読む
 - 読めないファイル（OSError・ValueError）と dict でないものは、呼び手の logger で警告を出して飛ばす
 - ファイル名の拡張子を除いた名前を name_key に入れる（既にあれば上書きしない）
+
+JSON の値を数として読む finite_number もここに置く（#2653）。
 """
 
 import glob
 import json
 import logging
+import math
 import os
 import re
+from typing import Any
+
+
+def finite_number(value: Any) -> float | None:
+    """数（int・float）なら float にして返す。bool・数でないもの・NaN は None にする（#2653）。
+
+    inf はそのまま返す（置き換えの前の各流れの表の _number と同じ）。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return None if math.isnan(number) else number
 
 
 def read_json_reports(

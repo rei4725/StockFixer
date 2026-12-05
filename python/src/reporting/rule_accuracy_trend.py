@@ -20,6 +20,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
+from src.reporting.json_reports import finite_number
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -58,13 +59,6 @@ def load_rule_accuracy_reports(accuracy_dir: str) -> list[dict]:
     return reports
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
-
-
 def _rule_rows(base: dict[str, Any], rule: str, by_direction: Any) -> list[dict]:
     rows: list[dict] = []
     if not isinstance(by_direction, dict):
@@ -76,9 +70,9 @@ def _rule_rows(base: dict[str, Any], rule: str, by_direction: Any) -> list[dict]
             if not isinstance(stats, dict):
                 continue
             row = dict(base, rule=str(rule), direction=str(direction), horizon=str(horizon))
-            row["n"] = _number(stats.get("n"))
+            row["n"] = finite_number(stats.get("n"))
             for metric in RULE_METRICS:
-                row[metric] = _number(stats.get(metric))
+                row[metric] = finite_number(stats.get(metric))
             rows.append(row)
     return rows
 
