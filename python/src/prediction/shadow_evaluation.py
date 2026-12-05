@@ -227,34 +227,49 @@ def evaluate_shadow_models(
         f"challenger {len(df_chal)}"
     )
 
-    # experiment_runs に記録（production / challenger それぞれ）
-    _record_ab_result(
-        version=production_version,
-        hit_rate=prod_hit,
-        sharpe=prod_sharpe,
-        evaluated_at=evaluated_at,
-        market=market or "all",
-        symbol=symbol or "all",
-        horizon=horizon,
-        n_samples=len(df_prod),
-        challenger_wins=challenger_wins,
-        role="production",
-    )
-    _record_ab_result(
-        version=challenger_version,
-        hit_rate=chal_hit,
-        sharpe=chal_sharpe,
-        evaluated_at=evaluated_at,
-        market=market or "all",
-        symbol=symbol or "all",
-        horizon=horizon,
-        n_samples=len(df_chal),
-        challenger_wins=challenger_wins,
-        role="challenger",
-        challenger_constant=chal_constant,
-    )
+    # experiment_runs に記録（production / challenger それぞれ）。
+    # 記録だけが落ちても比べ終えた結果は返し、片方が落ちても他方は試す（#2623）
+    try:
+        _record_ab_result(
+            version=production_version,
+            hit_rate=prod_hit,
+            sharpe=prod_sharpe,
+            evaluated_at=evaluated_at,
+            market=market or "all",
+            symbol=symbol or "all",
+            horizon=horizon,
+            n_samples=len(df_prod),
+            challenger_wins=challenger_wins,
+            role="production",
+        )
+    except Exception as exc:
+        _log_record_failure("production", exc)
+    try:
+        _record_ab_result(
+            version=challenger_version,
+            hit_rate=chal_hit,
+            sharpe=chal_sharpe,
+            evaluated_at=evaluated_at,
+            market=market or "all",
+            symbol=symbol or "all",
+            horizon=horizon,
+            n_samples=len(df_chal),
+            challenger_wins=challenger_wins,
+            role="challenger",
+            challenger_constant=chal_constant,
+        )
+    except Exception as exc:
+        _log_record_failure("challenger", exc)
 
     return result
+
+
+def _log_record_failure(role: str, exc: Exception) -> None:
+    """experiment_runs への記録の失敗を ERROR のログだけにする（#2623）。"""
+    logger.error(
+        f"A/B 評価の実験記録の保存失敗: role={role}: {type(exc).__name__}: {exc}",
+        exc_info=True,
+    )
 
 
 # ---------------------------------------------------------------------------
