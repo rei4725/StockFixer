@@ -93,7 +93,12 @@ def run_backtest_promotion(force: bool = False, dry_run: bool = False) -> dict:
             lock.release()
 
     if _should_record(result):
-        result["result_path"] = _write_result(result, started)
+        try:
+            result["result_path"] = _write_result(result, started)
+        except Exception:
+            # 記録の1ファイルが書けなくても、入れ替えと評価の結果は知らせる（#2657）
+            logger.error("仮の入れ替えの結果の JSON の保存に失敗", exc_info=True)
+            result["result_path"] = None
     _notify(result)
     logger.info(
         "仮の入れ替えの夜間ジョブ: outcome=%s reason=%s path=%s",
