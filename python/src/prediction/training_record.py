@@ -93,13 +93,65 @@ def _rank_corr(val_pred: Any, val_actual: Any) -> Optional[float]:
     return _spearman(pd.Series(pred), pd.Series(actual))
 
 
-def write_training_record(record: UnifiedTrainingRecord, val_pred: Any, val_actual: Any) -> None:
+_MARKET_NAMES = {0: "us", 1: "jp"}
+
+
+def _market_name(code: float) -> str:
+    """market_encoded の値を市場の名前にする（0→us、1→jp、ほかは code_<値>）。"""
+    if float(code).is_integer():
+        number = int(code)
+        return _MARKET_NAMES.get(number, f"code_{number}")
+    return f"code_{code}"
+
+
+def _val_by_market(
+    val_pred: Any, val_actual: Any, val_market: Any
+) -> Optional[dict[str, dict[str, Any]]]:
+    """市場ごとの検証の行数と4つの数を返す（#2664）。
+
+    市場の列・予想・実際のどれかが無い、または長さが合わないときは None。
+    """
+    if val_market is None:
+        return None
+    pair = _paired(val_pred, val_actual)
+    if pair is None:
+        return None
+    pred, actual = pair
+    try:
+        market = np.asarray(val_market, dtype=float).ravel()
+    except (TypeError, ValueError):
+        logger.error("市場の列が数字にならず市場ごとの内訳を書かない", exc_info=True)
+        return None
+    if market.size != pred.size:
+        return None
+    result: dict[str, dict[str, Any]] = {}
+    for code in np.unique(market):
+        mask = market == code
+        p, a = pred[mask], actual[mask]
+        result[_market_name(code)] = {
+            "val_rows": int(mask.sum()),
+            "val_predicted_up_rate": _up_rate(p),
+            "val_actual_up_rate": _up_rate(a),
+            "val_direction_accuracy": _direction_accuracy(p, a),
+            "val_rank_corr": _rank_corr(p, a),
+        }
+    return result
+
+
+def write_training_record(
+    record: UnifiedTrainingRecord,
+    val_pred: Any,
+    val_actual: Any,
+    val_market: Any = None,
+) -> None:
     """記録を <JST の日付>_<model_name>.json に書く。
 
     Args:
         record: 学習の確かめの数字
         val_pred: 検証の行の予想。検証の行が無ければ None
         val_actual: 検証の行の実際の値。検証の行が無ければ None
+        val_market: 検証の行の market_encoded（us=0・jp=1）。渡されて長さが合うときだけ
+            val_by_market の鍵を足す（#2664）
     """
     try:
         stamp = now_jst()
@@ -111,6 +163,9 @@ def write_training_record(record: UnifiedTrainingRecord, val_pred: Any, val_actu
             "val_direction_accuracy": _direction_accuracy(val_pred, val_actual),
             "val_rank_corr": _rank_corr(val_pred, val_actual),
         }
+        by_market = _val_by_market(val_pred, val_actual, val_market)
+        if by_market is not None:
+            payload["val_by_market"] = by_market
         text = json.dumps(payload, ensure_ascii=False, indent=2)
         target_dir = get_training_record_dir()
         os.makedirs(target_dir, exist_ok=True)
