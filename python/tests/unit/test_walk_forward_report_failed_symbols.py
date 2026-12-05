@@ -71,6 +71,28 @@ def test_failed_symbols_in_result_and_markdown(report_dir):
     ]
 
 
+def test_experiment_save_failure_keeps_success_row_only(report_dir):
+    """実験の記録だけが落ちても、成績の行は成功のまま1行で、失敗に数えない（#2611）"""
+    with (
+        patch(
+            f"{_MOD}.run_backtest_walk_forward",
+            return_value=(None, None, pd.DataFrame({"total_return": [0.01]})),
+        ),
+        patch(f"{_MOD}.get_results_dir", return_value=str(report_dir.parent)),
+        patch(f"{_MOD}.ensure_dir", return_value=str(report_dir)),
+        patch(f"{_MOD}.save_experiment_run", side_effect=RuntimeError("db down")),
+        patch(f"{_MOD}.week_key_at", return_value="2026-W49"),
+    ):
+        result = run_walk_forward_comparison_report([SymbolTask(market="us", symbol="AAA")])
+
+    summary = pd.read_csv(result["summary_path"])
+    assert summary["symbol"].tolist() == ["AAA"]
+    assert summary["total_return"].tolist() == [0.01]
+    assert "error" not in summary.columns or summary["error"].isna().all()
+    assert (result["success"], result["failed"], result["total"]) == (1, 0, 1)
+    assert result["failed_symbols"] == []
+
+
 def test_no_failure_section_without_failures(report_dir):
     result = _run(report_dir, ["AAA", "BBB"], {})
 
