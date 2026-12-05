@@ -20,16 +20,13 @@
   移動平均は版の境ごとにも分けて取り、入れ替え・学び直しの前の版の日を今の版の平均に入れない
 """
 
-import glob
-import json
 import math
-import os
 from typing import Any
 
 import pandas as pd
 
 from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
-from src.reporting.json_reports import finite_number
+from src.reporting.json_reports import finite_number, read_json_reports
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -73,20 +70,7 @@ _FOUR_WEEK_COLUMNS = (
 
 def load_accuracy_reports(accuracy_dir: str) -> list[dict]:
     """accuracy_dir の YYYY-MM-DD.json を日付の順に読む（読めないものは飛ばす）。"""
-    reports: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(accuracy_dir, "*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                report = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("採点の JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(report, dict):
-            logger.warning("採点の JSON の形が違うため飛ばす: %s", path)
-            continue
-        report.setdefault("date", os.path.splitext(os.path.basename(path))[0])
-        reports.append(report)
-    return reports
+    return read_json_reports(accuracy_dir, "*.json", "date", "採点の JSON", logger)
 
 
 def _basis(report: dict) -> str:
