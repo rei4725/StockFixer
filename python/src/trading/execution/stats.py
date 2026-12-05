@@ -25,6 +25,8 @@ class OrderExecutionStats(TypedDict):
     skip_reasons: dict[str, int]  # skipped の理由ごとの数。和は skipped と一致する（#1765）
     # 業種の上限で落とした新規買いの候補の業種ごとの数。和は skip_reasons の sector_cap（#1908）
     sector_cap_by_sector: dict[str, int]
+    # 株数0で飛ばした新規の候補。行は symbol・side（buy か short）・reason・price・lot_cost（#2610）
+    zero_qty_symbols: list[dict[str, Any]]
     errors: int
     trading_stopped: bool
     stop_reason: str | None
@@ -68,6 +70,7 @@ def _new_stats() -> OrderExecutionStats:
         "skipped_min_change": 0,
         "skip_reasons": {},
         "sector_cap_by_sector": {},
+        "zero_qty_symbols": [],
         "errors": 0,
         "trading_stopped": False,
         "stop_reason": None,
@@ -149,6 +152,24 @@ def order_failure_count(stats: Mapping[str, Any]) -> int:
     """
     errors = int(stats.get("errors", 0))
     return errors - count_params_gate(stats) - count_params_default_holdings(stats)
+
+
+def note_zero_qty(
+    stats: OrderExecutionStats, symbol: str, side: str, reason: str, price: float, lot: int
+) -> None:
+    """株数0で飛ばした新規の候補を1行足す（#2610）。数は count_skip が数え、判定には使わない。
+
+    行の形は 16:30 の RuleGateRecord.zero_qty_symbols（#1997）にそろえ、side（buy か short）を足す。
+    """
+    stats.setdefault("zero_qty_symbols", []).append(
+        {
+            "symbol": str(symbol),
+            "side": side,
+            "reason": reason,
+            "price": float(price),
+            "lot_cost": float(price * lot),
+        }
+    )
 
 
 def note_exception(stats: OrderExecutionStats, symbol: str, step: str) -> None:

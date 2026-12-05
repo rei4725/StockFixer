@@ -113,6 +113,10 @@ def save_order_gate_record(
         payload["skip_reasons"] = dict(stats.get("skip_reasons") or {})
         # 業種の上限で落とした候補の業種ごとの数（#1908）。和は skip_reasons の sector_cap
         payload["sector_cap_by_sector"] = dict(stats.get("sector_cap_by_sector") or {})
+        # 株数0で飛ばした新規の候補（#2610。行の形は 16:30 の #1997 に side を足したもの）
+        zero_qty = [dict(row) for row in stats.get("zero_qty_symbols") or []]
+        payload["zero_qty_symbols"] = zero_qty
+        payload["zero_qty_count"] = len(zero_qty)
         # SL/TP を評価できずに飛ばした保有（#1516）。判定はせず stats を写すだけ
         unevaluable = list(stats.get("sl_tp_unevaluable_symbols") or [])
         payload["sl_tp_unevaluable_symbols"] = unevaluable
