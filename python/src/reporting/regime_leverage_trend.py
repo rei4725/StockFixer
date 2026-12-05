@@ -15,13 +15,13 @@ build_regime_leverage_round_trips は、建てた行と次の決済の行を組�
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
 
-import math
 from datetime import date, datetime, timezone
 from typing import Any, Iterable, Optional, Protocol
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from src.reporting.markdown_table import format_markdown_table
 from src.utils.logger import get_logger
 
 JST = ZoneInfo("Asia/Tokyo")
@@ -197,23 +197,6 @@ def build_regime_leverage_round_trips(rows: Iterable[RegimeLeverageLogRow]) -> p
     return df
 
 
-def _cell(value: Any) -> str:
-    if value is None:
-        return ""
-    if isinstance(value, float):
-        return "" if math.isnan(value) else f"{value:.4f}"
-    return str(value)
-
-
 def format_regime_leverage_trend_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df)

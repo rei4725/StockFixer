@@ -375,7 +375,15 @@ def train_unified_model(
     fit_eval_set = None if _is_trial_model(model_name) else train_eval_set
     model.train(X_train_u, y_train_u, eval_set=fit_eval_set)
     if save_selection:
-        _compute_and_save_unified_feature_selection(model, X, y)
+        # 記録だけの失敗で学び終えたモデルを捨てない（#2646）。学習とモデルの保存は握らない。
+        # 落ちた回は feature_selection_log が前の回のままで、次の学習は前の除外を使う
+        try:
+            _compute_and_save_unified_feature_selection(model, X, y)
+        except Exception:
+            logger.error(
+                f"統合モデルの特徴量選択の計算か保存に失敗しました: {model_name}",
+                exc_info=True,
+            )
 
     # 保存（unified/ディレクトリに保存）
     logger.info("4. モデル保存中...")
