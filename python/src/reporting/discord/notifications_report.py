@@ -21,6 +21,7 @@ from src.reporting.discord.webhook_sender import (
     send_text_file_chunked,
     send_webhook_text_chunked,
 )
+from src.reporting.json_reports import finite_number
 from src.utils.db.symbol_master import symbol_name_suffix
 from src.utils.japan_time import format_jst
 
@@ -31,13 +32,6 @@ _BASELINE_HORIZON = "1"
 _BASELINE_WINDOW = "four_week"
 # Discord の embed の欄の値の長さの上限
 _DISCORD_FIELD_VALUE_MAX = 1024
-
-
-def _ratio(value: Any) -> Optional[float]:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
 
 
 def _baseline_window(accuracy_reports: Optional[list[dict]]) -> Optional[tuple[str, dict]]:
@@ -60,9 +54,9 @@ def _baseline_text(window: Any) -> Optional[str]:
     """節の多数派の基準・予想の上げ率・基準差の文を返す。鍵が無い・null・数でなければ None。"""
     if not isinstance(window, dict):
         return None
-    baseline = _ratio(window.get("majority_baseline_accuracy"))
-    up_rate = _ratio(window.get("predicted_up_rate"))
-    diff = _ratio(window.get("hit_rate_minus_majority"))
+    baseline = finite_number(window.get("majority_baseline_accuracy"))
+    up_rate = finite_number(window.get("predicted_up_rate"))
+    diff = finite_number(window.get("hit_rate_minus_majority"))
     if baseline is None or up_rate is None or diff is None:
         return None
     return f"多数派の基準={baseline:.1%}, 予想の上げ率={up_rate:.1%}, 基準差={diff:+.1%}"
@@ -276,7 +270,7 @@ def _record_value(value: Any) -> str:
 
 def _training_row_line(row: dict) -> str:
     """results/unified_training の1行を、知らせの1行にする（#2435）。"""
-    gap = _ratio(row.get("up_rate_gap"))
+    gap = finite_number(row.get("up_rate_gap"))
     gap_str = "null" if gap is None else f"{gap:+.4g}"
     return (
         f"• {row.get('model_name')} {row.get('date')}:"
