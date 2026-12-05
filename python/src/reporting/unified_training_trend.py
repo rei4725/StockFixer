@@ -7,6 +7,7 @@
 - 名前が YYYY-MM-DD_<model_name>.json でないファイル、読めないファイル、壊れた JSON、
   オブジェクトでない JSON は警告を出して飛ばす
 - 無い項目は空（None）にする。ずれはどちらかの割合が無ければ None にする
+- 検証の的中率と順位相関（#2630 から書く側が書く）は末尾の2列に読む。鍵の無い古い記録は None（#2663）
 """
 
 import glob
@@ -34,6 +35,8 @@ TREND_COLUMNS: list[str] = [
     "val_predicted_up_rate",
     "val_actual_up_rate",
     "up_rate_gap",
+    "val_direction_accuracy",
+    "val_rank_corr",
 ]
 
 _NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})_(.+)\.json$")
