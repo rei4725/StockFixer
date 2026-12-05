@@ -107,6 +107,8 @@ def save_order_gate_record(
             payload[key] = stats.get(key)
         # errors には params の門の1件と既定の線の保有も入る。それらを引いた注文の失敗の数（#2583）
         payload["order_failure_count"] = order_failure_count(stats)
+        # 相関ゲートが ENC を数えた銘柄（#2594。16:30 の #2595 と同じ鍵）。評価できなかった朝は []
+        payload["correlation_symbols"] = list(stats.get("correlation_symbols") or [])
         # skipped の理由ごとの数（#1765）。鍵は 16:30 の RuleGateRecord とそろえる
         payload["skip_reasons"] = dict(stats.get("skip_reasons") or {})
         # 業種の上限で落とした候補の業種ごとの数（#1908）。和は skip_reasons の sector_cap
