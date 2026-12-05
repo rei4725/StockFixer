@@ -19,7 +19,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import read_json_reports
+from src.reporting.json_reports import finite_number, read_json_reports
 from src.reporting.markdown_table import format_markdown_table
 from src.utils.logger import get_logger
 
@@ -54,13 +54,6 @@ def load_paper_weekly_reports(paper_dir: str) -> list[dict]:
     return read_json_reports(paper_dir, "*-W*.json", "week", "紙の週の JSON", logger)
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
-
-
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
@@ -74,11 +67,11 @@ def _row(report: dict, market: str, section: dict) -> dict:
         "market": market,
         "benchmark_ticker": _text(section.get("benchmark_ticker")),
         "excess_basis": _text(section.get("excess_basis")),
-        "fills": _number(section.get("fills")),
+        "fills": finite_number(section.get("fills")),
         "partial_week": partial if isinstance(partial, bool) else None,
     }
     for metric in RETURN_METRICS:
-        row[metric] = _number(section.get(metric))
+        row[metric] = finite_number(section.get(metric))
     for column, key in COUNT_COLUMNS.items():
         symbols = section.get(key)
         row[column] = float(len(symbols)) if isinstance(symbols, list) else None

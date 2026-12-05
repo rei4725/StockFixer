@@ -17,6 +17,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import finite_number
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -68,13 +69,6 @@ def load_optimal_params(path: str) -> dict | None:
     return params
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
-
-
 def _parse_timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
@@ -90,9 +84,9 @@ def _param_row(key: str, entry: Any) -> dict | None:
         return None
     market = entry.get("market")
     timestamp = _parse_timestamp(entry.get("timestamp"))
-    threshold = _number(entry.get("threshold"))
+    threshold = finite_number(entry.get("threshold"))
     metrics = entry.get("metrics")
-    num_trades = _number(metrics.get("num_trades")) if isinstance(metrics, dict) else None
+    num_trades = finite_number(metrics.get("num_trades")) if isinstance(metrics, dict) else None
     if not isinstance(market, str) or timestamp is None or threshold is None:
         return None
     if num_trades is None:
@@ -104,7 +98,7 @@ def _param_row(key: str, entry: Any) -> dict | None:
         "symbol": str(entry.get("symbol", "")),
         "timestamp": timestamp,
         "threshold": threshold,
-        "stop_loss_pct": _number(entry.get("stop_loss_pct")),
+        "stop_loss_pct": finite_number(entry.get("stop_loss_pct")),
         "position_sizing": sizing if isinstance(sizing, str) else "unknown",
         "num_trades": int(num_trades),
     }

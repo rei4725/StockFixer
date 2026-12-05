@@ -11,14 +11,13 @@
 - n_stale_repeated は前の記録の同じ節の stale_symbols と重なる数で、前が無ければ空にする
 """
 
-import math
 import re
 from typing import Any
 
 import pandas as pd
 
 from src.reporting.json_reports import read_named_json_files
-from src.reporting.markdown_table import format_markdown_table
+from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -119,17 +118,9 @@ def load_prediction_coverage_trend(record_dir: str) -> pd.DataFrame:
     return build_prediction_coverage_trend(load_prediction_coverage_records(record_dir))
 
 
-def _cell(value: Any) -> str:
-    if value is None or value is pd.NA:
-        return "null"
-    if isinstance(value, float):
-        return "null" if math.isnan(value) else f"{value:.4g}"
-    return str(value)
-
-
 def format_prediction_coverage_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（欠けは null。行が無ければ「データなし」）。"""
-    return format_markdown_table(df, cell=_cell)
+    return format_markdown_table(df, null_cell)
 
 
 def format_prediction_coverage_csv(df: pd.DataFrame) -> str:
