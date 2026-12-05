@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from src.domain.business_days import count_business_days_behind
+from src.domain.business_days import count_business_days_behind, previous_jp_business_day
 
 
 @pytest.mark.parametrize(
@@ -37,3 +37,22 @@ def test_market_defaults_to_weekdays_only():
 @pytest.mark.parametrize("last_day", [date(2026, 10, 22), date(2026, 10, 23), date(2026, 12, 1)])
 def test_last_day_on_or_after_base_day_is_zero(last_day, market):
     assert count_business_days_behind(last_day, date(2026, 10, 22), market) == 0
+
+
+@pytest.mark.parametrize(
+    "day, expected",
+    [
+        # 火曜は月曜
+        (date(2026, 12, 1), date(2026, 11, 30)),
+        # 月曜は土日を飛ばして金曜
+        (date(2026, 11, 30), date(2026, 11, 27)),
+        # 休場日の月曜（2026-11-23 勤労感謝の日）の翌日の火曜は金曜
+        (date(2026, 11, 24), date(2026, 11, 20)),
+        # 年末年始（12/31・1/1 と土日を飛ばす）
+        (date(2027, 1, 4), date(2026, 12, 30)),
+        # day が営業日でなくても、その前の営業日を返す（土曜は金曜）
+        (date(2026, 11, 28), date(2026, 11, 27)),
+    ],
+)
+def test_previous_jp_business_day(day, expected):
+    assert previous_jp_business_day(day) == expected

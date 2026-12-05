@@ -213,6 +213,10 @@ def execute_rule_paper_trades(
             record.avg_correlation = _float_or_none(getattr(corr_gate, "avg_correlation", None))
             # ENC を数えた銘柄の数を記録に写す（#2262）。判定には使わない
             record.correlation_n_symbols = _int_or_none(getattr(corr_gate, "n_symbols", None))
+            # ENC を数えた銘柄を銘柄の順で記録に写す（#2595）。判定には使わない
+            record.correlation_symbols = sorted(
+                str(s) for s in (getattr(corr_gate, "symbols", None) or [])
+            )
             if corr_gate.is_allowed:
                 # 業種の照会はこの手順の中で済ませ、枠は発注した銘柄だけに数える（#1610）。
                 # 株数0で飛ばす候補が枠を使って、後ろの買える候補を落とさないようにする
