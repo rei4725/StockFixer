@@ -29,6 +29,7 @@ from typing import Any
 import pandas as pd
 
 from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
+from src.reporting.json_reports import finite_number
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -88,13 +89,6 @@ def load_accuracy_reports(accuracy_dir: str) -> list[dict]:
     return reports
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
-
-
 def _basis(report: dict) -> str:
     """JSON の頭の束ね方の印。無い（古い）JSON は predicted_at ごとの束ね方とする。"""
     basis = report.get(BASIS_COLUMN)
@@ -115,10 +109,10 @@ def _row(day: str, model: str, horizon: str, market: str, section: dict) -> dict
         "model": model,
         "horizon": horizon,
         "market": market,
-        "n_scored": _number(section.get("n_scored")),
+        "n_scored": finite_number(section.get("n_scored")),
     }
     for metric in TREND_METRICS:
-        row[metric] = _number(section.get(metric))
+        row[metric] = finite_number(section.get(metric))
     return row
 
 
@@ -166,10 +160,10 @@ def _four_week_row(day: str, model: str, horizon: str, market: str, window: dict
         "model": model,
         "horizon": horizon,
         "market": market,
-        "n_scored": _number(window.get("n_scored")),
+        "n_scored": finite_number(window.get("n_scored")),
     }
     for metric in FOUR_WEEK_METRICS:
-        row[metric] = _number(window.get(metric))
+        row[metric] = finite_number(window.get(metric))
     return row
 
 

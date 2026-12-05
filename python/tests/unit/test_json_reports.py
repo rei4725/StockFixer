@@ -2,8 +2,12 @@
 
 import json
 import logging
+import math
 import re
 from pathlib import Path
+from typing import Any
+
+import pytest
 
 from src.reporting import (
     db_maintenance_trend,
@@ -12,7 +16,11 @@ from src.reporting import (
     prediction_coverage_trend,
     volatility_compare_trend,
 )
-from src.reporting.json_reports import read_json_reports, read_named_json_files
+from src.reporting.json_reports import (
+    finite_number,
+    read_json_reports,
+    read_named_json_files,
+)
 
 _LOGGER = logging.getLogger("test_json_reports")
 
@@ -212,3 +220,55 @@ def test_read_db_maintenance_files_keeps_result_and_warnings(tmp_path, caplog):
         db_maintenance_trend.read_db_maintenance_files,
         "週次の DB の手入れの記録",
     )
+
+
+# --- finite_number（#2653） ---
+
+
+def _old_number(value: Any) -> float | None:
+    """置き換えの前の accuracy_trend と rule_accuracy_trend の _number の本文の写し。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return None if math.isnan(number) else number
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        0,
+        3,
+        -7,
+        0.25,
+        -1.5,
+        math.nan,
+        math.inf,
+        -math.inf,
+        True,
+        False,
+        None,
+        "0.5",
+        "",
+        {"v": 1},
+        [1],
+    ],
+)
+def test_finite_number_matches_old_number(value):
+    expected = _old_number(value)
+    actual = finite_number(value)
+
+    assert actual == expected
+    assert type(actual) is type(expected)
+
+
+def test_finite_number_values():
+    assert finite_number(3) == 3.0
+    assert isinstance(finite_number(3), float)
+    assert finite_number(0.25) == 0.25
+    assert finite_number(math.nan) is None
+    assert finite_number(math.inf) == math.inf
+    assert finite_number(True) is None
+    assert finite_number(False) is None
+    assert finite_number(None) is None
+    assert finite_number("1") is None
+    assert finite_number({"v": 1}) is None
