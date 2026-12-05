@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from src.reporting import (
+    db_maintenance_trend,
     drift_check_trend,
     paper_weekly_trend,
     prediction_coverage_trend,
@@ -200,4 +201,14 @@ def test_read_prediction_coverage_files_keeps_result_and_warnings(tmp_path, capl
         prediction_coverage_trend,
         prediction_coverage_trend.read_prediction_coverage_files,
         "予想の回の記録",
+    )
+
+
+def test_read_db_maintenance_files_keeps_result_and_warnings(tmp_path, caplog):
+    _assert_dated_reader_keeps_result_and_warnings(
+        tmp_path,
+        caplog,
+        db_maintenance_trend,
+        db_maintenance_trend.read_db_maintenance_files,
+        "週次の DB の手入れの記録",
     )
