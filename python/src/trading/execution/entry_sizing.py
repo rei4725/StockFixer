@@ -8,7 +8,7 @@ from src.trading.risk_manager import RiskManager
 from src.utils.logger import get_logger
 
 from .params import _apply_split_qty, _resolve_kelly_params
-from .stats import OrderExecutionStats, count_skip
+from .stats import OrderExecutionStats, count_skip, note_zero_qty
 
 # 発注の手順の一部なので、ログは前と同じ runner の名前で出す（テストと本番のログの name を変えない）
 logger = get_logger("src.trading.execution.runner")
@@ -41,10 +41,12 @@ def _sized_entry_qty(
     lot: int,
     stats: OrderExecutionStats,
     words: tuple[str, str],
+    side: str = "buy",
 ) -> int:
     """新規買い・新規ショートの株数。0 株なら数えて 0、確信度が低ければ分けた株数（R-308）。
 
     words は (0 株のときの語, 分けたときの語)。買いは ("スキップ", "発注")。
+    side は記録の zero_qty_symbols に写す向き（buy か short、#2610）。
     """
     kelly_win_rate, kelly_avg_win, kelly_avg_loss = _resolve_kelly_params(
         str(row["market"]), symbol
@@ -59,7 +61,9 @@ def _sized_entry_qty(
     )
     if qty <= 0:
         logger.info(f"[exec] {symbol}: 発注株数 0 → {words[0]}（{risk.zero_reason}）")
-        count_skip(stats, zero_qty_skip_key(risk.zero_reason))
+        reason = zero_qty_skip_key(risk.zero_reason)
+        count_skip(stats, reason)
+        note_zero_qty(stats, symbol, side, reason, current_price, lot)
         return 0
     if split_ratio < 1.0:
         qty = _apply_split_qty(qty, split_ratio, lot=lot)

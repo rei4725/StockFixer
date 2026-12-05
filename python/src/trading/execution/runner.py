@@ -489,6 +489,7 @@ def run_order_steps(
                     lot,
                     stats,
                     words,
+                    side="short",
                 )
                 if qty <= 0:
                     continue
