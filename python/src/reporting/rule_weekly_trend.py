@@ -23,6 +23,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import finite_number
 from src.reporting.rule_accuracy_trend import RULE_METRICS
 from src.utils.logger import get_logger
 
@@ -64,13 +65,6 @@ def load_weekly_reports(weekly_dir: str) -> list[dict]:
         report["_file_week"] = os.path.splitext(name)[0]
         reports.append(report)
     return reports
-
-
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
 
 
 def _text(value: Any) -> str | None:
@@ -116,10 +110,10 @@ def _outcome_rows(report: dict, report_market: str) -> list[dict]:
                     "rule": str(rule),
                     "direction": str(direction),
                     "horizon": str(horizon),
-                    "n": _number(stats.get("n")),
+                    "n": finite_number(stats.get("n")),
                 }
                 for metric in RULE_METRICS:
-                    row[metric] = _number(stats.get(metric))
+                    row[metric] = finite_number(stats.get(metric))
                 rows.append(row)
     return rows
 
@@ -134,7 +128,7 @@ def _diff_row(report: dict, report_market: str) -> dict:
     row: dict[str, Any] = {
         "week": str(report.get("_file_week", "")),
         "market": report_market,
-        "n_outcomes": _number(report.get("n_outcomes")),
+        "n_outcomes": finite_number(report.get("n_outcomes")),
     }
     for key in _DIFF_COUNTS:
         row[key] = _count(diff.get(key))
