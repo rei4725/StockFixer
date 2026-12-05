@@ -1,6 +1,7 @@
-"""最後の足からの営業日の遅れの数え方（#2163）
+"""最後の足からの営業日の遅れの数え方（#2163）と、前の東証の営業日（#2635）
 
 取得（market_data）・予想（prediction）・ルール（rule_engine）の古い足の判定が使う。
+前の営業日は、日次損失の数え始めと引け前の古い回の判定が使う。
 """
 
 from datetime import date, timedelta
@@ -18,3 +19,11 @@ def count_business_days_behind(last_day: date, base_day: date, market: str | Non
     if market == "jp":
         return sum(1 for day in days if is_jp_business_day(day))
     return sum(1 for day in days if day.weekday() < 5)
+
+
+def previous_jp_business_day(day: date) -> date:
+    """day より前で、いちばん近い東証の営業日を返す（土日と表の休場日を飛ばす）。"""
+    previous = day - timedelta(days=1)
+    while not is_jp_business_day(previous):
+        previous -= timedelta(days=1)
+    return previous

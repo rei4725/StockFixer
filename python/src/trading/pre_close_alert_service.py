@@ -5,11 +5,11 @@
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from enum import Enum
 from zoneinfo import ZoneInfo
 
-from src.domain.jp_market_holidays import is_jp_business_day
+from src.domain.business_days import previous_jp_business_day
 from src.domain.ports import PredictionResultRepository, TradeDiffSink
 from src.utils.db.symbol_master import symbol_name_suffix
 from src.utils.logger import get_logger
@@ -67,10 +67,7 @@ def _today_jst() -> date:
 
 def _previous_business_day(today: date) -> date:
     """today の前の東証の営業日（土日と表の休場日を飛ばす）。"""
-    previous = today - timedelta(days=1)
-    while not is_jp_business_day(previous):
-        previous -= timedelta(days=1)
-    return previous
+    return previous_jp_business_day(today)
 
 
 def _run_date(predicted_at: str) -> date | None:
