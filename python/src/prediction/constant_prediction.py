@@ -79,11 +79,15 @@ def check_unified_training(model: Any, eval_set: Optional[list]) -> None:
         val_rows = 0
         val_std: Optional[float] = None
         val_pred: Optional[np.ndarray] = None
+        val_market: Any = None
         if eval_set:
             X_val = eval_set[0][0]
             val_rows = len(X_val)
             val_pred = np.asarray(model.predict(X_val), dtype=float)
             val_std = float(np.std(val_pred))
+            columns = getattr(X_val, "columns", None)
+            if columns is not None and "market_encoded" in columns:
+                val_market = X_val["market_encoded"]
     except Exception:
         logger.error("統合モデルの学習の確かめに失敗: model=%s", model.model_name, exc_info=True)
         return
@@ -105,4 +109,5 @@ def check_unified_training(model: Any, eval_set: Optional[list]) -> None:
         ),
         val_pred=val_pred,
         val_actual=eval_set[0][1] if eval_set else None,
+        val_market=val_market,
     )
