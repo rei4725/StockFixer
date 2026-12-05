@@ -1,10 +1,10 @@
 """日次損失を数える時刻の幅（#941）"""
 
-from datetime import datetime, time, timedelta, timezone
+from datetime import datetime, time, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
-from src.domain.jp_market_holidays import is_jp_business_day
+from src.domain.business_days import previous_jp_business_day
 
 _JST = ZoneInfo("Asia/Tokyo")
 
@@ -25,8 +25,6 @@ def daily_loss_window_start(now_utc: Optional[datetime] = None) -> datetime:
     """
     if now_utc is None:
         now_utc = _utc_now()
-    prev_day = now_utc.astimezone(_JST).date() - timedelta(days=1)
-    while not is_jp_business_day(prev_day):
-        prev_day -= timedelta(days=1)
+    prev_day = previous_jp_business_day(now_utc.astimezone(_JST).date())
     start_jst = datetime.combine(prev_day, time.min, tzinfo=_JST)
     return start_jst.astimezone(timezone.utc).replace(tzinfo=None)
