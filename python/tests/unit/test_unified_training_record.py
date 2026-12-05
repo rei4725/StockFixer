@@ -27,6 +27,8 @@ _KEYS = {
     "is_constant",
     "val_predicted_up_rate",
     "val_actual_up_rate",
+    "val_direction_accuracy",
+    "val_rank_corr",
 }
 # UTC ではまだ 11-23 の時刻。ファイル名は JST の日付になる
 _NOW = datetime(2026, 11, 24, 0, 30, tzinfo=ZoneInfo("Asia/Tokyo"))
@@ -154,3 +156,34 @@ def test_unreadable_actual_values_keep_log_and_notice(caplog, notifier):
         check_unified_training(_FakeModel([0.02, 0.02]), eval_set)
 
     _assert_log_and_notice_as_before(caplog, notifier)
+
+
+def test_record_has_direction_accuracy_and_rank_corr():
+    """検証の行の向きの的中率（0 は上げ側、本番の direction_match と同じ境）と順位相関を書く（#2630）。"""
+    check_unified_training(
+        _FakeModel([0.01, 0.02, 0.03, 0.0, -0.01]), _eval_set([0.01, -0.02, 0.0, -0.01, 0.02])
+    )
+
+    record = _read_record()
+    # 予想の向き 上上上上下 と実際の向き 上下上下上 が合うのは 1 行目と 3 行目
+    assert record["val_direction_accuracy"] == pytest.approx(2 / 5)
+    # 順位の差 -1,3,2,0,-4 の二乗の和 30 から 1 - 6*30/(5*24)
+    assert record["val_rank_corr"] == pytest.approx(-0.5)
+
+
+def test_new_metrics_are_none_without_validation_rows():
+    """検証の行が無い回は、向きの的中率と順位相関は null になる（#2630）。"""
+    check_unified_training(_FakeModel([]), None)
+
+    record = _read_record()
+    assert record["val_direction_accuracy"] is None
+    assert record["val_rank_corr"] is None
+
+
+def test_rank_corr_is_none_for_constant_prediction():
+    """予想が定数の回は順位相関を出さず null にする。向きの的中率は数える（#2630）。"""
+    check_unified_training(_FakeModel([0.02, 0.02]), _eval_set([0.01, -0.01]))
+
+    record = _read_record()
+    assert record["val_direction_accuracy"] == pytest.approx(1 / 2)
+    assert record["val_rank_corr"] is None

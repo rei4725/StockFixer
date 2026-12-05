@@ -462,7 +462,12 @@ def evaluate_promotion(
         )
 
     # --- A/B テスト run_id 収集 ---
-    run_ids = _collect_run_ids(shadow_model_name, current_model_name)
+    # 判定に使わない付帯の読み込みなので、落ちても判定を捨てない（#2628）
+    try:
+        run_ids = _collect_run_ids(shadow_model_name, current_model_name)
+    except Exception:
+        logger.error("昇格ゲートの run_id の収集に失敗（空で続ける）", exc_info=True)
+        run_ids = []
     if shadow_run_id and shadow_run_id not in run_ids:
         run_ids.insert(0, shadow_run_id)
     if current_run_id and current_run_id not in run_ids:
