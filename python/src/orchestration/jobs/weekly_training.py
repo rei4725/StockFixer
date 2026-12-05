@@ -315,7 +315,11 @@ def _run_weekly_training_locked():
             )
             record["eligible"] = gate_result.eligible
             record["reason"] = gate_result.reason
-            save_promotion_result(gate_result)
+            try:
+                save_promotion_result(gate_result)
+            except Exception as e:
+                # 判定の後の記録だけの失敗で判定と昇格を止めない（#2628）
+                _handle_stage_error(PipelineStage.NON_CRITICAL, "昇格ゲートの判定の記録の保存", e)
             logger.info(
                 "昇格ゲート判定: eligible=%s reason=%s", gate_result.eligible, gate_result.reason
             )
