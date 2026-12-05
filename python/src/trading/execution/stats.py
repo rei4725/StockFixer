@@ -37,6 +37,8 @@ class OrderExecutionStats(TypedDict):
     avg_correlation: float
     # 相関ゲートの ENC を数えた銘柄の数（保有と約定待ちの BUY）。評価できなかった朝は 0（#2261）
     correlation_n_symbols: int
+    # 相関ゲートの ENC を数えた銘柄（保有と約定待ちの BUY、銘柄の順）。評価できなかった朝は []（#2594）
+    correlation_symbols: list[str]
     n_held_symbols: int
     held_symbols_list: list[str]
     sl_tp_unevaluable_symbols: list[str]
@@ -77,6 +79,7 @@ def _new_stats() -> OrderExecutionStats:
         "enc": 0.0,
         "avg_correlation": 0.0,
         "correlation_n_symbols": 0,
+        "correlation_symbols": [],
         "n_held_symbols": 0,
         "held_symbols_list": [],
         "sl_tp_unevaluable_symbols": [],
