@@ -64,16 +64,21 @@ def _section_monthly_kpi(analytics: AnalyticsQuery) -> Optional[list[list]]:
     ]
 
 
-def _section_drift(analytics: AnalyticsQuery, drift_n: int) -> tuple[list[list], int]:
+def _section_drift(
+    analytics: AnalyticsQuery, drift_n: int, drift_since: Optional[datetime] = None
+) -> tuple[list[list], int]:
     """
     ドリフト超過銘柄の行リストと超過件数を返す。
+
+    drift_since は production の版の境（UTC）。渡すとその後に予想した採点の行だけで数える。
+    None なら境で絞らない（#2593）。
 
     Returns:
         (rows, exceeded_count)
         rows: tabulate 用の行リスト
         exceeded_count: 閾値超過銘柄数
     """
-    df = analytics.drift_summary(horizon=1, recent_n=drift_n)
+    df = analytics.drift_summary(horizon=1, recent_n=drift_n, since=drift_since)
     if df is None or df.empty:
         return [], 0
 
@@ -220,6 +225,7 @@ def run_dashboard(
     *,
     analytics: AnalyticsQuery,
     paper_broker: PaperPnlSource,
+    drift_since: Optional[datetime] = None,
 ) -> None:
     """
     運用監視ダッシュボードを標準出力に表示する（read-only）。
@@ -232,6 +238,9 @@ def run_dashboard(
         drift_n: ドリフト判定に使う直近サンプル数（銘柄ごと）
         analytics: paper/real 乖離・予測精度・ドリフトの読み取りポート
         paper_broker: ペーパーの損益と保有の評価を返すもの（PaperBroker）
+        drift_since: ドリフト状況を数える production の版の境（UTC）。reporting は prediction を
+            import できないため合成ルートが読んで渡す。None なら境で絞らない（#2593）。
+            月次 KPI の Hit Rate は直近の期間の数字のまま変えない
     """
     print("=" * 60)
     print("  StockFixer 運用監視ダッシュボード")
@@ -259,8 +268,11 @@ def run_dashboard(
         f"  閾値: mean_abs_error >= {_DRIFT_ERROR_THRESHOLD}"
         f" または direction_accuracy <= {_DRIFT_ACCURACY_THRESHOLD}"
     )
+    print(
+        f"  production の版の境: {drift_since.isoformat() if drift_since else '不明（絞らない）'}"
+    )
     try:
-        rows, count = _section_drift(analytics, drift_n)
+        rows, count = _section_drift(analytics, drift_n, drift_since)
         if count == 0:
             print("  閾値超過なし")
         else:
