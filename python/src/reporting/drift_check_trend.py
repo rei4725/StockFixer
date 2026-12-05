@@ -9,13 +9,12 @@
 - 無い項目は空（None）にする
 """
 
-import math
 import re
-from typing import Any
 
 import pandas as pd
 
 from src.reporting.json_reports import read_named_json_files
+from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -110,27 +109,9 @@ def load_drift_check_trend(record_dir: str) -> pd.DataFrame:
     return build_drift_check_trend(load_drift_check_records(record_dir))
 
 
-def _cell(value: Any) -> str:
-    if value is None or value is pd.NA:
-        return "null"
-    if isinstance(value, float):
-        # 欠けのある数の列は float になり、欠けは NaN で来る
-        return "null" if math.isnan(value) else f"{value:.4g}"
-    return str(value)
-
-
 def format_drift_check_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（欠けは null。行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df, null_cell)
 
 
 def format_drift_check_csv(df: pd.DataFrame) -> str:
