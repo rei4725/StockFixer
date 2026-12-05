@@ -109,7 +109,7 @@ def run_monthly_report_job() -> None:
         from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
         from src.market_data.backtest_adapter import BacktestMarketDataAdapter
         from src.reporting.discord.discord_utils import send_webhook_file
-        from src.reporting.equity_chart import build_equity_chart
+        from src.reporting.equity_chart import build_equity_chart, write_equity_csv
         from src.trading.allocation_strategy.equity import get_allocation_equity_curve
         from src.trading.paper_cash_events import load_cash_events
         from src.trading.paper_equity import get_paper_equity_curve
@@ -147,6 +147,13 @@ def run_monthly_report_job() -> None:
             build_equity_chart(
                 series, chart_path, title="Paper Trading vs Allocation Bot vs S&P 500"
             )
+            # 図と同じ系列を数字でも残す（#2647）。失敗しても図の送信は続ける
+            try:
+                write_equity_csv(
+                    series, os.path.join(chart_dir, f"{summary.target_month}_equity.csv")
+                )
+            except Exception as e:
+                logger.warning("損益曲線の系列の CSV 書き込み失敗: %s", e, exc_info=True)
             send_webhook_file(chart_path, title="📈 ペーパートレード損益曲線比較（直近180日）")
             logger.info("損益曲線チャート送信完了: %s", chart_path)
     except Exception as e:
