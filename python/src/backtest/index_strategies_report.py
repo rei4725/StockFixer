@@ -102,6 +102,39 @@ def spliced_bond_returns(
     return from_irx.where(~use_actual, actual).fillna(0.0)
 
 
+def yearly_returns(equity: pd.Series) -> dict[str, float]:
+    """資産の曲線から、暦の年 → その年の騰落率を返す（#2629）。
+
+    年の騰落は、その年の最後の値を前の年の最後の値で割ったもの。最初の年は初めの日の値から、
+    最後の年は終わりの日の値までの分になる。
+    """
+    year_end = equity.groupby(equity.index.year).last()
+    base = year_end.shift(1)
+    base.iloc[0] = equity.iloc[0]
+    return {str(year): float(year_end[year] / base[year] - 1) for year in year_end.index}
+
+
+def max_drawdown_period(equity: pd.Series) -> dict[str, Optional[str]]:
+    """資産の曲線の最大の落ち込みの、山の日・谷の日・山の値に戻った日を ISO の日付で返す（#2629）。
+
+    山は谷より前で最後に高値を付けた日。終わりまで戻らなければ recovered は None。
+    落ち込みが無ければ3つとも None。drawdown_stats の最大の落ち込みと同じ谷を指す。
+    """
+    drawdown = 1 - equity / equity.cummax()
+    if float(drawdown.max()) <= 0:
+        return {"peak": None, "trough": None, "recovered": None}
+    trough = drawdown.idxmax()
+    before = equity.loc[:trough]
+    peak = before[before >= before.max()].index[-1]
+    after = equity.loc[equity.index > trough]
+    back = after[after >= equity[peak]]
+    return {
+        "peak": peak.date().isoformat(),
+        "trough": trough.date().isoformat(),
+        "recovered": back.index[0].date().isoformat() if not back.empty else None,
+    }
+
+
 def _first_date(frame: pd.DataFrame) -> Optional[str]:
     return frame.index[0].date().isoformat() if not frame.empty else None
 
@@ -145,15 +178,20 @@ def build_index_strategies_report(
             )
         )
 
-    strategies = {
-        "allocation": drawdown_stats(
-            simulate_allocation(lev_returns, bond_returns, params.lev_ratio, params.rebalance_days)
+    curves = {
+        "allocation": simulate_allocation(
+            lev_returns, bond_returns, params.lev_ratio, params.rebalance_days
         ),
-        "regime": regime(params.regime_leverage),
-        "regime_atr_stop": regime_stop(params.regime_leverage),
-        "buy_and_hold_qqq": drawdown_stats(buy_and_hold(qqq)),
-        "buy_and_hold_spy": drawdown_stats(buy_and_hold(spy)),
+        "regime": simulate_regime_leverage(
+            regime_ohlc["Close"], params.regime_leverage, params.annual_interest
+        ),
+        "regime_atr_stop": simulate_regime_leverage_with_stop(
+            regime_ohlc, params.regime_leverage, params.atr_mult, params.annual_interest
+        ),
+        "buy_and_hold_qqq": buy_and_hold(qqq),
+        "buy_and_hold_spy": buy_and_hold(spy),
     }
+    strategies = {key: drawdown_stats(curve) for key, curve in curves.items()}
     sweep = []
     for leverage in LEVERAGE_SWEEP:
         plain = regime(leverage)
@@ -197,6 +235,8 @@ def build_index_strategies_report(
         "params": asdict(params),
         "strategies": {key: _stats_dict(strategies[key]) for key in STRATEGY_KEYS},
         "regime_leverage_sweep": sweep,
+        "yearly_returns": {key: yearly_returns(curves[key]) for key in STRATEGY_KEYS},
+        "max_drawdown_period": {key: max_drawdown_period(curves[key]) for key in STRATEGY_KEYS},
     }
 
 
