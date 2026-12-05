@@ -19,7 +19,8 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.rule_accuracy_trend import _number, load_rule_accuracy_reports
+from src.reporting.json_reports import finite_number
+from src.reporting.rule_accuracy_trend import load_rule_accuracy_reports
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -57,7 +58,7 @@ def _gap_row(base: dict[str, Any], rule: str, direction: str, entry: dict) -> di
     row = dict(base, rule=str(rule), direction=direction)
     for metric in _NUMERIC:
         if metric != "gap":
-            row[metric] = _number(entry.get(metric))
+            row[metric] = finite_number(entry.get(metric))
     win, hit = row["backtest_win_rate"], row["live_hit_rate_h5"]
     row["gap"] = None if win is None or hit is None else win - hit
     approx = entry.get("approx")
@@ -124,7 +125,7 @@ def _strict_row(row: dict, entry: Any) -> dict:
     out = dict(row)
     source = entry if isinstance(entry, dict) else {}
     for metric in STRICT_METRICS:
-        out[metric] = _number(source.get(metric))
+        out[metric] = finite_number(source.get(metric))
     return out
 
 

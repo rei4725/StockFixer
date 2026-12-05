@@ -6,8 +6,10 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.data_quality_trend import format_data_quality_trend_markdown
+from src.reporting.drift_check_trend import format_drift_check_markdown
 from src.reporting.factory_runs_trend import format_factory_runs_trend_markdown
-from src.reporting.markdown_table import blank_cell, format_markdown_table
+from src.reporting.markdown_table import blank_cell, format_markdown_table, null_cell
+from src.reporting.unified_training_trend import format_unified_training_markdown
 
 
 def _old_cell(value: Any) -> str:
@@ -83,3 +85,88 @@ def test_replaced_functions_return_same_string_as_before():
         before = _old_format(df)
         assert format_data_quality_trend_markdown(df) == before
         assert format_factory_runs_trend_markdown(df) == before
+
+
+def _old_null_cell(value: Any) -> str:
+    # 置き換えの前に drift_check_trend.py と unified_training_trend.py にあった _cell の本文の写し（#2652）
+    if value is None or value is pd.NA:
+        return "null"
+    if isinstance(value, float):
+        return "null" if math.isnan(value) else f"{value:.4g}"
+    return str(value)
+
+
+def _old_null_format(df: pd.DataFrame) -> str:
+    # 置き換えの前の format_drift_check_markdown と format_unified_training_markdown の本文の写し
+    if df.empty:
+        return "データなし"
+    columns = [str(c) for c in df.columns]
+    lines = [
+        "| " + " | ".join(columns) + " |",
+        "| " + " | ".join("---" for _ in columns) + " |",
+    ]
+    for values in df.itertuples(index=False):
+        lines.append("| " + " | ".join(_old_null_cell(v) for v in values) + " |")
+    return "\n".join(lines)
+
+
+def test_null_cell_matches_old_cell():
+    values: list[Any] = [
+        None,
+        pd.NA,
+        float("nan"),
+        0.123456,
+        1.5,
+        12345.678,
+        7,
+        0,
+        True,
+        False,
+        "jp",
+        "",
+    ]
+    for value in values:
+        assert null_cell(value) == _old_null_cell(value)
+
+
+def test_null_cell_hand_written():
+    assert null_cell(None) == "null"
+    assert null_cell(pd.NA) == "null"
+    assert null_cell(float("nan")) == "null"
+    assert null_cell(0.123456) == "0.1235"
+    assert null_cell(7) == "7"
+    assert null_cell(True) == "True"
+    assert null_cell("jp") == "jp"
+
+
+def _null_sample() -> pd.DataFrame:
+    df = pd.DataFrame(
+        {
+            "date": ["2026-12-01", "2026-12-02", "2026-12-03"],
+            "flag": [True, None, False],
+            "rate": [0.123456, float("nan"), 2.0],
+            "count": [3, None, 0],
+            "note": [None, "x", "y"],
+        }
+    )
+    return df.astype({"count": "Int64"})
+
+
+def test_null_replaced_functions_return_same_string_as_before():
+    for df in (_null_sample(), pd.DataFrame(columns=["date", "flag"])):
+        before = _old_null_format(df)
+        assert format_drift_check_markdown(df) == before
+        assert format_unified_training_markdown(df) == before
+
+
+def test_null_sample_hand_written():
+    expected = "\n".join(
+        [
+            "| date | flag | rate | count | note |",
+            "| --- | --- | --- | --- | --- |",
+            "| 2026-12-01 | True | 0.1235 | 3 | null |",
+            "| 2026-12-02 | null | null | null | x |",
+            "| 2026-12-03 | False | 2 | 0 | y |",
+        ]
+    )
+    assert format_markdown_table(_null_sample(), null_cell) == expected

@@ -19,6 +19,16 @@ def blank_cell(value: Any) -> str:
     return str(value)
 
 
+def null_cell(value: Any) -> str:
+    """セルの値を文字列にする（None・pd.NA・NaN は null、float は有効4桁、ほかは str）。"""
+    if value is None or value is pd.NA:
+        return "null"
+    if isinstance(value, float):
+        # 欠けのある数の列は float になり、欠けは NaN で来る
+        return "null" if math.isnan(value) else f"{value:.4g}"
+    return str(value)
+
+
 def format_markdown_table(df: pd.DataFrame, cell: Callable[[Any], str] = blank_cell) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
     if df.empty:
