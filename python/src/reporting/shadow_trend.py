@@ -23,6 +23,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import finite_number
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -114,13 +115,6 @@ def load_shadow_records(shadow_dir: str) -> list[dict]:
     return records
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
-
-
 def _flag(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
 
@@ -132,7 +126,7 @@ def _text(value: Any) -> str | None:
 def _row(record: dict) -> dict:
     row: dict[str, Any] = {"week": str(record.get("week", ""))}
     for column in NUMBER_COLUMNS:
-        row[column] = _number(record.get(column))
+        row[column] = finite_number(record.get(column))
     for column in FLAG_COLUMNS:
         row[column] = _flag(record.get(column))
     for column in TEXT_COLUMNS:
@@ -147,7 +141,7 @@ def _row(record: dict) -> dict:
     error = _text(record.get(SHADOW_ERROR))
     row[SHADOW_ERROR] = None if error is None else error[:SHADOW_ERROR_HEAD]
     for column in RANK_NUMBER_COLUMNS:
-        row[column] = _number(record.get(column))
+        row[column] = finite_number(record.get(column))
     row[WIN_RULE] = _text(record.get(WIN_RULE))
     for column in GATE_TEXT_COLUMNS:
         row[column] = _text(record.get(column))
