@@ -24,6 +24,9 @@
 - errors の列は記録の errors をそのまま写し、8:50 では params の門の1件と既定の線の保有も含む。
   それらを引いた注文の失敗の数（order_failure_count）は、どれかの記録に鍵があるときだけ、
   params の列のさらに右に置く（#2583）。鍵の無い古い記録と 16:30 の記録は欠け
+- 株数0で飛ばした候補・SL/TP の断り・注文の断り・例外で落ちた注文の数（zero_qty_count・
+  sl_tp_rejected_count・order_rejected_count・order_exception_count）は、鍵ごとに、どれかの記録に
+  鍵があるときだけ、この順で注文の失敗の数の列のさらに右に置く（#2705）。鍵の無い記録・null は欠け
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -100,6 +103,13 @@ N_SYMBOLS_COLUMN = "correlation_n_symbols"
 PARAMS_UNREADABLE_COLUMN = "params_unreadable_reason"
 # 門と既定の線の保有を引いた注文の失敗の数の列（#2583）。どれかの記録に鍵があるときだけ、表の右端に置く
 ORDER_FAILURE_COLUMN = "order_failure_count"
+# 株数0・SL/TP の断り・注文の断り・例外の数の列（#2705）。鍵ごとに、どれかの記録にあるときだけ右端に置く
+REJECT_COUNT_COLUMNS: tuple[str, ...] = (
+    "zero_qty_count",
+    "sl_tp_rejected_count",
+    "order_rejected_count",
+    "order_exception_count",
+)
 SKIP_PREFIX = "skip_"
 _KEY_COLUMNS = ["date", "route"]
 _BASE_COLUMNS = (
@@ -242,6 +252,10 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
     for row, record in zip(rows, records):
         for key in failures:
             row[key] = _count(record.get(key))
+    rejects = [k for k in REJECT_COUNT_COLUMNS if any(k in r for r in records)]
+    for row, record in zip(rows, records):
+        for key in rejects:
+            row[key] = _count(record.get(key))
     columns = (
         _BASE_COLUMNS
         + [SKIP_PREFIX + k for k in reason_keys]
@@ -250,9 +264,10 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
         + n_symbols
         + params
         + failures
+        + rejects
     )
     df = pd.DataFrame(rows, columns=columns)
-    for column in consecutive + n_symbols + failures:
+    for column in consecutive + n_symbols + failures + rejects:
         df[column] = df[column].astype("Int64")
     for column in params:
         df[column] = df[column].astype("boolean")
