@@ -93,6 +93,62 @@ def test_fetch_error_is_not_marked_done_and_retried_next_day():
     assert after.call_count == 0
 
 
+def test_empty_fetch_is_not_marked_done_and_retried_next_day():
+    db_before = _bars("2021-03-22", "2021-11-30")
+    # yf_client は取れないとき例外を出さず空の DataFrame を返す（#2692）
+    empty = MagicMock(return_value=pd.DataFrame())
+    assert _run_on("2026-12-06", db_before, empty) is None
+    assert empty.call_count == 1
+    assert "us/AAPL" not in hb._load_ledger()
+
+    # 同じ日の2回目は取り直さない
+    same_day = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    assert _run_on("2026-12-06", db_before, same_day) is None
+    assert same_day.call_count == 0
+
+    # 翌日は取り直し、取れたら完了の印を書き、失敗と空の控えから消す
+    next_day = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = _run_on("2026-12-07", db_before, next_day)
+    assert next_day.call_count == 1
+    assert out is not None and not out.empty
+    assert "us/AAPL" in hb._load_ledger()
+    assert "us/AAPL" not in hb._load_failed()
+    assert "us/AAPL" not in hb._load_empty()
+
+
+def test_none_fetch_is_not_marked_done():
+    none = MagicMock(return_value=None)
+    assert _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), none) is None
+    assert none.call_count == 1
+    assert "us/AAPL" not in hb._load_ledger()
+
+
+def test_repeated_empty_fetch_on_separate_days_is_marked_done_with_zero():
+    db_before = _bars("2021-03-22", "2021-11-30")
+    limit = hb.EMPTY_FETCH_LIMIT
+    for i in range(limit):
+        day = f"2026-12-{6 + i:02d}"
+        assert "us/AAPL" not in hb._load_ledger()
+        empty = MagicMock(return_value=pd.DataFrame())
+        assert _run_on(day, db_before, empty) is None
+        assert empty.call_count == 1
+    assert hb._load_ledger()["us/AAPL"].endswith(" 0本")
+    assert "us/AAPL" not in hb._load_failed()
+    assert "us/AAPL" not in hb._load_empty()
+
+    # 済みの後は毎日取り続けない
+    after = MagicMock(return_value=pd.DataFrame())
+    assert _run_on(f"2026-12-{6 + limit:02d}", db_before, after) is None
+    assert after.call_count == 0
+
+
+def test_fetched_bars_all_after_oldest_are_marked_done_at_once():
+    # 取れたが DB の最古の足より前が無い（本当に古い足が無い）ときは1回で済みにする
+    fetch = MagicMock(return_value=_bars("2021-03-22", "2021-04-30"))
+    assert _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), fetch) is None
+    assert hb._load_ledger()["us/AAPL"].endswith(" 0本")
+
+
 def test_old_ledger_entries_are_still_read_as_done():
     with open(hb._ledger_path(), "w", encoding="utf-8") as file:
         file.write('{"us/AAPL": "2016-12-02～2021-03-22 0本"}')

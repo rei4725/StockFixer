@@ -14,6 +14,7 @@ from src.reporting import (
     drift_check_trend,
     paper_weekly_trend,
     prediction_coverage_trend,
+    prediction_run_stats_trend,
     volatility_compare_trend,
 )
 from src.reporting.json_reports import (
@@ -221,6 +222,39 @@ def test_read_db_maintenance_files_keeps_result_and_warnings(tmp_path, caplog):
         db_maintenance_trend.read_db_maintenance_files,
         "週次の DB の手入れの記録",
     )
+
+
+def test_read_run_stats_files_keeps_result_and_warnings(tmp_path, caplog):
+    _write(tmp_path / "2026-01-02_evening.json", {"v": 3})
+    _write(tmp_path / "2026-01-01_morning.json", {"v": 2})
+    _write(tmp_path / "2026-01-01_evening.json", {"v": 1})
+    _write(tmp_path / "2026-01-01_a-b_c9.json", {"v": 0})
+    _write(tmp_path / "2026-01-01_bad.label.json", {"v": -1})
+    _write(tmp_path / "2026-01-01_.json", {"v": -2})
+    (tmp_path / "2026-01-03_broken.json").write_text("{broken", encoding="utf-8")
+    _write(tmp_path / "2026-01-04_list.json", [1, 2])
+    _write(tmp_path / "notes.json", {"v": -3})
+    name = prediction_run_stats_trend.logger.name
+
+    with caplog.at_level(logging.WARNING, logger=name):
+        records = prediction_run_stats_trend.read_run_stats_files(str(tmp_path))
+
+    assert records == [
+        ("2026-01-01", "a-b_c9", {"v": 0}),
+        ("2026-01-01", "evening", {"v": 1}),
+        ("2026-01-01", "morning", {"v": 2}),
+        ("2026-01-02", "evening", {"v": 3}),
+    ]
+    label = "予想の回の記録"
+    messages = _messages(caplog, name)
+    assert len(messages) == 5
+    assert messages[0] == f"{label}の名前の形が違うため飛ばす: {tmp_path / '2026-01-01_.json'}"
+    assert messages[1] == (
+        f"{label}の名前の形が違うため飛ばす: {tmp_path / '2026-01-01_bad.label.json'}"
+    )
+    assert messages[2].startswith(f"{label}を読めず飛ばす: {tmp_path / '2026-01-03_broken.json'} (")
+    assert messages[3] == f"{label}の形が違うため飛ばす: {tmp_path / '2026-01-04_list.json'}"
+    assert messages[4] == f"{label}の名前の形が違うため飛ばす: {tmp_path / 'notes.json'}"
 
 
 # --- finite_number（#2653） ---
