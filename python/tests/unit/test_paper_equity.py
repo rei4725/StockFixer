@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from src.reporting.equity_chart import _is_benchmark, build_equity_chart
+from src.trading import paper_equity_loaders
 from src.trading.paper_equity import (
     _default_split_loader,
     build_equity_series,
@@ -291,14 +292,45 @@ class TestDefaultSplitLoader(unittest.TestCase):
         self.assertEqual(list(result), [2.0])
 
     @patch("src.trading.paper_equity_loaders.yf.Ticker")
-    def test_empty_splits_returns_none(self, mock_ticker):
+    def test_no_split_events_with_history_returns_none(self, mock_ticker):
+        """値動きは取れて分割が0件の銘柄は、今までどおり None（直さない）を返す（#2702）"""
         mock_ticker.return_value.splits = pd.Series(dtype=float)
+        mock_ticker.return_value.history.return_value = pd.DataFrame(
+            {"Close": [100.0], "Stock Splits": [0.0]},
+            index=pd.DatetimeIndex(["2026-01-05"]),
+        )
 
         self.assertIsNone(_default_split_loader("us", "AAPL"))
+
+    @patch("src.trading.paper_equity_loaders.yf.Ticker")
+    def test_empty_splits_and_history_raises(self, mock_ticker):
+        """分割も値動きも空なら取れたと確かめられないため、失敗として投げる（#2702）"""
+        mock_ticker.return_value.splits = pd.Series(dtype=float)
+        mock_ticker.return_value.history.return_value = pd.DataFrame()
+
+        with self.assertRaises(paper_equity_loaders.SplitFetchError):
+            _default_split_loader("us", "AAPL")
 
     @patch("src.trading.paper_equity_loaders.yf.Ticker", side_effect=RuntimeError("network"))
-    def test_error_returns_none(self, _mock_ticker):
-        self.assertIsNone(_default_split_loader("us", "AAPL"))
+    def test_error_raises(self, _mock_ticker):
+        """取得の例外は「分割なし」にせず、失敗として投げる（#2702）"""
+        with self.assertRaises(paper_equity_loaders.SplitFetchError):
+            _default_split_loader("us", "AAPL")
+
+
+class TestSplitFetchFailureInEquity(unittest.TestCase):
+    """評価額の曲線は、分割の記録の取得の失敗で止めず直さずに評価する（#2702）"""
+
+    def test_failed_split_loader_values_without_adjustment(self):
+        def failing(market, symbol):
+            raise paper_equity_loaders.SplitFetchError("network")
+
+        orders = _orders([("jp", "7203", 1, 100, 100.0, _index()[0])])
+        equity = build_equity_series(
+            orders, _flat_price_loader(120.0), _INITIAL, _index(), split_loader=failing
+        )
+
+        self.assertAlmostEqual(equity.iloc[-1], _INITIAL + 2_000.0)
 
 
 class TestGetPaperEquityCurve(unittest.TestCase):
