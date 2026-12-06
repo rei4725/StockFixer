@@ -498,7 +498,7 @@ class RiskManager:
         return balance * rate
 
     def _get_daily_realized_loss(self) -> Optional[float]:
-        """前の営業日（JST）の 0:00 から今までの確定損失合計（プラスが損失）を返す（#941）"""
+        """daily_loss_window_start() から今までの確定損失合計（プラスが損失）を返す（#941・#2234）"""
         with _db_connection() as con:
             if self._broker.broker_name == "paper":
                 row = con.execute(
