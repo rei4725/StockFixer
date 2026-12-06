@@ -8,13 +8,15 @@
   オブジェクトでない JSON は警告を出して飛ばす
 - 無い項目は空（None）にする。ずれはどちらかの割合が無ければ None にする
 - 検証の的中率と順位相関（#2630 から書く側が書く）は末尾の2列に読む。鍵の無い古い記録は None（#2663）
+- 記録の val_by_market は、1回の学習と市場ごとに1行の別の表に読む。鍵の無い古い記録と
+  dict でない値は行を出さない（#2738）。上の表の列と値は変えない
 """
 
 import glob
 import json
 import os
 import re
-from typing import Any, Optional
+from typing import Any, Iterator, Optional
 
 import pandas as pd
 
@@ -39,6 +41,18 @@ TREND_COLUMNS: list[str] = [
     "val_rank_corr",
 ]
 
+MARKET_TREND_COLUMNS: list[str] = [
+    "date",
+    "model_name",
+    "market",
+    "val_rows",
+    "val_predicted_up_rate",
+    "val_actual_up_rate",
+    "up_rate_gap",
+    "val_direction_accuracy",
+    "val_rank_corr",
+]
+
 _NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})_(.+)\.json$")
 
 
@@ -50,9 +64,8 @@ def _up_rate_gap(predicted: Any, actual: Any) -> Optional[float]:
     return float(predicted - actual)
 
 
-def load_unified_training_records(record_dir: str) -> list[dict]:
-    """record_dir の YYYY-MM-DD_<model_name>.json を読む（読めないものは飛ばす）。"""
-    rows: list[dict] = []
+def _iter_records(record_dir: str) -> Iterator[tuple[str, str, dict]]:
+    """record_dir の YYYY-MM-DD_<model_name>.json を (日付, モデル名, 中身) で返す（読めないものは飛ばす）。"""
     for path in sorted(glob.glob(os.path.join(record_dir, "*.json"))):
         match = _NAME_PATTERN.match(os.path.basename(path))
         if match is None:
@@ -67,11 +80,42 @@ def load_unified_training_records(record_dir: str) -> list[dict]:
         if not isinstance(data, dict):
             logger.warning("統合モデルの学習の記録の形が違うため飛ばす: %s", path)
             continue
+        yield match.group(1), match.group(2), data
+
+
+def load_unified_training_records(record_dir: str) -> list[dict]:
+    """record_dir の YYYY-MM-DD_<model_name>.json を読む（読めないものは飛ばす）。"""
+    rows: list[dict] = []
+    for date, model_name, data in _iter_records(record_dir):
         row = {column: data.get(column) for column in TREND_COLUMNS}
-        row["date"] = match.group(1)
-        row["model_name"] = match.group(2)
+        row["date"] = date
+        row["model_name"] = model_name
         row["up_rate_gap"] = _up_rate_gap(row["val_predicted_up_rate"], row["val_actual_up_rate"])
         rows.append(row)
+    return rows
+
+
+def load_unified_training_market_records(record_dir: str) -> list[dict]:
+    """記録の val_by_market を、1回の学習と市場ごとに1行の dict にする（#2738）。
+
+    val_by_market の無い古い記録、dict でない値、市場の中身が dict でないものは行を出さない。
+    """
+    rows: list[dict] = []
+    for date, model_name, data in _iter_records(record_dir):
+        by_market = data.get("val_by_market")
+        if not isinstance(by_market, dict):
+            continue
+        for market, values in by_market.items():
+            if not isinstance(values, dict):
+                continue
+            row = {column: values.get(column) for column in MARKET_TREND_COLUMNS}
+            row["date"] = date
+            row["model_name"] = model_name
+            row["market"] = str(market)
+            row["up_rate_gap"] = _up_rate_gap(
+                row["val_predicted_up_rate"], row["val_actual_up_rate"]
+            )
+            rows.append(row)
     return rows
 
 
@@ -87,6 +131,23 @@ def build_unified_training_trend(rows: list[dict]) -> pd.DataFrame:
 def load_unified_training_trend(record_dir: str, model_name: Optional[str] = None) -> pd.DataFrame:
     """record_dir の記録を読み、表を返す。model_name を渡すとそのモデルだけにする。"""
     df = build_unified_training_trend(load_unified_training_records(record_dir))
+    if model_name is not None:
+        df = df[df["model_name"] == model_name].reset_index(drop=True)
+    return df
+
+
+def build_unified_training_market_trend(rows: list[dict]) -> pd.DataFrame:
+    """1回の学習と市場ごとの行を、日付・モデル名・市場の順の表にする（列は object のまま）。"""
+    df = pd.DataFrame(rows, columns=MARKET_TREND_COLUMNS, dtype=object)
+    order = ["date", "model_name", "market"]
+    return df.sort_values(order, kind="stable").reset_index(drop=True)
+
+
+def load_unified_training_market_trend(
+    record_dir: str, model_name: Optional[str] = None
+) -> pd.DataFrame:
+    """record_dir の記録の val_by_market を読み、市場ごとの表を返す。model_name で絞れる。"""
+    df = build_unified_training_market_trend(load_unified_training_market_records(record_dir))
     if model_name is not None:
         df = df[df["model_name"] == model_name].reset_index(drop=True)
     return df

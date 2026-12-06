@@ -245,3 +245,49 @@ def test_cli_reads_unified_training_under_results_by_default(tmp_path, monkeypat
     cli.main()
 
     assert f"| 2026-11-24 | {XGB} |" in capsys.readouterr().out
+
+
+def test_market_trend_has_one_row_per_run_and_market(tmp_path):
+    """val_by_market の jp と us を1回の学習と市場ごとに1行にし、鍵の無い・dict でない記録は飛ばす（#2738）。"""
+    by_market = {
+        "us": {
+            "val_rows": 300,
+            "val_predicted_up_rate": 0.75,
+            "val_actual_up_rate": 0.5,
+            "val_direction_accuracy": 0.55,
+            "val_rank_corr": 0.02,
+        },
+        "jp": {
+            "val_rows": 100,
+            "val_predicted_up_rate": 0.125,
+            "val_actual_up_rate": 0.5,
+            "val_direction_accuracy": 0.45,
+            "val_rank_corr": None,
+        },
+    }
+    _write(tmp_path, "2026-12-05", XGB)
+    _write(tmp_path, "2026-12-06", LGB, val_by_market="broken")
+    _write(tmp_path, "2026-12-07", XGB, val_by_market=by_market)
+
+    df = trend.load_unified_training_market_trend(str(tmp_path))
+
+    assert list(df.columns) == trend.MARKET_TREND_COLUMNS
+    assert list(zip(df["date"], df["model_name"], df["market"])) == [
+        ("2026-12-07", XGB, "jp"),
+        ("2026-12-07", XGB, "us"),
+    ]
+    jp, us = df.loc[0].to_dict(), df.loc[1].to_dict()
+    assert jp["val_rows"] == 100 and us["val_rows"] == 300
+    assert (jp["val_predicted_up_rate"], jp["val_actual_up_rate"]) == (0.125, 0.5)
+    assert jp["up_rate_gap"] == -0.375 and us["up_rate_gap"] == 0.25
+    assert (jp["val_direction_accuracy"], us["val_direction_accuracy"]) == (0.45, 0.55)
+    assert jp["val_rank_corr"] is None and us["val_rank_corr"] == 0.02
+
+    lines = format_unified_training_csv(df).splitlines()
+    assert lines[0] == ",".join(trend.MARKET_TREND_COLUMNS)
+    assert lines[1] == f"2026-12-07,{XGB},jp,100,0.125,0.5,-0.375,0.45,null"
+    assert f"| 2026-12-07 | {XGB} | us | 300 |" in format_unified_training_markdown(df)
+
+    assert len(load_unified_training_trend(str(tmp_path))) == 3
+    missing = trend.load_unified_training_market_trend(str(tmp_path / "missing"))
+    assert format_unified_training_markdown(missing) == "データなし"
