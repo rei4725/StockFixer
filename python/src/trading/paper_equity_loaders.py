@@ -7,7 +7,7 @@ paper_equity は、これらを import し直して今の名前で呼ぶ。
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Callable, Optional
 
 import pandas as pd
 import yfinance as yf
@@ -46,24 +46,51 @@ def _default_price_loader(market: str, symbol: str) -> Optional[pd.Series]:
     return series
 
 
+class SplitFetchError(Exception):
+    """分割の記録が取れたと確かめられない（取得の例外か、値動きごと空）（#2702）。"""
+
+
 def _default_split_loader(market: str, symbol: str) -> Optional[pd.Series]:
     """銘柄の分割の記録 Series を yfinance から返す（index=分割の日、値=分割の比）。
 
-    取れなければ None（分割で直さずに評価する）。
+    値動きは取れて分割が0件なら None（直さずに評価する）。取得の例外のときと、分割も
+    値動きも空で「分割なし」と見分けられないときは SplitFetchError を投げる（#2702）。
     """
     ticker = get_ticker(market, symbol)
     try:
-        splits = yf.Ticker(ticker).splits
-    except Exception:
-        logger.warning(
-            "分割の記録の取得失敗のため直さずに評価: %s/%s", market, symbol, exc_info=True
-        )
-        return None
-    if splits is None or splits.empty:
-        return None
+        source = yf.Ticker(ticker)
+        splits = source.splits
+        if splits is None or splits.empty:
+            history = source.history(period="max", actions=True)
+            if history is None or history.empty:
+                raise SplitFetchError(f"分割の記録も値動きも空: {market}/{symbol}")
+            return None
+    except SplitFetchError:
+        raise
+    except Exception as e:
+        raise SplitFetchError(f"分割の記録の取得失敗: {market}/{symbol}") from e
     splits = splits.copy()
     idx = pd.to_datetime(splits.index)
     if idx.tz is not None:
         idx = idx.tz_localize(None)
     splits.index = idx.normalize()
     return splits
+
+
+def recording_split_loader(
+    loader: Optional[Callable[[str, str], Optional[pd.Series]]], failed: list[str]
+) -> Optional[Callable[[str, str], Optional[pd.Series]]]:
+    """SplitFetchError の銘柄を failed に足し、その銘柄は直さずに評価する読み手を返す（#2702）。"""
+    if loader is None:
+        return None
+    inner = loader
+
+    def load(market: str, symbol: str) -> Optional[pd.Series]:
+        try:
+            return inner(market, symbol)
+        except SplitFetchError:
+            logger.warning("分割の記録が取れない: %s/%s", market, symbol, exc_info=True)
+            failed.append(symbol)
+            return None
+
+    return load
