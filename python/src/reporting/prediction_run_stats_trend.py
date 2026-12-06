@@ -11,15 +11,13 @@
 - top_filled_feature は filled_features で数のいちばん多い名前（同じ数なら名前の順、無ければ空）
 """
 
-import glob
-import json
-import os
 import re
 from typing import Any, Optional
 
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv
+from src.reporting.json_reports import read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -50,27 +48,15 @@ _COUNT_COLUMNS: list[str] = [
     "fill_total",
 ]
 
-_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})_([A-Za-z0-9_\-]+)\.json$")
+# 1つ目の組に「日付_label」をまとめて取り、日付（先頭10文字）と label に分ける
+_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}_[A-Za-z0-9_\-]+)\.json$")
 
 
 def read_run_stats_files(record_dir: str) -> list[tuple[str, str, dict]]:
     """record_dir の YYYY-MM-DD_<label>.json を日と label の順に読み、(日付, label, 中身) を返す。"""
     records: list[tuple[str, str, dict]] = []
-    for path in glob.glob(os.path.join(record_dir, "*.json")):
-        match = _NAME_PATTERN.match(os.path.basename(path))
-        if match is None:
-            logger.warning("予想の回の記録の名前の形が違うため飛ばす: %s", path)
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            logger.warning("予想の回の記録を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(data, dict):
-            logger.warning("予想の回の記録の形が違うため飛ばす: %s", path)
-            continue
-        records.append((match.group(1), match.group(2), data))
+    for stem, data in read_named_json_files(record_dir, _NAME_PATTERN, "予想の回の記録", logger):
+        records.append((stem[:10], stem[11:], data))
     records.sort(key=lambda r: (r[0], r[1]))
     return records
 
