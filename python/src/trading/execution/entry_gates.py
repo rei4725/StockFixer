@@ -5,25 +5,18 @@ DD の基準の更新・リスクのゲート・相関ゲートが落ちた日�
 """
 
 from dataclasses import replace
-from typing import Any
 
 from config.settings import CORRELATION_ENC_THRESHOLD
 from src.trading.risk_manager import RiskManager
 from src.trading.types import CorrelationGateResult, TradingGateStatus
 from src.utils.logger import get_logger
 
+from .gate_record import _int_or_none
 from .stats import OrderExecutionStats
 
 logger = get_logger(__name__)
 
 _GATE_ERROR_REASON = "新規にだけ使うゲートを評価できない"
-
-
-def _int_or_none(value: Any) -> int | None:
-    """ゲートの回数の値を記録に写す。整数でない値（未設定など）は None にする。"""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return int(value)
 
 
 def _evaluate_entry_gate(
