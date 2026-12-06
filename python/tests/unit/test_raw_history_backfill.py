@@ -58,3 +58,45 @@ def test_no_bars_before_window_does_not_fetch(tmp_path):
     out, fetch = _run(pd.DataFrame(), _bars("2016-12-01", "2021-03-19"), tmp_path)
     assert fetch.call_count == 0
     assert out is None
+
+
+def _run_on(day, db_before, fetch):
+    # 控えの置き場は conftest がテストごとの一時フォルダへ向けている
+    load = MagicMock(return_value=db_before)
+    with patch.object(hb, "_today", return_value=day):
+        return hb.backfill_old_bars("us", "AAPL", "AAPL", WINDOW_START, None, fetch, load)
+
+
+def test_fetch_error_is_not_marked_done_and_retried_next_day():
+    db_before = _bars("2021-03-22", "2021-11-30")
+    failing = MagicMock(side_effect=ConnectionError("切れた"))
+    assert _run_on("2026-12-06", db_before, failing) is None
+    assert failing.call_count == 1
+    assert "us/AAPL" not in hb._load_ledger()
+
+    # 同じ日の2回目は取り直さない（毎回の取得の負荷にしない）
+    same_day = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    assert _run_on("2026-12-06", db_before, same_day) is None
+    assert same_day.call_count == 0
+
+    # 翌日は取り直し、取れたら完了の印を書き、失敗の控えから消す
+    next_day = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = _run_on("2026-12-07", db_before, next_day)
+    assert next_day.call_count == 1
+    assert out is not None and not out.empty
+    assert "us/AAPL" in hb._load_ledger()
+    assert "us/AAPL" not in hb._load_failed()
+
+    # 完了の後は取らない
+    after = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    assert _run_on("2026-12-08", db_before, after) is None
+    assert after.call_count == 0
+
+
+def test_old_ledger_entries_are_still_read_as_done():
+    with open(hb._ledger_path(), "w", encoding="utf-8") as file:
+        file.write('{"us/AAPL": "2016-12-02～2021-03-22 0本"}')
+    fetch = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), fetch)
+    assert fetch.call_count == 0
+    assert out is None
