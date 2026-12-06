@@ -55,8 +55,8 @@ from src.trading.execution import (
 from src.trading.execution.params import _SPLIT_LOW_CONFIDENCE, _apply_split_qty, _calc_split_ratio
 from src.trading.execution.pending import _load_pending_exits
 from src.trading.execution.recording import _recorder
+from src.trading.execution.rejection import _is_rejected
 from src.trading.execution.selection import _get_pending_buy_symbols
-from src.trading.execution.sl_tp import _is_rejected
 from src.trading.execution.stats import OrderExecutionStats
 from src.trading.position_valuation import (
     count_short_positions,
