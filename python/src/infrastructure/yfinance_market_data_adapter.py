@@ -47,14 +47,27 @@ class YFinanceMarketDataAdapter(MarketDataPort):
         return float(df["Close"].iloc[-1])
 
     def get_splits(self, symbol: str) -> pd.Series | None:
+        """分割の記録を返す。記録が分からないとき（取得の例外、分割も値動きも空）は None
+
+        yfinance は一時の失敗で例外を出さずに空を返すことがあるので、分割が空のときは
+        値動きも見て、値動きも空なら「分割なし」と見分けられないとして None を返す（#2716）。
+        """
         import yfinance as yf
 
         try:
-            splits = yf.Ticker(symbol).splits
+            source = yf.Ticker(symbol)
+            splits = source.splits
+            if not isinstance(splits, pd.Series):
+                return None
+            if splits.empty:
+                history = source.history(period="max", actions=True)
+                if history is None or history.empty:
+                    logger.warning("%s: 株式分割の記録も値動きも空のため記録が分からない", symbol)
+                    return None
         except Exception:
             logger.warning("%s: 株式分割の記録を取れない", symbol, exc_info=True)
             return None
-        return splits if isinstance(splits, pd.Series) else None
+        return splits
 
     def get_ohlcv_with_indicators(self, ticker: str, lookback_days: int) -> pd.DataFrame | None:
         """OHLCV を取得しテクニカル指標を付与して返す。データなし時は None。"""
