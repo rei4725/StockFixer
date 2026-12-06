@@ -203,6 +203,31 @@ def run_monthly_report(
     return summary
 
 
+def _market_drift_lines(drift_result: Any) -> list[str]:
+    """週次 Hit Rate トレンドの節の、市場ごとの表の行（#2673）。
+
+    全体の値は jp と us を混ぜた1つの的中率で、jp だけの下がりが薄まるため、
+    市場ごとの当週・平均・低下率・検知を並べる。市場ごとの結果が無ければ何も出さない。
+    """
+    markets = getattr(drift_result, "by_market", None) or []
+    if not markets:
+        return []
+    lines = [
+        f"| 市場 | 当週 | 当週 Hit Rate | 過去 {drift_result.alert_weeks} 週平均 | 低下率 | ドリフト検知 |",
+        "|---|---|---|---|---|---|",
+    ]
+    for m in markets:
+        if m.current_week is None:
+            detected = "データ不足"
+        else:
+            detected = "**YES ⚠️**" if m.is_drifted else "なし"
+        lines.append(
+            f"| {m.market} | {m.current_week or 'N/A'} | {_pct(m.current_hit_rate)} "
+            f"| {_pct(m.avg_hit_rate)} | {_pct(m.drop_ratio)} | {detected} |"
+        )
+    return lines + [""]
+
+
 def save_monthly_report_to_file(
     summary: MonthlyReportSummary,
     drift_checker: Optional[Callable[[], Any]] = None,
@@ -281,6 +306,7 @@ def save_monthly_report_to_file(
             _drift_row("アラート閾値", _pct(drift_result.alert_threshold)),
             "",
         ]
+        weekly_lines += _market_drift_lines(drift_result)
     else:
         weekly_lines += ["週次スナップショットデータなし（2 週分以上必要）", ""]
 
