@@ -5,6 +5,7 @@ daily.run_horizon_exit_check から呼ばれる（モードの判定は呼び出
 
 from typing import Any
 
+from src.orchestration.jobs.horizon_exit_record import write_horizon_exit_record
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -62,6 +63,8 @@ def exit_expired_positions() -> list[str]:
     short_symbols = [row[0] for row in short_rows]
     if not long_symbols and not short_symbols:
         logger.info("[horizon_exit] 期限切れポジションなし")
+        # 対象なしの日も回ったことを件数0で残す (#2675)
+        write_horizon_exit_record([], [], [], [], [], [], [])
         return []
 
     logger.info(
@@ -147,6 +150,10 @@ def exit_expired_positions() -> list[str]:
         len(zero_qty),
         zero_qty,
         len(skipped),
+    )
+    # 内訳を日をまたいで読み返せるよう1回1件の JSON に残す。書けなくても外に出さない (#2675)
+    write_horizon_exit_record(
+        long_symbols, short_symbols, exited, no_position, zero_qty, skipped, failed
     )
     return failed
 
