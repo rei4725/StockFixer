@@ -5,7 +5,8 @@
 週足・月足の指標を窓の前の足で暖める（#2363）には浅いため、窓の頭より3年以上前の足が
 DB に無い銘柄だけ、窓の頭の5年前から DB の最古の足の前日までを1回だけ取る。
 取ったかどうかは銘柄ごとに data/raw_history_backfill.json に控え、2回目からは取らない
-（上場が浅く古い足が無い銘柄も、取れなかった銘柄も、毎日取り直さない）。
+（上場が浅く古い足が無い銘柄も毎日取り直さない）。取得が例外で失敗した銘柄は控えに書かず、
+失敗した日（UTC）を data/raw_history_backfill_failed.json に残し、翌日以後に取り直す（#2682）。
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
 import pandas as pd
@@ -29,15 +30,32 @@ BACKFILL_DAYS = 5 * 365
 MIN_DEPTH_DAYS = 3 * 365
 
 _LEDGER_NAME = "raw_history_backfill.json"
+_FAILED_NAME = "raw_history_backfill_failed.json"
 _lock = threading.Lock()
+
+
+def _today() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
 
 def _ledger_path() -> str:
     return os.path.join(get_data_dir(), _LEDGER_NAME)
 
 
+def _failed_path() -> str:
+    # 控えと同じ置き場に置く（控えの置き場を差し替えると、失敗の控えも一緒に動く）
+    return os.path.join(os.path.dirname(_ledger_path()), _FAILED_NAME)
+
+
 def _load_ledger() -> dict:
-    path = _ledger_path()
+    return _load_json(_ledger_path())
+
+
+def _load_failed() -> dict:
+    return _load_json(_failed_path())
+
+
+def _load_json(path: str) -> dict:
     if not os.path.exists(path):
         return {}
     try:
@@ -57,6 +75,24 @@ def _mark_done(key: str, note: str) -> None:
             write_json_atomic(_ledger_path(), ledger)
         except Exception as e:
             logger.error(f"埋め戻しの控えの保存に失敗: {key}: {e}", exc_info=True)
+        failed = _load_failed()
+        if key in failed:
+            del failed[key]
+            _save_failed(failed, key)
+
+
+def _mark_failed(key: str, day: str) -> None:
+    with _lock:
+        failed = _load_failed()
+        failed[key] = day
+        _save_failed(failed, key)
+
+
+def _save_failed(failed: dict, key: str) -> None:
+    try:
+        write_json_atomic(_failed_path(), failed)
+    except Exception as e:
+        logger.error(f"埋め戻しの失敗の控えの保存に失敗: {key}: {e}", exc_info=True)
 
 
 def backfill_old_bars(
@@ -96,8 +132,12 @@ def backfill_old_bars(
     oldest = before_days.min()
     if oldest.normalize() <= head - timedelta(days=MIN_DEPTH_DAYS):
         return None
+    today = _today()
     with _lock:
         if key in _load_ledger():
+            return None
+        # 取得が例外で失敗した日と同じ日は取り直さない（翌日以後に取り直す）
+        if _load_failed().get(key) == today:
             return None
     fetch_start = target.strftime("%Y-%m-%d")
     fetch_end = oldest.strftime("%Y-%m-%d")
@@ -108,8 +148,9 @@ def backfill_old_bars(
         else:
             bars = fetch_stock_data(market, ticker, fetch_start, fetch_end)
     except Exception as e:
-        logger.error(f"窓より前の足の取得に失敗: {key}: {e}", exc_info=True)
-        bars = None
+        logger.error(f"窓より前の足の取得に失敗（翌日以後に取り直す）: {key}: {e}", exc_info=True)
+        _mark_failed(key, today)
+        return None
     if bars is not None and not bars.empty and isinstance(bars.index, pd.DatetimeIndex):
         days = bars.index.tz_localize(None) if bars.index.tz is not None else bars.index
         bars = bars[days.normalize() < oldest.normalize()]
