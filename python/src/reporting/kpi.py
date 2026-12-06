@@ -13,7 +13,12 @@ from typing import Optional
 
 import pandas as pd
 
-from src.reporting.drift_thresholds import DriftThresholds, select_drifted_symbols
+from src.reporting.drift_thresholds import (
+    DriftSelection,
+    DriftThresholds,
+    select_drifted_symbols,
+)
+from src.reporting.types import DriftBreakdown, DriftMarketCount
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -41,6 +46,8 @@ class MonthlyKPI:
     avg_slippage: Optional[float]
     drift_count: int
     diff_summary: dict = field(default_factory=dict)
+    # 判定した銘柄数・実効の線・市場ごとの内訳（#2688）。None なら月報は閾値超過銘柄数の1行だけ
+    drift_breakdown: Optional[DriftBreakdown] = None
 
 
 def get_monthly_kpis(
@@ -81,6 +88,7 @@ def get_monthly_kpis(
         avg_slippage=avg_slippage,
         drift_count=_compute_drift_count(drift_df, drift_thresholds, days),
         diff_summary=resolved_diff_summary,
+        drift_breakdown=_compute_drift_breakdown(drift_df, drift_thresholds, days),
     )
 
 
@@ -132,14 +140,58 @@ def _compute_drift_count(
     もう予想していない銘柄として判定と中央値から外す（#1335）。列が無い表と
     時刻が読めない行は、今までどおり数える。
     """
+    selected = _select_in_window(drift_df, thresholds, days)
+    return 0 if selected is None else len(selected[0].triggered)
+
+
+def _select_in_window(
+    drift_df: pd.DataFrame,
+    thresholds: Optional[DriftThresholds],
+    days: int,
+) -> Optional[tuple[DriftSelection, pd.DataFrame]]:
+    """窓の中の銘柄で判定し、(判定の結果, 判定した銘柄の表) を返す。表が空なら None。"""
     if drift_df is None or drift_df.empty:
-        return 0
+        return None
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
     df = drop_stale_symbols(drift_df, cutoff)
     if df.empty:
-        return 0
-    selection = select_drifted_symbols(df, thresholds or DriftThresholds())
-    return len(selection.triggered)
+        return None
+    resolved = thresholds or DriftThresholds()
+    selection = select_drifted_symbols(df, resolved)
+    return selection, df[df["n_samples"] >= resolved.min_samples]
+
+
+def _compute_drift_breakdown(
+    drift_df: pd.DataFrame,
+    thresholds: Optional[DriftThresholds] = None,
+    days: int = _REPORT_DAYS,
+) -> Optional[DriftBreakdown]:
+    """_compute_drift_count と同じ窓と判定で、判定した銘柄数・実効の線・市場ごとの内訳を返す（#2688）。
+
+    表が空なら None。market の列が無い表では by_market を空にする。
+    """
+    selected = _select_in_window(drift_df, thresholds, days)
+    if selected is None:
+        return None
+    selection, eligible = selected
+    by_market: list[DriftMarketCount] = []
+    if "market" in eligible.columns:
+        triggered_counts = selection.triggered["market"].value_counts()
+        for market, evaluated in eligible["market"].value_counts().sort_index().items():
+            by_market.append(
+                DriftMarketCount(
+                    market=str(market),
+                    evaluated=int(evaluated),
+                    triggered=int(triggered_counts.get(market, 0)),
+                )
+            )
+    return DriftBreakdown(
+        n_evaluated=selection.n_evaluated,
+        mae_threshold=selection.mae_threshold,
+        hit_rate_threshold=selection.hit_rate_threshold,
+        min_samples=(thresholds or DriftThresholds()).min_samples,
+        by_market=by_market,
+    )
 
 
 def drop_stale_symbols(drift_df: pd.DataFrame, cutoff_utc: datetime) -> pd.DataFrame:

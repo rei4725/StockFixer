@@ -70,6 +70,30 @@ class WfMarketKPI:
     sharpe_ratio: Optional[float]
 
 
+@dataclass(frozen=True)
+class DriftMarketCount:
+    """月報のドリフト状況の1市場の行（判定した銘柄数と閾値超過の銘柄数、#2688）。"""
+
+    market: str
+    evaluated: int
+    triggered: int
+
+
+@dataclass(frozen=True)
+class DriftBreakdown:
+    """月報のドリフト状況の内訳（閾値超過銘柄数と同じ窓・同じ判定、#2688）。
+
+    n_evaluated はサンプル数の下限を満たして判定した銘柄の数、線は中央値に合わせた実効の値。
+    by_market は market の列が無い表では空。
+    """
+
+    n_evaluated: int
+    mae_threshold: float
+    hit_rate_threshold: float
+    min_samples: int
+    by_market: list[DriftMarketCount] = field(default_factory=list)
+
+
 @dataclass
 class MonthlyReportSummary:
     """月次KPIサマリー。

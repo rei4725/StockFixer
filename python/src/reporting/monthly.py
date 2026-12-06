@@ -26,6 +26,7 @@ from src.reporting.kpi import (
     predicted_jst_date,
     window_start_jst,
 )
+from src.reporting.monthly_drift import drift_section_lines
 from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
@@ -343,10 +344,7 @@ def save_monthly_report_to_file(
         "",
         "Slippage は損の向きを正にした値（買いは高く、売りは安く約定するほど正）。",
         "",
-        "## ドリフト状況（直近30日）",
-        "",
-        f"閾値超過銘柄数: {drift_count}",
-        "",
+        *drift_section_lines(drift_count, _kpi.drift_breakdown),
         *paper_weeks_lines(str(Path(get_results_dir()) / "paper"), summary.target_month),
         *rule_accuracy_lines(str(Path(get_results_dir()) / "rule_accuracy"), summary.target_month),
     ]
