@@ -26,11 +26,11 @@ from src.trading.execution.gate_record import (
     save_rule_gate_record,
 )
 from src.trading.execution.pending import _load_pending_exits, _log_pending_skips
+from src.trading.execution.rejection import _is_rejected
 from src.trading.execution.selection import (
     _get_pending_buy_symbols,
     _get_rule_buy_symbols_placed_today,
 )
-from src.trading.execution.sl_tp import _is_rejected
 from src.trading.position_size_reason import ZERO_QTY_BUDGET_CAP, zero_qty_skip_key
 from src.trading.position_valuation import count_short_positions, short_held_codes
 from src.trading.risk_manager import RiskManager
