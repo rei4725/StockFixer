@@ -156,3 +156,68 @@ def test_old_ledger_entries_are_still_read_as_done():
     out = _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), fetch)
     assert fetch.call_count == 0
     assert out is None
+
+
+def test_db_read_error_returns_none_without_fetch_or_ledger():
+    load = MagicMock(side_effect=RuntimeError("DB が読めない"))
+    fetch = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = hb.backfill_old_bars("us", "AAPL", "AAPL", WINDOW_START, None, fetch, load)
+    assert out is None
+    assert load.call_count == 1
+    assert fetch.call_count == 0
+    # 控えに書かない（次の日にまた見る）
+    assert "us/AAPL" not in hb._load_ledger()
+    assert "us/AAPL" not in hb._load_failed()
+
+
+def test_data_source_is_used_instead_of_fetch_function():
+    db_before = _bars("2021-03-22", "2021-11-30")
+    source = MagicMock()
+    source.get_stock_data.return_value = _bars("2016-12-01", "2021-03-26")
+    fetch = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    load = MagicMock(return_value=db_before)
+    with patch.object(hb, "_today", return_value="2026-12-06"):
+        out = hb.backfill_old_bars("us", "AAPL", "AAPL.X", WINDOW_START, source, fetch, load)
+    head = pd.Timestamp(WINDOW_START)
+    start = (head - timedelta(days=hb.BACKFILL_DAYS)).strftime("%Y-%m-%d")
+    source.get_stock_data.assert_called_once_with("AAPL", "us", start, "2021-03-22")
+    assert fetch.call_count == 0
+    # DB の最古の足の日（2021-03-22）より前だけを返す
+    assert out is not None and not out.empty
+    assert out.index.max() < pd.Timestamp("2021-03-22")
+    assert "us/AAPL" in hb._load_ledger()
+
+
+def test_data_source_error_is_not_raised_and_returns_none():
+    source = MagicMock()
+    source.get_stock_data.side_effect = ConnectionError("切れた")
+    fetch = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    load = MagicMock(return_value=_bars("2021-03-22", "2021-11-30"))
+    with patch.object(hb, "_today", return_value="2026-12-06"):
+        out = hb.backfill_old_bars("us", "AAPL", "AAPL", WINDOW_START, source, fetch, load)
+    assert out is None
+    assert source.get_stock_data.call_count == 1
+    assert fetch.call_count == 0
+    assert "us/AAPL" not in hb._load_ledger()
+    assert hb._load_failed()["us/AAPL"] == "2026-12-06"
+
+
+def test_broken_ledger_json_is_read_as_empty_and_fetches():
+    with open(hb._ledger_path(), "w", encoding="utf-8") as file:
+        file.write('{"us/AAPL": ')
+    assert hb._load_ledger() == {}
+    fetch = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), fetch)
+    assert fetch.call_count == 1
+    assert out is not None and not out.empty
+    assert "us/AAPL" in hb._load_ledger()
+
+
+def test_non_dict_ledger_is_read_as_empty_and_fetches():
+    with open(hb._ledger_path(), "w", encoding="utf-8") as file:
+        file.write('["us/AAPL"]')
+    assert hb._load_ledger() == {}
+    fetch = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), fetch)
+    assert fetch.call_count == 1
+    assert out is not None and not out.empty
