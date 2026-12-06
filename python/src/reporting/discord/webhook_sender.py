@@ -163,7 +163,7 @@ def send_webhook_notification(
             try:
                 _post_webhook(json_payload={"content": suppression_summary}, timeout=10)
             except requests.exceptions.RequestException as e:
-                logger.error("抑止サマリー送信失敗: %s", _describe_error(e), exc_info=True)
+                logger.error("抑止サマリー送信失敗: %s", _describe_error(e))
 
         run_id = get_run_id()
         embed: dict = {
@@ -187,7 +187,7 @@ def send_webhook_notification(
         return True
 
     except requests.exceptions.RequestException as e:
-        logger.error("Discord通知送信失敗: %s: %s", title, _describe_error(e), exc_info=True)
+        logger.error("Discord通知送信失敗: %s: %s", title, _describe_error(e))
         return False
 
 
@@ -215,7 +215,7 @@ def send_webhook_text(text: str) -> bool:
         return True
 
     except requests.exceptions.RequestException as e:
-        logger.error("Discord通知送信失敗: %s", _describe_error(e), exc_info=True)
+        logger.error("Discord通知送信失敗: %s", _describe_error(e))
         return False
 
 
