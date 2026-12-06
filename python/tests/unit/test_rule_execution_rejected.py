@@ -119,7 +119,9 @@ class TestRuleExecutionRejected(unittest.TestCase):
         self.assertEqual(result["buy_orders"], 1)
         self.assertEqual(result["errors"], 1)
 
-    def test_rejected_buy_does_not_use_sector_slot(self):
+    def test_sector_slot_is_decided_before_order_even_if_rejected(self):
+        # 業種の枠は発注の前に候補で数える（#2721 で PR 1750 の前の数え方に戻した）。
+        # 断られた買いも枠を使い、同じ業種の次の候補は業種の上限で飛ばす
         broker = _broker([])
         broker.send_order.side_effect = [_REJECTED, _PENDING]
         signals = [
@@ -129,9 +131,10 @@ class TestRuleExecutionRejected(unittest.TestCase):
 
         result = self._run(broker, signals, max_sector=1, same_sector=True)
 
-        self.assertEqual(self._sent(broker), [("3000.T", OrderSide.BUY), ("3001.T", OrderSide.BUY)])
-        self.assertEqual(result["buy_orders"], 1)
+        self.assertEqual(self._sent(broker), [("3000.T", OrderSide.BUY)])
+        self.assertEqual(result["buy_orders"], 0)
         self.assertEqual(result["errors"], 1)
+        self.assertEqual(result["skip_reasons"], {"sector_cap": 1})
 
     def test_pending_and_accepted_answers_are_counted(self):
         broker = _broker([_long("1000")])

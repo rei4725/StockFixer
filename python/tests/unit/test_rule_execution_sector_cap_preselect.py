@@ -1,7 +1,9 @@
-"""ユニットテスト: 16:30 のルールの道で、業種の枠は発注した銘柄だけに数える（#1610）
+"""ユニットテスト: 16:30 のルールの道で、業種の枠は株数を決める前の候補で数える（#2721）
 
-株数を計算する前に業種の上限でふるうと、株数0で飛ばす候補が枠を使い、
-後ろの株数の出る候補が業種の上限で落ちていた。
+売買のルールの実験 S-001（#1610・PR 1750）は、業種の枠を株数を決めた後に発注した銘柄だけで
+数えていた。4週の判定で紙の売買の超過の騰落率が下がったため、マージ前の数え方に戻した。
+業種の上限は、相関ゲートを通った後の新規買いの候補を、保有と約定待ちの業種から数え始めて
+シグナルの順にふるう。株数0で飛ばす候補も枠を使う。
 """
 
 import unittest
@@ -25,7 +27,7 @@ def _broker(positions: list[dict], pending_buys: object = None) -> MagicMock:
     broker.broker_name = "mock"
     broker.get_positions.return_value = positions
     broker.get_short_positions = MagicMock(return_value=[])
-    broker.send_order.return_value = {"order_id": "ord-1610", "status": "pending"}
+    broker.send_order.return_value = {"order_id": "ord-2721", "status": "pending"}
     if isinstance(pending_buys, Exception):
         broker.get_pending_buy_symbols = MagicMock(side_effect=pending_buys)
     elif pending_buys is not None:
@@ -33,7 +35,7 @@ def _broker(positions: list[dict], pending_buys: object = None) -> MagicMock:
     return broker
 
 
-class TestRuleSectorCapCountsOnlyPlacedBuys(unittest.TestCase):
+class TestRuleSectorCapCountsCandidatesBeforeSizing(unittest.TestCase):
     def _run(self, broker: MagicMock, signals: list[dict], *, sector=None, record_gate=False):
         risk = MagicMock()
         risk.evaluate_trading_gate.return_value = MagicMock(is_allowed=True, reason=None)
@@ -68,7 +70,7 @@ class TestRuleSectorCapCountsOnlyPlacedBuys(unittest.TestCase):
             )
         return result, saved
 
-    def test_zero_qty_candidates_do_not_use_sector_slots(self):
+    def test_zero_qty_candidates_use_sector_slots(self):
         broker = _broker([])
         signals = [
             {"symbol": "1001", "signal": 1, "price": _EXPENSIVE},
@@ -78,11 +80,48 @@ class TestRuleSectorCapCountsOnlyPlacedBuys(unittest.TestCase):
 
         result, saved = self._run(broker, signals, record_gate=True)
 
-        broker.send_order.assert_called_once_with(
-            symbol="1003.T", side=OrderSide.BUY, qty=200, order_type=OrderType.MARKET
-        )
-        self.assertEqual(result["buy_orders"], 1)
-        self.assertEqual(saved[0].skip_reasons, {"zero_qty_budget_cap": 2})
+        broker.send_order.assert_not_called()
+        self.assertEqual(result["buy_orders"], 0)
+        self.assertEqual(result["skipped"], 3)
+        self.assertEqual(saved[0].skip_reasons, {"zero_qty_budget_cap": 2, "sector_cap": 1})
+
+    def test_sector_cap_is_checked_before_position_sizing(self):
+        broker = _broker([])
+        signals = [{"symbol": s, "signal": 1, "price": _CHEAP} for s in ("1001", "1002", "1003")]
+        risk_calls: list[str] = []
+
+        def _sector(market, s):
+            return "A"
+
+        with patch(
+            "src.trading.rule_execution.RiskManager",
+        ) as risk_cls:
+            risk = risk_cls.return_value
+            risk.evaluate_trading_gate.return_value = MagicMock(is_allowed=True, reason=None)
+            risk.calc_position_size.side_effect = lambda symbol, price: (
+                risk_calls.append(symbol) or 1000
+            )
+            with (
+                patch(
+                    "src.trading.rule_execution.evaluate_correlation_gate",
+                    MagicMock(return_value=MagicMock(is_allowed=True, reason=None)),
+                ),
+                patch("src.trading.rule_execution.get_symbol_sector", side_effect=_sector),
+                patch("src.trading.rule_execution.MAX_POSITIONS", 10),
+                patch("src.trading.rule_execution.MAX_SECTOR_POSITIONS", 2),
+                patch("src.trading.rule_execution.MAX_ORDERS_PER_RUN", 10),
+                patch(
+                    "src.trading.rule_execution.get_ticker",
+                    side_effect=lambda market, symbol: f"{symbol}.T",
+                ),
+            ):
+                result = execute_rule_paper_trades(
+                    signals, "jp", trade_diff_sink=InMemoryTradeDiffSink(), broker=broker
+                )
+
+        # 業種の上限で落ちた3つ目は株数を計算しない
+        self.assertEqual(risk_calls, ["1001", "1002"])
+        self.assertEqual(result["skip_reasons"], {"sector_cap": 1})
 
     def test_three_buyable_candidates_only_first_two_and_third_is_sector_cap(self):
         broker = _broker([])
