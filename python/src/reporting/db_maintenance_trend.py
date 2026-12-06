@@ -18,7 +18,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
-from src.reporting.json_reports import read_named_json_files
+from src.reporting.json_reports import int_or_none, read_named_json_files
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -43,12 +43,6 @@ def read_db_maintenance_files(record_dir: str) -> list[tuple[str, dict]]:
         read_named_json_files(record_dir, _NAME_PATTERN, "週次の DB の手入れの記録", logger),
         key=lambda r: r[0],
     )
-
-
-def _integer(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value)
 
 
 def _number(value: Any) -> float | None:
@@ -97,14 +91,14 @@ def build_db_maintenance_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
             "size_change_mb": (
                 (after - before) if before is not None and after is not None else None
             ),
-            "deleted_total": _integer(data.get("deleted_total")),
+            "deleted_total": int_or_none(data.get("deleted_total")),
             "vacuumed": _flag(data.get("vacuumed")),
             "elapsed_seconds": _number(data.get("elapsed_seconds")),
             "error": _text(data.get("error")),
         }
         deleted = _deleted_rows(data) or {}
         for table in tables:
-            row[f"deleted_{table}"] = _integer(deleted.get(table))
+            row[f"deleted_{table}"] = int_or_none(deleted.get(table))
         rows.append(row)
     df = pd.DataFrame(rows, columns=columns)
     # 空が混じっても 30.0 でなく 30 と出るよう、欠けを持てる整数の列にする

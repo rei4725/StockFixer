@@ -18,6 +18,8 @@
   ごと）を表す。この2つの移動平均は束ね方ごとに分けて取り、古い値と新しい値を同じ平均に入れない
 - version_since の列（両方の表の右端、#2257）は、各欄の版の境の時刻（鍵の無い古い JSON・None は空）。
   移動平均は版の境ごとにも分けて取り、入れ替え・学び直しの前の版の日を今の版の平均に入れない
+- 各欄の daily_rank_corr_tstat（順位相関の t と日数、#2519）は別の表（build_rank_corr_t_trend、
+  #2703）にする。鍵の無い古い JSON の欄は行を作らない
 """
 
 import math
@@ -201,6 +203,78 @@ def build_four_week_trend(reports: list[dict]) -> pd.DataFrame:
 def load_four_week_trend(accuracy_dir: str) -> pd.DataFrame:
     """accuracy_dir の JSON を読み、4週の窓の表を返す（#2013）。"""
     return build_four_week_trend(load_accuracy_reports(accuracy_dir))
+
+
+RANK_CORR_T_KEY = "daily_rank_corr_tstat"
+RANK_CORR_T_METRICS: tuple[str, ...] = ("daily_rank_corr_t", "daily_rank_corr_n_days", "lag")
+_RANK_CORR_T_COLUMNS = _KEY_COLUMNS + list(RANK_CORR_T_METRICS) + [VERSION_COLUMN]
+
+
+def _rank_corr_t_row(
+    day: str, model: str, horizon: str, market: str, values: dict, lag: Any
+) -> dict:
+    return {
+        "date": day,
+        "model": model,
+        "horizon": horizon,
+        "market": market,
+        "daily_rank_corr_t": finite_number(values.get("daily_rank_corr_t")),
+        "daily_rank_corr_n_days": finite_number(values.get("daily_rank_corr_n_days")),
+        "lag": finite_number(lag),
+    }
+
+
+def _rank_corr_t_report_rows(report: dict) -> list[dict]:
+    day = str(report.get("date", ""))
+    models = report.get("models")
+    if not isinstance(models, dict):
+        logger.warning("採点の JSON %s に models が無いため飛ばす", day)
+        return []
+    rows: list[dict] = []
+    for model, by_horizon in models.items():
+        if not isinstance(by_horizon, dict):
+            continue
+        for horizon, section in by_horizon.items():
+            if not isinstance(section, dict):
+                continue
+            tstat = section.get(RANK_CORR_T_KEY)
+            # 鍵の無い古い JSON の欄は行を作らない
+            if not isinstance(tstat, dict):
+                continue
+            lag = tstat.get("lag")
+            start = len(rows)
+            rows.append(_rank_corr_t_row(day, str(model), str(horizon), ALL_MARKETS, tstat, lag))
+            by_market = tstat.get("by_market")
+            if isinstance(by_market, dict):
+                for market, values in sorted(by_market.items()):
+                    if isinstance(values, dict):
+                        rows.append(
+                            _rank_corr_t_row(
+                                day, str(model), str(horizon), str(market), values, lag
+                            )
+                        )
+            _set_version(rows[start:], section)
+    return rows
+
+
+def build_rank_corr_t_trend(reports: list[dict]) -> pd.DataFrame:
+    """各欄の daily_rank_corr_tstat（順位相関の Newey-West の t と日数、#2519）の表を返す（#2703）。
+
+    行は日・モデル・ホライズン・市場ごと（全体は ALL、ほかは by_market を市場の名前の順）。
+    列は daily_rank_corr_t・daily_rank_corr_n_days・lag・version_since。lag は欄の値を市場の行にも写す。
+    daily_rank_corr_tstat の鍵の無い古い JSON の欄は行を作らない（値を空にした行は残さない）。
+    鍵があり t が None（日数が足りない）の欄は、t を空にして行を残す。
+    """
+    rows = [row for report in reports for row in _rank_corr_t_report_rows(report)]
+    df = pd.DataFrame(rows, columns=_RANK_CORR_T_COLUMNS)
+    for column in RANK_CORR_T_METRICS:
+        df[column] = pd.to_numeric(df[column], errors="coerce").astype(float)
+    return df.reset_index(drop=True)
+
+
+def load_rank_corr_t_trend(accuracy_dir: str) -> pd.DataFrame:
+    """accuracy_dir の JSON を読み、順位相関の t と日数の表を返す（#2703）。"""
+    return build_rank_corr_t_trend(load_accuracy_reports(accuracy_dir))
 
 
 def add_moving_average(df: pd.DataFrame, window: int) -> pd.DataFrame:

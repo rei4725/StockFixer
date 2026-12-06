@@ -35,9 +35,11 @@ from src.trading.paper_drawdown import (
     drawdown_fields,
 )
 from src.trading.paper_equity_loaders import (
+    SplitFetchError,
     _default_price_loader,
     _default_split_loader,
     _load_filled_orders,
+    recording_split_loader,
 )
 from src.trading.paper_weekly_backfill import (
     EXCESS_BASIS,
@@ -202,7 +204,12 @@ def _build_equity_parts(
             continue
         key = (str(row["market"]), str(row["symbol"]))
         if key not in split_factors:
-            splits = split_loader(*key) if split_loader is not None else None
+            try:
+                splits = split_loader(*key) if split_loader is not None else None
+            except SplitFetchError:
+                # 評価額の曲線は止めず直さずに評価する。週の成績は欠けにする（#2702）
+                logger.warning("分割の記録が取れないため直さずに評価: %s/%s", *key, exc_info=True)
+                splits = None
             split_factors[key] = _split_factors(splits)
         factor = split_factors[key](fill_day)
         qty = _capped_qty(side, int(row["qty"]), factor, key, long_qty)
@@ -374,6 +381,8 @@ def compute_weekly_results(
         exposure は週の投資比率、excess_return は weekly_return − exposure × benchmark_return、
         excess_return_unscaled は全額のベンチマークとの差、excess_basis は計算の印（#1792）。
         入金のある週だけ、投資比率を入金後の元手で割った印 exposure_deposit_basis を足す（#2177）
+        split_fetch_failed は、週に持つのに分割の記録が取れない銘柄。あれば騰落率・投資比率・
+        落ち込みを null にして欠けとする（#2702）
     """
     day = pd.Timestamp(as_of)
     # 直前の金曜（as_of が金曜なら1週前）
@@ -394,13 +403,20 @@ def compute_weekly_results(
         valued_at_fill_price: list[str] = []
         missing_week_end_close: list[str] = []
         curve: Optional[pd.Series] = None
+        split_failed: list[str] = []
         if not market_orders.empty:
             in_week = market_orders["filled_at"].between(week_start, week_end)
             fills = int(in_week.sum())
             first_fill = market_orders["filled_at"].min()
             index = pd.bdate_range(start=min(first_fill, base_day), end=week_end)
+            failed: list[str] = []
             equity, gross, fallbacks, missing = _build_equity_parts(
-                market_orders, price_loader, initial_balance, index, split_loader, deposits
+                market_orders,
+                price_loader,
+                initial_balance,
+                index,
+                recording_split_loader(split_loader, failed),
+                deposits,
             )
             exposure = _weekly_exposure(equity, gross, base_day, week_end, deposits)
             valued_at_fill_price = sorted(
@@ -423,6 +439,15 @@ def compute_weekly_results(
             end_value = float(equity.loc[week_end])
             weekly_return = end_value / base_value - 1 if base_value else None
             curve = time_weighted_equity(equity, deposits)
+            split_failed = _held_in_week(market_orders, failed, base_day, week_end)
+            if split_failed:
+                # 分割の比の段差を含むおそれがあるため欠けとして書き、次の見直しで取り直す（#2702）
+                logger.warning(
+                    "分割の記録が取れない保有があるため週の成績を欠けにする: %s %s",
+                    market,
+                    split_failed,
+                )
+                weekly_return = exposure = curve = None
 
         benchmark_return = _fetch_benchmark_return(
             benchmark_fetcher,
@@ -455,6 +480,7 @@ def compute_weekly_results(
             "valued_at_fill_price": valued_at_fill_price,
             "partial_week": bool(missing_week_end_close),
             "missing_week_end_close": missing_week_end_close,
+            "split_fetch_failed": split_failed,
             **drawdown_fields(
                 curve,
                 (
@@ -476,6 +502,26 @@ def compute_weekly_results(
     if has_deposit_in_week(week_end.date(), _deposit_days(deposits)):
         result[EXPOSURE_DEPOSIT_KEY] = EXPOSURE_DEPOSIT_BASIS
     return result
+
+
+def _held_in_week(
+    orders: pd.DataFrame, symbols: Sequence[str], base_day: pd.Timestamp, week_end: pd.Timestamp
+) -> list[str]:
+    """symbols のうち、base_day の引けで持つか、週の中に約定のある銘柄を返す（#2702）。
+
+    売り切った後の銘柄（上場廃止で取得が空のままの銘柄など）で、週を欠けにし続けない。
+    """
+    held: list[str] = []
+    for symbol in sorted(set(symbols)):
+        rows = orders[orders["symbol"].astype(str) == symbol]
+        before = rows[rows["filled_at"] <= base_day]
+        net = sum(
+            _QTY_SIGN.get(int(side), 0) * int(qty)
+            for side, qty in zip(before["side"], before["qty"])
+        )
+        if net != 0 or rows["filled_at"].between(base_day, week_end).any():
+            held.append(symbol)
+    return held
 
 
 def _deposit_days(deposits: Sequence[Deposit]) -> list[date]:

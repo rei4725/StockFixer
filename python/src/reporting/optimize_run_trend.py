@@ -20,7 +20,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
-from src.reporting.json_reports import read_named_json_files
+from src.reporting.json_reports import int_or_none, read_named_json_files
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -48,12 +48,6 @@ def read_optimize_run_files(record_dir: str) -> list[tuple[str, dict]]:
         read_named_json_files(record_dir, _NAME_PATTERN, "週の最適化の回の記録", logger),
         key=lambda r: r[0],
     )
-
-
-def _integer(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value)
 
 
 def _text(value: Any) -> str | None:
@@ -127,17 +121,17 @@ def build_optimize_run_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
             "finished_at": finished,
             "finished": finished is not None,
             "duration_min": _duration_min(started, finished),
-            "n_targets": _integer(data.get("n_targets")),
-            "success": _integer(totals.get("success")),
-            "skipped": _integer(totals.get("skipped")),
-            "failed": _integer(totals.get("failed")),
+            "n_targets": int_or_none(data.get("n_targets")),
+            "success": int_or_none(totals.get("success")),
+            "skipped": int_or_none(totals.get("skipped")),
+            "failed": int_or_none(totals.get("failed")),
             "n_error_symbols": _n_error_symbols(data),
         }
         backlog = _backlog(data)
         for market in markets:
             entry = backlog.get(market)
             entry = entry if isinstance(entry, dict) else {}
-            row[f"remaining_{market}"] = _integer(entry.get("remaining"))
+            row[f"remaining_{market}"] = int_or_none(entry.get("remaining"))
             row[f"oldest_optimized_{market}"] = _text(entry.get("oldest_optimized"))
         rows.append(row)
     df = pd.DataFrame(rows, columns=columns)
