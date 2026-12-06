@@ -43,7 +43,13 @@ from src.trading.risk_manager import RiskManager
 from src.trading.signal_generator import apply_multi_horizon_score_column
 from src.utils.logger import get_logger
 
-from .entry_gates import _block_entries, _evaluate_entry_gate, _stopped_buy_key
+from .entry_gates import (
+    _block_entries,
+    _corr_symbols_after_exits,
+    _evaluate_entry_gate,
+    _is_full_exit,
+    _stopped_buy_key,
+)
 from .entry_sizing import _sized_entry_qty, _skip_small_change
 from .freshness import _block_new_if_stale, _note_no_predictions
 from .gate_record import finish_order_run, held_without_prediction
@@ -137,20 +143,16 @@ def run_order_steps(
         _sl_tp_exits_only(broker, market, mode, market_data, stats, trade_diff_sink, gate_status)
         return finish_order_run(stats, market=market, mode=mode, entry_error=entry_error)
     held_or_pending = held_symbols  # 約定待ちの BUY を読めない日は新規を止める（#1465）
+    pending_buys: set[str] = set()
     # 相関ゲートを評価しない・評価が落ちた日も corr_gate に不合格の値が入るよう先に置く
     blocked_status, corr_gate = _block_entries(gate_status)
     if entry_error is None:
         try:
             # 前の回の約定待ちの BUY も、相関ゲート・保有・業種の上限に数える（#1137・#1320）
-            held_or_pending = held_symbols | _get_pending_buy_symbols(broker)
-            corr_gate = evaluate_correlation_gate(
-                sorted(held_or_pending),
-                market,
-                window=CORRELATION_WINDOW_DAYS,
-                enc_threshold=CORRELATION_ENC_THRESHOLD,
-            )
+            pending_buys = _get_pending_buy_symbols(broker)
+            held_or_pending = held_symbols | pending_buys
         except Exception as exc:
-            logger.error("[exec] 約定待ち・相関ゲートに失敗。新規を止め決済は出す", exc_info=True)
+            logger.error("[exec] 約定待ちの BUY を読めない。新規を止め決済は出す", exc_info=True)
             entry_error = exc
     if entry_error is not None:
         gate_status = blocked_status
@@ -169,20 +171,16 @@ def run_order_steps(
             "n_held_symbols": len(held_symbols),
             "held_symbols_list": sorted(held_symbols),
             "held_without_prediction_symbols": held_without_prediction(predictions, held_symbols),
-            "correlation_blocked": not corr_gate.is_allowed,
-            "enc": corr_gate.enc,
-            "avg_correlation": corr_gate.avg_correlation,
-            "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）
-            "correlation_symbols": list(corr_gate.symbols),  # 記録に写すだけ（#2594）
             "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
         }
     )
 
     # --- SL/TP チェック: 含み損益が閾値を超えたポジションを強制クローズ ---
     sl_tp_error: Exception | None = None  # 落ちても予想の売りまで出し、新規の前に投げ直す（#1731）
+    sold_out: set[str] = set()  # この回に全株の売りを出し断られなかった保有（#2396）
     try:
         sl_tp_triggered = _check_sl_tp_exits(
-            broker, market, mode, market_data, stats, trade_diff_sink
+            broker, market, mode, market_data, stats, trade_diff_sink, full_exits=sold_out
         )
     except Exception as exc:  # 出した SL/TP の売りの2本目は、約定待ちの確かめで止める（#1117）
         logger.error("[exec] SL/TP の手順が落ちた。新規は止め予想の売りは出す", exc_info=True)
@@ -260,11 +258,34 @@ def run_order_steps(
             )
             note_order(stats, symbol, OrderSide.SELL, qty, order_type, order_price)
             stats["total_turnover"] += float(row.get("current_price") or 0.0) * qty
+            if _is_full_exit(pos, qty):
+                sold_out.add(symbol)
         except Exception as e:
             logger.error(f"[exec] 売り注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1
             note_exception(stats, symbol, "sell")
     _log_pending_skips("売りシグナル", pending_skipped)
+    if entry_error is None:  # 相関ゲートは決済の後の保有で測る（#2396）
+        try:
+            corr_gate = evaluate_correlation_gate(
+                sorted(_corr_symbols_after_exits(held_symbols, pending_buys, sold_out)),
+                market,
+                window=CORRELATION_WINDOW_DAYS,
+                enc_threshold=CORRELATION_ENC_THRESHOLD,
+            )
+        except Exception as exc:
+            logger.error("[exec] 相関ゲートに失敗。新規を止める", exc_info=True)
+            entry_error = exc
+            gate_status = _block_entries(gate_status)[0]
+    stats.update(
+        {
+            "correlation_blocked": not corr_gate.is_allowed,
+            "enc": corr_gate.enc,
+            "avg_correlation": corr_gate.avg_correlation,
+            "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）
+            "correlation_symbols": list(corr_gate.symbols),  # 記録に写すだけ（#2594）
+        }
+    )
     if sl_tp_error is not None:
         raise sl_tp_error  # 新規（買い・ショート）は出さない（#1281・#1548 と同じ形）
 

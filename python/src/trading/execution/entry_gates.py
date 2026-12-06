@@ -75,6 +75,21 @@ def _stopped_buy_key(
     return "correlation_gate"
 
 
+def _is_full_exit(pos: dict | None, qty: int) -> bool:
+    """出した売りの数が、その保有の全株か（一部だけの売りは相関ゲートに数えたまま、#2396）。"""
+    return pos is not None and float(qty) >= float(pos.get("qty") or 0)
+
+
+def _corr_symbols_after_exits(
+    held_symbols: set[str], pending_buys: set[str], sold_out: set[str]
+) -> set[str]:
+    """この回に全株の売りを出し断られなかった保有を外した、相関ゲートの入力（#2396）。
+
+    約定待ちの BUY がある銘柄は、売った後も持つ見込みなので外さない。
+    """
+    return (held_symbols - sold_out) | pending_buys
+
+
 def _block_entries(
     gate_status: TradingGateStatus,
 ) -> tuple[TradingGateStatus, CorrelationGateResult]:

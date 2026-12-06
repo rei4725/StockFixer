@@ -56,6 +56,7 @@ def _check_sl_tp_exits(
     market_data: MarketDataPort | None,
     stats: OrderExecutionStats,
     trade_diff_sink: TradeDiffSink,
+    full_exits: set[str] | None = None,
 ) -> set[str]:
     """保有ポジションを走査し SL/TP トリガーで成行の決済を発行する。
 
@@ -64,6 +65,7 @@ def _check_sl_tp_exits(
     Returns:
         SL/TP が発動して決済の注文を出した銘柄コードのセット。
         呼び出し元は prediction ベースの売りシグナルから除外する。
+        full_exits を渡すと、買い持ちの全株を売った銘柄をそこに足す（#2396）。
     """
     triggered: set[str] = set()
     record = _recorder(_record_order, stats)  # 記録の失敗でも売りは出たものとして除外する (#1104)
@@ -171,6 +173,8 @@ def _check_sl_tp_exits(
             note_order(stats, symbol, side, qty, order_type, order_price)
             stats["total_turnover"] += current_price * qty
             triggered.add(symbol)
+            if full_exits is not None and not is_short and float(qty) >= float(pos.get("qty") or 0):
+                full_exits.add(symbol)  # 相関ゲートの入力から外す（#2396）
         except Exception:
             logger.error("[exec] SL/TP売り注文エラー (%s)", symbol, exc_info=True)
             stats["errors"] += 1
