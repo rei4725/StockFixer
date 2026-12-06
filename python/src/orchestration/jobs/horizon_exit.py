@@ -50,7 +50,7 @@ def exit_expired_positions() -> list[str]:
     from src.trading.brokers.account.factory import make_order_broker
     from src.trading.brokers.base import OrderSide
     from src.trading.execution.pending import _log_pending_skips, _read_pending_exits
-    from src.trading.execution.sl_tp import _is_rejected
+    from src.trading.execution.rejection import _is_rejected
     from src.trading.position_valuation import coverable_short_qty
     from src.utils.db._connection import _db_connection
 
