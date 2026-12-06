@@ -58,6 +58,20 @@ _GATE_KEYS = (
 )
 
 
+def _float_or_none(value: Any) -> float | None:
+    """ゲートの数の値を記録に写す。数でない値（未設定など）は None にする。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _int_or_none(value: Any) -> int | None:
+    """ゲートの回数の値を記録に写す。整数でない値（未設定など）は None にする。"""
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return int(value)
+
+
 def _write_record(dest: Path, payload: dict[str, Any]) -> None:
     write_json_atomic(dest, payload)
 
