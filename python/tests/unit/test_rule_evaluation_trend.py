@@ -69,7 +69,9 @@ def test_missing_keys_are_null_not_zero(tmp_path):
         assert pd.isna(bare[column]), column
 
     csv_row = format_rule_evaluation_csv(df).splitlines()[2]
-    assert csv_row == "2026-11-24_180000,2026-11-24T09:00:00+00:00,jp,30,28,2,0,null,null,0,"
+    assert (
+        csv_row == "2026-11-24_180000,2026-11-24T09:00:00+00:00,jp,30,28,2,0,null,null,0,,null,null"
+    )
     markdown = format_rule_evaluation_markdown(df)
     assert "| 2026-11-17_180000 | null | jp | null |" in markdown
 

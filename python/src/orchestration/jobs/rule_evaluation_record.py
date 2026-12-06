@@ -28,6 +28,9 @@ SUMMARY_KEYS = (
     "symbol_errors",
     "other_errors",
     "failed_symbols",
+    # 飛ばしのうち売りだけで残した数と、選ばれたルールごとの銘柄の数（#2722）
+    "skipped_kept_sell_only",
+    "best_rule_counts",
 )
 
 
