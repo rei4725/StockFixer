@@ -14,6 +14,7 @@ from src.reporting.paper_roundtrips import (
     summarize_roundtrips,
 )
 from src.trading.paper_equity import _default_split_loader
+from src.trading.paper_equity_loaders import recording_split_loader
 from src.utils.db import get_readonly_connection
 from src.utils.logger import get_logger
 
@@ -36,7 +37,11 @@ def main() -> None:
         orders = load_paper_roundtrip_orders(con)
     finally:
         con.close()
-    trips, open_lots, unmatched = build_roundtrips(orders, split_loader=_default_split_loader)
+    # 分割の記録が取れない銘柄は止めずに生の株数で数え、末尾に書く（#2714）
+    unadjusted: list[str] = []
+    trips, open_lots, unmatched = build_roundtrips(
+        orders, split_loader=recording_split_loader(_default_split_loader, unadjusted)
+    )
     summary = summarize_roundtrips(trips)
 
     print("\n=== 紙の往復 道別 ===")
@@ -63,6 +68,7 @@ def main() -> None:
     print(
         f"  買いの残りを超えた売り: {sum(unmatched.values())} 株 {dict(sorted(unmatched.items()))}"
     )
+    print(f"  分割の記録が取れず直さなかった銘柄: {len(unadjusted)} 件 {sorted(unadjusted)}")
 
 
 if __name__ == "__main__":
