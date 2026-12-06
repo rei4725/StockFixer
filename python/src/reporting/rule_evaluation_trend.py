@@ -17,7 +17,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
-from src.reporting.json_reports import read_named_json_files
+from src.reporting.json_reports import int_or_none, read_named_json_files
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -46,12 +46,6 @@ def read_rule_evaluation_files(record_dir: str) -> list[tuple[str, dict]]:
     )
 
 
-def _integer(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value)
-
-
 def _text(value: Any) -> str | None:
     return value if isinstance(value, str) else None
 
@@ -74,7 +68,7 @@ def build_rule_evaluation_trend(records: list[tuple[str, dict]]) -> pd.DataFrame
             "market": _text(data.get("market")),
         }
         for column in COUNT_COLUMNS:
-            row[column] = _integer(data.get(column))
+            row[column] = int_or_none(data.get(column))
         row["n_failed_symbols"] = n_failed
         row["failed_symbols"] = failed
         rows.append(row)

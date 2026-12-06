@@ -18,10 +18,12 @@ from src.reporting import (
     volatility_compare_trend,
 )
 from src.reporting.json_reports import (
+    bool_or_none,
     finite_number,
     int_or_none,
     read_json_reports,
     read_named_json_files,
+    text_or_none,
 )
 
 _LOGGER = logging.getLogger("test_json_reports")
@@ -328,3 +330,24 @@ def test_int_or_none_keeps_raising_on_nan_and_inf(value):
     # 置き換えの前の _integer と同じく、NaN・inf の float は int() が投げるまま（直さない）
     with pytest.raises((ValueError, OverflowError)):
         int_or_none(value)
+
+
+# --- text_or_none・bool_or_none（#2709） ---
+
+
+def test_text_or_none_values():
+    assert text_or_none("a") == "a"
+    # 空の文字列も文字列のまま返す（置き換えの前の _text と同じ）
+    assert text_or_none("") == ""
+    assert text_or_none(1) is None
+    assert text_or_none(True) is None
+    assert text_or_none(None) is None
+
+
+def test_bool_or_none_values():
+    assert bool_or_none(True) is True
+    assert bool_or_none(False) is False
+    assert bool_or_none(1) is None
+    assert bool_or_none(0) is None
+    assert bool_or_none("true") is None
+    assert bool_or_none(None) is None
