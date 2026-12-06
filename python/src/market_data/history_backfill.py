@@ -7,6 +7,9 @@ DB に無い銘柄だけ、窓の頭の5年前から DB の最古の足の前日
 取ったかどうかは銘柄ごとに data/raw_history_backfill.json に控え、2回目からは取らない
 （上場が浅く古い足が無い銘柄も毎日取り直さない）。取得が例外で失敗した銘柄は控えに書かず、
 失敗した日（UTC）を data/raw_history_backfill_failed.json に残し、翌日以後に取り直す（#2682）。
+取得の関数は一時の失敗でも例外を出さず空の足を返すことがあるため、取れた足が空（または None）の
+ときも同じく失敗の控えに回し、空だった日の数を data/raw_history_backfill_empty.json に数える。
+別の日に EMPTY_FETCH_LIMIT 回空だったら、本当に古い足が無いとみて「0本」で済みにする（#2692）。
 """
 
 from __future__ import annotations
@@ -28,9 +31,12 @@ logger = get_logger(__name__)
 # 窓の頭から遡って取る日数と、これより浅ければ埋め戻す日数
 BACKFILL_DAYS = 5 * 365
 MIN_DEPTH_DAYS = 3 * 365
+# 別の日にこの回数だけ取得が空なら、一時の失敗ではなく古い足が無いとみて済みにする
+EMPTY_FETCH_LIMIT = 3
 
 _LEDGER_NAME = "raw_history_backfill.json"
 _FAILED_NAME = "raw_history_backfill_failed.json"
+_EMPTY_NAME = "raw_history_backfill_empty.json"
 _lock = threading.Lock()
 
 
@@ -45,6 +51,14 @@ def _ledger_path() -> str:
 def _failed_path() -> str:
     # 控えと同じ置き場に置く（控えの置き場を差し替えると、失敗の控えも一緒に動く）
     return os.path.join(os.path.dirname(_ledger_path()), _FAILED_NAME)
+
+
+def _empty_path() -> str:
+    return os.path.join(os.path.dirname(_ledger_path()), _EMPTY_NAME)
+
+
+def _load_empty() -> dict:
+    return _load_json(_empty_path())
 
 
 def _load_ledger() -> dict:
@@ -79,6 +93,10 @@ def _mark_done(key: str, note: str) -> None:
         if key in failed:
             del failed[key]
             _save_failed(failed, key)
+        empty = _load_empty()
+        if key in empty:
+            del empty[key]
+            _save_json(_empty_path(), empty, key)
 
 
 def _mark_failed(key: str, day: str) -> None:
@@ -88,11 +106,29 @@ def _mark_failed(key: str, day: str) -> None:
         _save_failed(failed, key)
 
 
+def _count_empty(key: str, day: str) -> int:
+    """取得が空だった日を失敗の控えに書き、空だった日の数を1つ足して返す。"""
+    with _lock:
+        failed = _load_failed()
+        failed[key] = day
+        _save_failed(failed, key)
+        empty = _load_empty()
+        prev = empty.get(key)
+        count = (prev if isinstance(prev, int) else 0) + 1
+        empty[key] = count
+        _save_json(_empty_path(), empty, key)
+        return count
+
+
 def _save_failed(failed: dict, key: str) -> None:
+    _save_json(_failed_path(), failed, key)
+
+
+def _save_json(path: str, data: dict, key: str) -> None:
     try:
-        write_json_atomic(_failed_path(), failed)
+        write_json_atomic(path, data)
     except Exception as e:
-        logger.error(f"埋め戻しの失敗の控えの保存に失敗: {key}: {e}", exc_info=True)
+        logger.error(f"埋め戻しの失敗の控えの保存に失敗: {key}: {path}: {e}", exc_info=True)
 
 
 def backfill_old_bars(
@@ -151,6 +187,14 @@ def backfill_old_bars(
         logger.error(f"窓より前の足の取得に失敗（翌日以後に取り直す）: {key}: {e}", exc_info=True)
         _mark_failed(key, today)
         return None
+    if bars is None or bars.empty:
+        # 一時の失敗でも空が返る。別の日に決めた回数だけ空なら古い足が無いとみて済みにする
+        count = _count_empty(key, today)
+        if count < EMPTY_FETCH_LIMIT:
+            logger.warning(
+                f"窓より前の足の取得が空（翌日以後に取り直す {count}/{EMPTY_FETCH_LIMIT}）: {key}"
+            )
+            return None
     if bars is not None and not bars.empty and isinstance(bars.index, pd.DatetimeIndex):
         days = bars.index.tz_localize(None) if bars.index.tz is not None else bars.index
         bars = bars[days.normalize() < oldest.normalize()]
