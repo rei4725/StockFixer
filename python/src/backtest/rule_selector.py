@@ -106,7 +106,8 @@ def evaluate_all_symbols(
 
     Returns:
         {"evaluated": int, "effective": int, "skipped": int, "errors": int,
-         "symbol_errors": int, "other_errors": int, "failed_symbols": list[str]}
+         "symbol_errors": int, "other_errors": int, "failed_symbols": list[str],
+         "best_rule_counts": dict[str, int], "skipped_kept_sell_only": int}
         symbol_errors は評価が例外で落ちた銘柄の数、other_errors は errors のうち銘柄でない失敗の数、
         failed_symbols は落ちた銘柄の `market/symbol: error`（先頭5件と「ほか N 件」、#2509）。
         skipped は有効ルールなしの銘柄の数、errors は値段の取得の失敗か終値の全欠けか、
@@ -128,6 +129,9 @@ def evaluate_all_symbols(
     skipped = 0
     errors = 0
     failed_rows: list[dict[str, Any]] = []
+    # 見える化だけの数（#2722）。選び方・書き込み・知らせには効かない
+    skipped_kept_sell_only = 0
+    best_rule_counts: dict[str, int] = {}
 
     held_symbols: set[str] | None = None
     try:
@@ -165,6 +169,7 @@ def evaluate_all_symbols(
                     # 保有中は SELL の判定に行が要る（#1566）。手放した後の週の残りに
                     # 基準を外れたルールで新規買いが出ないよう、売りだけの印を立てる（#1797）
                     mark_rule_best_sell_only(market=market, symbol=symbol)
+                    skipped_kept_sell_only += 1
                     logger.info(
                         f"  [{symbol}] 有効ルールなし → 保有中か不明なので行を売りだけで残す"
                     )
@@ -188,6 +193,7 @@ def evaluate_all_symbols(
                 backtest_end=backtest_end,
             )
             effective += 1
+            best_rule_counts[best["rule"]] = best_rule_counts.get(best["rule"], 0) + 1
             logger.info(
                 f"  [{symbol}] 最優秀: {best['rule']}"
                 f"  勝率={best['win_rate']:.1%}  純利益=JPY{best['net_profit']:+,.0f}"
@@ -224,6 +230,10 @@ def evaluate_all_symbols(
         "symbol_errors": len(failed_rows),
         "other_errors": errors - len(failed_rows),
         "failed_symbols": _failed_symbol_lines(failed_rows, _FAILED_RESULT_LIMIT),
+        # 有効の銘柄を選ばれたルールごとに数えた数と、飛ばしのうち売りだけの印で残した数。
+        # 行を消した数は skipped - skipped_kept_sell_only（#2722）
+        "best_rule_counts": best_rule_counts,
+        "skipped_kept_sell_only": skipped_kept_sell_only,
     }
     logger.info(
         f"ルール評価完了: 評価={evaluated}  有効={effective}  スキップ={skipped}  失敗={errors}"

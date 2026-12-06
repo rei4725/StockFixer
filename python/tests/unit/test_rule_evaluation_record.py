@@ -48,6 +48,8 @@ def test_writes_counts_and_failed_symbols(tmp_path):
         "symbol_errors": 2,
         "other_errors": 1,
         "failed_symbols": ["7203", "6758"],
+        "skipped_kept_sell_only": None,
+        "best_rule_counts": None,
         "recorded_at": "2026-12-05T18:00:00+00:00",
     }
 
