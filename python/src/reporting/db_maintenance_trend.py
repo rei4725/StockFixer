@@ -18,7 +18,12 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
-from src.reporting.json_reports import int_or_none, read_named_json_files
+from src.reporting.json_reports import (
+    bool_or_none,
+    int_or_none,
+    read_named_json_files,
+    text_or_none,
+)
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -51,14 +56,6 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
-
-
-def _flag(value: Any) -> bool | None:
-    return value if isinstance(value, bool) else None
-
-
 def _deleted_rows(data: dict) -> dict[str, Any] | None:
     rows = data.get("deleted_rows")
     return {str(t): v for t, v in rows.items()} if isinstance(rows, dict) else None
@@ -85,16 +82,16 @@ def build_db_maintenance_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
         before = _number(data.get("size_before_mb"))
         after = _number(data.get("size_after_mb"))
         row: dict[str, Any] = {
-            "date": _text(data.get("date")) or name_date,
+            "date": text_or_none(data.get("date")) or name_date,
             "size_before_mb": before,
             "size_after_mb": after,
             "size_change_mb": (
                 (after - before) if before is not None and after is not None else None
             ),
             "deleted_total": int_or_none(data.get("deleted_total")),
-            "vacuumed": _flag(data.get("vacuumed")),
+            "vacuumed": bool_or_none(data.get("vacuumed")),
             "elapsed_seconds": _number(data.get("elapsed_seconds")),
-            "error": _text(data.get("error")),
+            "error": text_or_none(data.get("error")),
         }
         deleted = _deleted_rows(data) or {}
         for table in tables:

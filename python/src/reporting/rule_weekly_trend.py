@@ -23,7 +23,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import finite_number
+from src.reporting.json_reports import finite_number, text_or_none
 from src.reporting.rule_accuracy_trend import RULE_METRICS
 from src.utils.logger import get_logger
 
@@ -65,10 +65,6 @@ def load_weekly_reports(weekly_dir: str) -> list[dict]:
         report["_file_week"] = os.path.splitext(name)[0]
         reports.append(report)
     return reports
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
 
 
 def _report_market(report: dict, market: str | None) -> str | None:
@@ -132,8 +128,8 @@ def _diff_row(report: dict, report_market: str) -> dict:
     }
     for key in _DIFF_COUNTS:
         row[key] = _count(diff.get(key))
-    row["evaluated_on"] = _text(diff.get("evaluated_on"))
-    row["previous_evaluated_on"] = _text(diff.get("previous_evaluated_on"))
+    row["evaluated_on"] = text_or_none(diff.get("evaluated_on"))
+    row["previous_evaluated_on"] = text_or_none(diff.get("previous_evaluated_on"))
     return row
 
 
