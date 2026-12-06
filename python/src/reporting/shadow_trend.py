@@ -10,6 +10,7 @@
   勝ちの決め方（daily_rank_corr と win_rule）の列を足す（#2061）
 - その後ろに、challenger の学習の時刻・production の替わった時刻・ゲートの判定（eligible）と
   理由（記録の reason の頭）の列を足す（#2335）
+- その後ろに、production と challenger の順位相関の t と日数の列を足す（#2704）
 - 欄の無い古い週はその列を空にする。続いた数は、その欄の値が条件に合う週だけを数え、
   合わない週と欄の無い週で 0 に戻る
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
@@ -96,6 +97,16 @@ ELIGIBLE = "eligible"
 GATE_REASON = "gate_reason"
 SHADOW_COLUMNS += [*GATE_TEXT_COLUMNS, ELIGIBLE, GATE_REASON]
 
+# 順位相関の日ごとの値の t と日数（#2704）。鍵は #2519 の後の週の記録にだけある。
+# 今の列の並びを変えないよう、#2335 の列の後ろに足す。市場ごとの欄は入れ子なので列にしない
+RANK_T_COLUMNS: tuple[str, ...] = (
+    "production_daily_rank_corr_t",
+    "production_daily_rank_corr_n_days",
+    "challenger_daily_rank_corr_t",
+    "challenger_daily_rank_corr_n_days",
+)
+SHADOW_COLUMNS += [*RANK_T_COLUMNS]
+
 
 def load_shadow_records(shadow_dir: str) -> list[dict]:
     """shadow_dir の YYYY-Www.json を週の順に読む（読めないものは飛ばす）。"""
@@ -148,6 +159,8 @@ def _row(record: dict) -> dict:
     row[ELIGIBLE] = _flag(record.get(ELIGIBLE))
     reason = _text(record.get("reason"))
     row[GATE_REASON] = None if reason is None else reason[:SHADOW_ERROR_HEAD]
+    for column in RANK_T_COLUMNS:
+        row[column] = finite_number(record.get(column))
     return row
 
 
@@ -170,7 +183,13 @@ def build_shadow_trend(records: list[dict]) -> pd.DataFrame:
         row[NOT_WIN_STREAK] = not_win
         row[CONSTANT_STREAK] = constant
     df = pd.DataFrame(rows, columns=SHADOW_COLUMNS)
-    for column in [*NUMBER_COLUMNS, DIFF_COLUMN, FRESH_COUNT, *RANK_NUMBER_COLUMNS]:
+    for column in [
+        *NUMBER_COLUMNS,
+        DIFF_COLUMN,
+        FRESH_COUNT,
+        *RANK_NUMBER_COLUMNS,
+        *RANK_T_COLUMNS,
+    ]:
         df[column] = pd.to_numeric(df[column], errors="coerce").astype(float)
     for column in (NOT_WIN_STREAK, CONSTANT_STREAK):
         df[column] = df[column].astype(int)
