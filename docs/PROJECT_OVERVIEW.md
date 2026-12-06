@@ -1,3 +1,5 @@
+> 古い構想（CuteStock）。今の根っこは [CONCEPT.md](CONCEPT.md)。
+
 # プロジェクト：CuteStock - 株式自動売買システム
 
 ## 1. 概要
