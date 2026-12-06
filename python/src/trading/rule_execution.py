@@ -21,6 +21,8 @@ from src.trading.correlation_risk import evaluate_correlation_gate
 from src.trading.execution.gate_record import (
     RuleGateRecord,
     UnavailableSymbol,
+    _float_or_none,
+    _int_or_none,
     save_rule_gate_record,
 )
 from src.trading.execution.pending import _load_pending_exits, _log_pending_skips
@@ -45,20 +47,6 @@ _SIGNAL_SIDES = {1: "BUY", -1: "SELL"}
 def _str_or_none(value: Any) -> str | None:
     """判定の理由を記録に写す。文字列でない値（未設定など）は None にする。"""
     return value if isinstance(value, str) else None
-
-
-def _float_or_none(value: Any) -> float | None:
-    """ゲートの数の値を記録に写す。数でない値（未設定など）は None にする。"""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
-
-
-def _int_or_none(value: Any) -> int | None:
-    """ゲートの回数の値を記録に写す。整数でない値（未設定など）は None にする。"""
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return int(value)
 
 
 def _stopped_buy_reason(record: RuleGateRecord) -> str:
