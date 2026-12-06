@@ -19,6 +19,7 @@ from src.reporting import (
 )
 from src.reporting.json_reports import (
     finite_number,
+    int_or_none,
     read_json_reports,
     read_named_json_files,
 )
@@ -306,3 +307,24 @@ def test_finite_number_values():
     assert finite_number(None) is None
     assert finite_number("1") is None
     assert finite_number({"v": 1}) is None
+
+
+# --- int_or_none（#2694） ---
+
+
+def test_int_or_none_values():
+    assert int_or_none(3) == 3
+    assert type(int_or_none(3)) is int
+    assert int_or_none(3.7) == 3
+    assert type(int_or_none(3.7)) is int
+    assert int_or_none(True) is None
+    assert int_or_none(False) is None
+    assert int_or_none(None) is None
+    assert int_or_none("3") is None
+
+
+@pytest.mark.parametrize("value", [math.nan, math.inf])
+def test_int_or_none_keeps_raising_on_nan_and_inf(value):
+    # 置き換えの前の _integer と同じく、NaN・inf の float は int() が投げるまま（直さない）
+    with pytest.raises((ValueError, OverflowError)):
+        int_or_none(value)

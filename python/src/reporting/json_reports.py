@@ -7,6 +7,7 @@ paper_weekly_trend と volatility_compare_trend に同じ本文で写してい�
 - ファイル名の拡張子を除いた名前を name_key に入れる（既にあれば上書きしない）
 
 JSON の値を数として読む finite_number もここに置く（#2653）。
+JSON の値を整数として読む int_or_none もここに置く（#2694）。
 """
 
 import glob
@@ -27,6 +28,16 @@ def finite_number(value: Any) -> float | None:
         return None
     number = float(value)
     return None if math.isnan(number) else number
+
+
+def int_or_none(value: Any) -> int | None:
+    """数（int・float）なら int にして返す（float は切り捨て）。bool・数でないものは None（#2694）。
+
+    NaN・inf の float は int() が投げるまま（置き換えの前の各流れの表の _integer と同じ）。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return int(value)
 
 
 def read_json_reports(
