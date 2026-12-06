@@ -9,6 +9,7 @@
   オブジェクトでない JSON は警告を出して飛ばす
 - 無い項目は空（None）にし、0 と分ける。failed_symbols が空のリストなら数は 0、名前は空の文字
 - 落ちた銘柄の名前は空白でつなぐ（CSV の区切りとぶつけない）
+- 選ばれたルールごとの数は「ルール名=数」を名前の順に空白でつなぐ。鍵の無い古い記録は空（#2722）
 """
 
 import re
@@ -32,7 +33,9 @@ COUNT_COLUMNS: list[str] = [
 ]
 
 COLUMNS: list[str] = (
-    ["run", "recorded_at", "market"] + COUNT_COLUMNS + ["n_failed_symbols", "failed_symbols"]
+    ["run", "recorded_at", "market"]
+    + COUNT_COLUMNS
+    + ["n_failed_symbols", "failed_symbols", "skipped_kept_sell_only", "best_rule_counts"]
 )
 
 _NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}_\d{6})\.json$")
@@ -57,6 +60,13 @@ def _failed_symbols(value: Any) -> tuple[int | None, str | None]:
     return len(names), " ".join(names)
 
 
+def _best_rule_counts(value: Any) -> str | None:
+    # 鍵が無い古い記録（#2722 の前）とオブジェクトでない値は欠けにする
+    if not isinstance(value, dict):
+        return None
+    return " ".join(f"{name}={value[name]}" for name in sorted(value, key=str))
+
+
 def build_rule_evaluation_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
     """(名前の時刻, 中身) の並びから、回の順に1回1行の表を作る。"""
     rows: list[dict] = []
@@ -71,10 +81,13 @@ def build_rule_evaluation_trend(records: list[tuple[str, dict]]) -> pd.DataFrame
             row[column] = int_or_none(data.get(column))
         row["n_failed_symbols"] = n_failed
         row["failed_symbols"] = failed
+        row["skipped_kept_sell_only"] = int_or_none(data.get("skipped_kept_sell_only"))
+        row["best_rule_counts"] = _best_rule_counts(data.get("best_rule_counts"))
         rows.append(row)
     df = pd.DataFrame(rows, columns=COLUMNS)
     # 空が混じっても 28.0 でなく 28 と出るよう、欠けを持てる整数の列にする
-    return df.astype(dict.fromkeys(COUNT_COLUMNS + ["n_failed_symbols"], "Int64"))
+    int_columns = COUNT_COLUMNS + ["n_failed_symbols", "skipped_kept_sell_only"]
+    return df.astype(dict.fromkeys(int_columns, "Int64"))
 
 
 def load_rule_evaluation_trend(record_dir: str) -> pd.DataFrame:
