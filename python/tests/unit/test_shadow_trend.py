@@ -176,6 +176,10 @@ _NEW_COLUMNS = [
     "production_changed_at",
     "eligible",
     "gate_reason",
+    "production_daily_rank_corr_t",
+    "production_daily_rank_corr_n_days",
+    "challenger_daily_rank_corr_t",
+    "challenger_daily_rank_corr_n_days",
 ]
 _GATE_COLUMNS = ("challenger_trained_at", "production_changed_at", "eligible", "gate_reason")
 
@@ -325,4 +329,72 @@ def test_markdown_shows_gate_columns():
     lines = format_shadow_markdown(build_shadow_trend([record])).splitlines()
     for column in _GATE_COLUMNS:
         assert column in lines[0]
-    assert lines[2].endswith("| False | no_shadow_data |")
+    header = [c.strip() for c in lines[0].split("|")[1:-1]]
+    cells = [c.strip() for c in lines[2].split("|")[1:-1]]
+    assert cells[header.index("eligible")] == "False"
+    assert cells[header.index("gate_reason")] == "no_shadow_data"
+
+
+_RANK_T_COLUMNS = (
+    "production_daily_rank_corr_t",
+    "production_daily_rank_corr_n_days",
+    "challenger_daily_rank_corr_t",
+    "challenger_daily_rank_corr_n_days",
+)
+
+
+def test_rank_corr_t_columns_of_week_with_keys():
+    # t と日数の鍵のある週（#2519 の後）と、鍵の無い古い週（#2704）
+    new = _full("2026-W50", 0.4, 0.3, False, False)
+    new.update(
+        {
+            "production_daily_rank_corr": 0.05,
+            "challenger_daily_rank_corr": 0.02,
+            "production_daily_rank_corr_t": 2.5,
+            "production_daily_rank_corr_n_days": 20,
+            "challenger_daily_rank_corr_t": -0.75,
+            "challenger_daily_rank_corr_n_days": 18,
+            "production_daily_rank_corr_by_market": {"jp": {"daily_rank_corr_t": 1.0}},
+        }
+    )
+    old = _full("2026-W49", 0.4, 0.3, False, False)
+    old.update({"production_daily_rank_corr": 0.04, "challenger_daily_rank_corr": 0.01})
+    df = build_shadow_trend([new, old])
+    assert list(df.columns) == SHADOW_COLUMNS
+    assert list(df.columns[-4:]) == list(_RANK_T_COLUMNS)
+    old_row, new_row = df.iloc[0], df.iloc[1]
+    assert new_row["production_daily_rank_corr_t"] == pytest.approx(2.5)
+    assert new_row["production_daily_rank_corr_n_days"] == 20
+    assert new_row["challenger_daily_rank_corr_t"] == pytest.approx(-0.75)
+    assert new_row["challenger_daily_rank_corr_n_days"] == 18
+    for column in _RANK_T_COLUMNS:
+        assert math.isnan(old_row[column])
+    assert old_row["production_daily_rank_corr"] == pytest.approx(0.04)
+
+
+def test_rank_corr_t_columns_null_and_wrong_types_are_empty():
+    record = {
+        "week": "2026-W50",
+        "production_daily_rank_corr_t": None,
+        "production_daily_rank_corr_n_days": "20",
+        "challenger_daily_rank_corr_t": True,
+        "challenger_daily_rank_corr_n_days": float("nan"),
+    }
+    row = build_shadow_trend([record]).iloc[0]
+    for column in _RANK_T_COLUMNS:
+        assert math.isnan(row[column])
+
+
+def test_markdown_leaves_rank_corr_t_blank_for_old_week():
+    old = _full("2026-W49", 0.4, 0.3, False, False)
+    new = dict(old, week="2026-W50", challenger_daily_rank_corr_t=1.25)
+    new["challenger_daily_rank_corr_n_days"] = 19
+    lines = format_shadow_markdown(build_shadow_trend([old, new])).splitlines()
+    header = [c.strip() for c in lines[0].split("|")[1:-1]]
+    old_cells = [c.strip() for c in lines[2].split("|")[1:-1]]
+    new_cells = [c.strip() for c in lines[3].split("|")[1:-1]]
+    for column in _RANK_T_COLUMNS:
+        assert old_cells[header.index(column)] == ""
+    assert new_cells[header.index("challenger_daily_rank_corr_t")] == "1.25"
+    assert new_cells[header.index("challenger_daily_rank_corr_n_days")] == "19"
+    assert new_cells[header.index("production_daily_rank_corr_t")] == ""
