@@ -125,8 +125,8 @@ class TestCorrelationGateCountsPendingBuys(unittest.TestCase):
     def test_pending_same_moves_blocks_new_buy_but_exits_run(self):
         """約定待ちが保有と同じ値動きで ENC が線を下回れば新規は出さず、決済は出す
 
-        保有の 9000 と 9001 は相関 0 で ENC=2.0（線ちょうどで通る）。約定待ちの P001・P002 が
-        9000 と同じ値動きなので、4銘柄の ENC=4/(1+0.5*3)=1.6 で線を下回る。
+        保有の 9000（SL）と 9001（売りシグナル）はこの回に全株を売るので数えない（#2396）。
+        残る約定待ちの P001・P002 は同じ値動きなので、2銘柄の ENC=2/(1+1)=1.0 で線を下回る。
         """
         positions = [
             {"symbol": "9000", "qty": 100, "avg_price": 1000.0, "current_price": 900.0},
@@ -141,7 +141,7 @@ class TestCorrelationGateCountsPendingBuys(unittest.TestCase):
                 predictions,
                 patch("src.trading.correlation_risk._load_recent_returns", side_effect=_same_moves),
             )
-        self.assertAlmostEqual(stats["enc"], 1.6)
+        self.assertAlmostEqual(stats["enc"], 1.0)
         sent = _sent(broker)
         self.assertIn(("9000", OrderSide.SELL), sent)  # SL
         self.assertIn(("9001", OrderSide.SELL), sent)  # 売りシグナル
