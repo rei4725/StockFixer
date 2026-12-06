@@ -6,6 +6,7 @@ results/accuracy の日ごとの JSON を読み、日・モデル・ホライズ
 （mean_abs_predicted_ratio・mean_abs_actual_ratio・prediction_std、#2009）の表と
 N 日の移動平均を CSV か Markdown で出す。
 --four-week を付けると、各欄の four_week（4週の窓）とその by_market の表を出す（#2013）。
+--rank-corr-t を付けると、各欄の daily_rank_corr_tstat（順位相関の t と日数）の表を出す（#2703）。
 読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 """
 
@@ -17,6 +18,7 @@ from src.reporting.accuracy_trend import (
     format_trend_markdown,
     load_accuracy_trend,
     load_four_week_trend,
+    load_rank_corr_t_trend,
 )
 from src.utils.data_path_utils import get_results_dir
 from src.utils.logger import get_logger
@@ -36,10 +38,16 @@ def parse_args():
     parser.add_argument("--model", type=str, default=None, help="このモデルの行だけ出す")
     parser.add_argument("--market", type=str, default=None, help="この市場の行だけ出す（ALL 可）")
     parser.add_argument("--tail", type=int, default=None, help="組ごとの直近 N 日だけ出す")
-    parser.add_argument(
+    table = parser.add_mutually_exclusive_group()
+    table.add_argument(
         "--four-week",
         action="store_true",
         help="各欄の four_week（4週の窓）の表を出す（--window は使わない）",
+    )
+    table.add_argument(
+        "--rank-corr-t",
+        action="store_true",
+        help="各欄の順位相関の t と日数（daily_rank_corr_tstat）の表を出す（--window は使わない）",
     )
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
@@ -51,6 +59,8 @@ def main():
     accuracy_dir = args.dir or os.path.join(get_results_dir(), "accuracy")
     if args.four_week:
         df = load_four_week_trend(accuracy_dir)
+    elif args.rank_corr_t:
+        df = load_rank_corr_t_trend(accuracy_dir)
     else:
         df = load_accuracy_trend(accuracy_dir, window=args.window)
     if args.model:
