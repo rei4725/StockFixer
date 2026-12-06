@@ -20,6 +20,7 @@ from src.reporting.drift_check_trend import (
     format_drift_check_markdown,
     read_drift_check_files,
 )
+from src.reporting.json_reports import int_or_none
 
 BASE_COLUMNS: list[str] = ["date", "total", "failed_symbol_count"]
 
@@ -36,12 +37,6 @@ MARKET_FIELDS: tuple[str, ...] = (
 )
 
 DEFAULT_MARKETS: tuple[str, ...] = ("jp", "us")
-
-
-def _integer(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value)
 
 
 def _market_counts(data: dict) -> dict[str, dict] | None:
@@ -81,14 +76,14 @@ def build_data_fetch_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
     for date, data in sorted(records, key=lambda r: r[0]):
         row: dict[str, Any] = {
             "date": date,
-            "total": _integer(data.get("total")),
+            "total": int_or_none(data.get("total")),
             "failed_symbol_count": _failed_symbol_count(data),
         }
         counts = _market_counts(data) or {}
         for market in markets:
             entry = counts.get(market, {})
             for name in MARKET_FIELDS:
-                row[f"{name}_{market}"] = _integer(entry.get(name))
+                row[f"{name}_{market}"] = int_or_none(entry.get(name))
         rows.append(row)
     df = pd.DataFrame(rows, columns=columns)
     # 空が混じっても 16.0 でなく 16 と出るよう、欠けを持てる整数の列にする
