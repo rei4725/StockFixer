@@ -8,6 +8,7 @@ paper_weekly_trend と volatility_compare_trend に同じ本文で写してい�
 
 JSON の値を数として読む finite_number もここに置く（#2653）。
 JSON の値を整数として読む int_or_none もここに置く（#2694）。
+JSON の値を文字列・真偽として読む text_or_none・bool_or_none もここに置く（#2709）。
 """
 
 import glob
@@ -38,6 +39,16 @@ def int_or_none(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return int(value)
+
+
+def text_or_none(value: Any) -> str | None:
+    """文字列ならそのまま返す（空の文字列も）。文字列でないものは None（#2709）。"""
+    return value if isinstance(value, str) else None
+
+
+def bool_or_none(value: Any) -> bool | None:
+    """真偽ならそのまま返す。真偽でないもの（1・0・"true" など）は None（#2709）。"""
+    return value if isinstance(value, bool) else None
 
 
 def read_json_reports(
