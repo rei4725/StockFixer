@@ -15,11 +15,14 @@ from typing import Optional
 import pandas as pd
 
 from src.prediction.db import jst_day, load_weekly_accuracy_snapshots
-from src.prediction.types import DriftMonitorResult  # noqa: F401
+from src.prediction.types import DriftMonitorResult, MarketDriftResult  # noqa: F401
 from src.utils.db._connection import _db_connection
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# 月報に市場ごとの行を必ず出す市場（データ不足でも N/A の行を出す。#2673）
+_MARKETS = ("jp", "us")
 
 
 def _load_weekly_hit_rates_from_snapshots(n_weeks: int) -> pd.DataFrame:
@@ -35,10 +38,21 @@ def _load_weekly_hit_rates_from_snapshots(n_weeks: int) -> pd.DataFrame:
         空の場合は空 DataFrame。
     """
     snap = load_weekly_accuracy_snapshots(n_weeks=n_weeks, raise_on_error=True)
+    return _weekly_from_snapshots(snap)
+
+
+def _weekly_from_snapshots(snap: pd.DataFrame, by_market: bool = False) -> pd.DataFrame:
+    """スナップショットの行を週（by_market なら市場と週）で束ねる。
+
+    by_market のとき market の列が無ければ空の表を返す（市場ごとの行はデータ不足。#2673）。
+    """
     if snap.empty or "direction_accuracy" not in snap.columns:
         return pd.DataFrame()
+    if by_market and "market" not in snap.columns:
+        return pd.DataFrame()
 
-    grouped = snap.groupby("week_start")
+    keys = ["market", "week_start"] if by_market else "week_start"
+    grouped = snap.groupby(keys)
     weekly = grouped["direction_accuracy"].mean().rename("hit_rate").to_frame()
     weekly["n_symbols"] = grouped.size()
     if "n_samples" in snap.columns:
@@ -50,7 +64,7 @@ def _load_weekly_hit_rates_from_snapshots(n_weeks: int) -> pd.DataFrame:
 
 
 def _load_weekly_hit_rates_direct(
-    n_weeks: int, horizon: int, model_name: str = "production"
+    n_weeks: int, horizon: int, model_name: str = "production", by_market: bool = False
 ) -> pd.DataFrame:
     """prediction_accuracy テーブルを直接集計し週次 Hit Rate を返す（フォールバック）。
 
@@ -60,25 +74,28 @@ def _load_weekly_hit_rates_direct(
     週の記録（load_weekly_accuracy_summary）と同じ JST の日付で週に切る（#1239）。
     週の記録と同じく、model_name の採点だけで集計する（challenger を混ぜない。#1253）。
     読み込みの失敗はデータ不足（空の表）に倒さず投げる（#2427）。
+    by_market のときは market でも束ね、市場ごとに直近 n_weeks 週を返す（#2673）。
 
     Returns:
         DataFrame [week_start, hit_rate, n_symbols, n_samples] (week_start 降順)。
+        by_market なら先頭に market の列が付く。
         n_symbols はこの道では数えないため欠け、n_samples は週の n（#2506）。
         空の場合は空 DataFrame。
     """
+    market_col = "market, " if by_market else ""
     with _db_connection() as con:
         try:
             runs = pd.read_sql(
-                """
+                f"""
                 SELECT
-                    predicted_at,
+                    {market_col}predicted_at,
                     SUM(CAST(direction_match AS INTEGER)) AS hits,
                     COUNT(*) AS n
                 FROM prediction_accuracy
                 WHERE horizon = %s AND model_name = %s
                   AND direction_match IS NOT NULL
-                GROUP BY predicted_at
-                """,
+                GROUP BY {market_col}predicted_at
+                """,  # nosec B608 — 差し込むのは定数の列名だけ
                 con,
                 params=[horizon, model_name],
             )
@@ -88,14 +105,18 @@ def _load_weekly_hit_rates_direct(
             runs["week_start"] = (days - pd.to_timedelta(days.dt.weekday, unit="D")).dt.strftime(
                 "%Y-%m-%d"
             )
-            weekly = runs.groupby("week_start", as_index=False)[["hits", "n"]].sum()
+            keys = ["market", "week_start"] if by_market else ["week_start"]
+            weekly = runs.groupby(keys, as_index=False)[["hits", "n"]].sum()
             weekly["hit_rate"] = weekly["hits"] / weekly["n"]
             weekly["n_symbols"] = None
             weekly["n_samples"] = weekly["n"]
-            weekly = weekly.sort_values("week_start", ascending=False).head(int(n_weeks))
-            return weekly[["week_start", "hit_rate", "n_symbols", "n_samples"]].reset_index(
-                drop=True
-            )
+            weekly = weekly.sort_values("week_start", ascending=False)
+            if by_market:
+                weekly = weekly.groupby("market").head(int(n_weeks))
+            else:
+                weekly = weekly.head(int(n_weeks))
+            columns = keys + ["hit_rate", "n_symbols", "n_samples"]
+            return weekly[columns].reset_index(drop=True)
         except Exception as e:
             logger.error("週次 Hit Rate 直接集計失敗: %s", e, exc_info=True)
             raise
@@ -120,6 +141,80 @@ def _load_weekly_hit_rates(n_weeks: int, horizon: int) -> pd.DataFrame:
         len(weekly),
     )
     return _load_weekly_hit_rates_direct(n_weeks, horizon)
+
+
+def _load_weekly_hit_rates_by_market(n_weeks: int, horizon: int) -> pd.DataFrame:
+    """市場ごとの週次 Hit Rate を返す（#2673）。
+
+    道の選び方は _load_weekly_hit_rates と同じ（スナップショットの週が2週以上なら
+    スナップショット、足りなければ直接集計）。スナップショットに market の列が無ければ、
+    直接集計へ移らず空の表を返す（全体と別の道の値を並べない）。
+
+    Returns:
+        DataFrame [market, week_start, hit_rate, ...] (week_start 降順)。空なら空 DataFrame。
+    """
+    snap = load_weekly_accuracy_snapshots(n_weeks=n_weeks, raise_on_error=True)
+    if len(_weekly_from_snapshots(snap)) >= 2:
+        return _weekly_from_snapshots(snap, by_market=True)
+    return _load_weekly_hit_rates_direct(n_weeks, horizon, by_market=True)
+
+
+def _compare_weeks(weekly: pd.DataFrame, weeks: int) -> Optional[tuple[str, float, float, float]]:
+    """当週と過去 weeks 週の平均を比べる。2週に満たなければ None。
+
+    Returns:
+        (current_week, current_hit_rate, avg_hit_rate, drop_ratio)
+    """
+    if weekly.empty or len(weekly) < 2:
+        return None
+    weekly = weekly.sort_values("week_start", ascending=False).reset_index(drop=True)
+    current_week = str(weekly.iloc[0]["week_start"])
+    current_hit_rate = float(weekly.iloc[0]["hit_rate"])
+    avg_hit_rate = float(weekly.iloc[1 : weeks + 1]["hit_rate"].mean())
+    if avg_hit_rate > 0:
+        drop_ratio = (avg_hit_rate - current_hit_rate) / avg_hit_rate
+    else:
+        drop_ratio = 0.0
+    return current_week, current_hit_rate, avg_hit_rate, drop_ratio
+
+
+def _market_drifts(
+    by_market: pd.DataFrame, weeks: int, threshold: float
+) -> list[MarketDriftResult]:
+    """市場ごとの検知結果を jp・us の順（ほかの市場は後ろ）で返す（#2673）。"""
+    markets = list(_MARKETS)
+    if not by_market.empty and "market" in by_market.columns:
+        markets += sorted(set(by_market["market"].astype(str)) - set(_MARKETS))
+    results = []
+    for market in markets:
+        if by_market.empty or "market" not in by_market.columns:
+            compared = None
+        else:
+            compared = _compare_weeks(by_market[by_market["market"] == market], weeks)
+        if compared is None:
+            results.append(MarketDriftResult(market=market))
+            continue
+        current_week, current_hit_rate, avg_hit_rate, drop_ratio = compared
+        results.append(
+            MarketDriftResult(
+                market=market,
+                current_week=current_week,
+                current_hit_rate=current_hit_rate,
+                avg_hit_rate=avg_hit_rate,
+                drop_ratio=drop_ratio,
+                is_drifted=drop_ratio >= threshold,
+            )
+        )
+        logger.info(
+            "週次 Hit Rate ドリフト検査 (%s): week=%s current=%.3f avg=%.3f drop=%.2f%% drifted=%s",
+            market,
+            current_week,
+            current_hit_rate,
+            avg_hit_rate,
+            drop_ratio * 100,
+            results[-1].is_drifted,
+        )
+    return results
 
 
 def check_weekly_hit_rate_drift(
@@ -147,8 +242,11 @@ def check_weekly_hit_rate_drift(
     checked_at = datetime.now().isoformat()
 
     weekly = _load_weekly_hit_rates(n_weeks=weeks + 1, horizon=horizon)
+    if not weekly.empty:
+        weekly = weekly.sort_values("week_start", ascending=False).reset_index(drop=True)
+    compared = _compare_weeks(weekly, weeks)
 
-    if weekly.empty or len(weekly) < 2:
+    if compared is None:
         logger.warning("週次 Hit Rate データ不足: %d 週分 (最低 2 週必要)", len(weekly))
         return DriftMonitorResult(
             checked_at=checked_at,
@@ -161,17 +259,7 @@ def check_weekly_hit_rate_drift(
             alert_threshold=threshold,
         )
 
-    weekly = weekly.sort_values("week_start", ascending=False).reset_index(drop=True)
-    current_week = str(weekly.iloc[0]["week_start"])
-    current_hit_rate = float(weekly.iloc[0]["hit_rate"])
-
-    comparison = weekly.iloc[1 : weeks + 1]
-    avg_hit_rate = float(comparison["hit_rate"].mean())
-
-    if avg_hit_rate > 0:
-        drop_ratio = (avg_hit_rate - current_hit_rate) / avg_hit_rate
-    else:
-        drop_ratio = 0.0
+    current_week, current_hit_rate, avg_hit_rate, drop_ratio = compared
 
     is_drifted = drop_ratio >= threshold
 
@@ -195,6 +283,11 @@ def check_weekly_hit_rate_drift(
         alert_threshold=threshold,
         current_symbols=_count_or_none(weekly.iloc[0], "n_symbols"),
         current_samples=_count_or_none(weekly.iloc[0], "n_samples"),
+        by_market=_market_drifts(
+            _load_weekly_hit_rates_by_market(n_weeks=weeks + 1, horizon=horizon),
+            weeks,
+            threshold,
+        ),
     )
 
 

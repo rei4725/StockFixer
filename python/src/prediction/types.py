@@ -189,6 +189,30 @@ class BacktestPromotionState:
 
 
 @dataclass
+class MarketDriftResult:
+    """1つの市場の週次 Hit Rate ドリフト検知結果（#2673）。
+
+    データ不足（市場の列が無い・その市場の週が2週に満たない）のときは
+    current_week から drop_ratio までが None で、is_drifted は False。
+
+    Attributes:
+        market: 市場（"jp" / "us"）
+        current_week: その市場の当週の week_start 文字列
+        current_hit_rate: その市場の当週の Hit Rate
+        avg_hit_rate: その市場の過去 alert_weeks 週の平均 Hit Rate
+        drop_ratio: (avg - current) / avg — 正の値は低下を示す
+        is_drifted: drop_ratio >= alert_threshold のとき True
+    """
+
+    market: str
+    current_week: Optional[str] = None
+    current_hit_rate: Optional[float] = None
+    avg_hit_rate: Optional[float] = None
+    drop_ratio: Optional[float] = None
+    is_drifted: bool = False
+
+
+@dataclass
 class DriftMonitorResult:
     """週次 Hit Rate ドリフト検知結果。
 
@@ -203,6 +227,8 @@ class DriftMonitorResult:
         alert_threshold: ドリフト判定閾値（例: 0.05 = 5%）
         current_symbols: 当週の銘柄数（スナップショットの行数。直接集計の道では None）
         current_samples: 当週の採点の件数（n_samples の合計か直接集計の n。不明なら None）
+        by_market: 市場ごとの検知結果（#2673）。全体の値と判定は混ぜた値のまま変えず、
+            jp だけの下がりが us に薄められないよう並べて出す。作られていなければ空
     """
 
     checked_at: str
@@ -215,3 +241,4 @@ class DriftMonitorResult:
     alert_threshold: float
     current_symbols: Optional[int] = None
     current_samples: Optional[int] = None
+    by_market: list[MarketDriftResult] = field(default_factory=list)
