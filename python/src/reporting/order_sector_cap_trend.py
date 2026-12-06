@@ -17,6 +17,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import int_or_none
 from src.reporting.order_gate_trend import read_order_records
 
 SECTOR_CAP_KEY = "sector_cap_by_sector"
@@ -32,12 +33,6 @@ class SectorCapDay:
     by_sector: dict[str, int]
 
 
-def _count(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value)
-
-
 def _load_records(orders_dir: str) -> list[dict]:
     return read_order_records(orders_dir)
 
@@ -51,7 +46,7 @@ def to_sector_cap_days(records: list[dict]) -> list[SectorCapDay]:
             continue
         counts: dict[str, int] = {}
         for sector, value in by_sector.items():
-            number = _count(value)
+            number = int_or_none(value)
             if number is not None:
                 counts[str(sector)] = number
         days.append(SectorCapDay(date=str(record.get("date", "")), by_sector=counts))
