@@ -7,6 +7,7 @@ paper_weekly_trend と volatility_compare_trend に同じ本文で写してい�
 - ファイル名の拡張子を除いた名前を name_key に入れる（既にあれば上書きしない）
 
 JSON の値を数として読む finite_number もここに置く（#2653）。
+欠けを NaN にして数として読む number_or_nan もここに置く（#2769）。
 JSON の値を整数として読む int_or_none もここに置く（#2694）。
 JSON の値を文字列・真偽として読む text_or_none・bool_or_none もここに置く（#2709）。
 """
@@ -29,6 +30,17 @@ def finite_number(value: Any) -> float | None:
         return None
     number = float(value)
     return None if math.isnan(number) else number
+
+
+def number_or_nan(value: Any) -> float:
+    """数（int・float）なら float にして返す。bool・数でないものは NaN にする（#2769）。
+
+    NaN・inf はそのまま返す（置き換えの前の accuracy_breakdown_trend と top_misses_trend の
+    _number と同じ）。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return math.nan
+    return float(value)
 
 
 def int_or_none(value: Any) -> int | None:
