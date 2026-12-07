@@ -17,6 +17,8 @@ from typing import Any, Iterable
 
 import pandas as pd
 
+from src.reporting.markdown_table import format_markdown_table
+
 _KEY_COLUMNS = ["date", "market"]
 COUNT_COLUMNS: tuple[str, ...] = (
     "buy_orders",
@@ -79,16 +81,7 @@ def build_order_run_trend(records: Iterable[OrderRunRecord]) -> pd.DataFrame:
 
 def format_order_run_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(str(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df, str)
 
 
 def format_order_run_csv(df: pd.DataFrame) -> str:

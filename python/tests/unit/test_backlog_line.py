@@ -30,3 +30,17 @@ _LOAD = "src.orchestration.scheduler_cap_notice._load_backlog"
 def test_backlog_line_text(backlog, expected):
     with patch(_LOAD, return_value=backlog):
         assert scheduler_cap_notice._backlog_line() == expected
+
+
+def test_backlog_line_when_count_fails():
+    """残りを数えられなくても例外を投げず、数えられなかった文を返す（#2799）"""
+    with patch(_LOAD, side_effect=RuntimeError("db down")):
+        assert scheduler_cap_notice._backlog_line() == "残りの銘柄は数えられなかった"
+
+
+def test_optimization_detail_when_count_fails():
+    """数えられない日でも、知らせの本文は1行目がその文で、続きの文が残る（#2799）"""
+    with patch(_LOAD, side_effect=RuntimeError("db down")):
+        lines = scheduler_cap_notice._optimization_detail().split("\n")
+    assert lines[0] == "残りの銘柄は数えられなかった"
+    assert "前の週の閾値と SL/TP のまま" in lines[1]
