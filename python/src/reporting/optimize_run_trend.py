@@ -20,7 +20,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
-from src.reporting.json_reports import int_or_none, read_named_json_files
+from src.reporting.json_reports import int_or_none, read_named_json_files, text_or_none
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -48,10 +48,6 @@ def read_optimize_run_files(record_dir: str) -> list[tuple[str, dict]]:
         read_named_json_files(record_dir, _NAME_PATTERN, "週の最適化の回の記録", logger),
         key=lambda r: r[0],
     )
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
 
 
 def _parse_time(value: str | None) -> datetime | None:
@@ -112,8 +108,8 @@ def build_optimize_run_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
     columns = BASE_COLUMNS + market_columns(markets)
     rows: list[dict] = []
     for _, data in sorted(records, key=lambda r: r[0]):
-        started = _text(data.get("started_at"))
-        finished = _text(data.get("finished_at"))
+        started = text_or_none(data.get("started_at"))
+        finished = text_or_none(data.get("finished_at"))
         totals = data.get("totals")
         totals = totals if isinstance(totals, dict) else {}
         row: dict[str, Any] = {
@@ -132,7 +128,7 @@ def build_optimize_run_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
             entry = backlog.get(market)
             entry = entry if isinstance(entry, dict) else {}
             row[f"remaining_{market}"] = int_or_none(entry.get("remaining"))
-            row[f"oldest_optimized_{market}"] = _text(entry.get("oldest_optimized"))
+            row[f"oldest_optimized_{market}"] = text_or_none(entry.get("oldest_optimized"))
         rows.append(row)
     df = pd.DataFrame(rows, columns=columns)
     # 空が混じっても 16.0 でなく 16 と出るよう、欠けを持てる整数の列にする
