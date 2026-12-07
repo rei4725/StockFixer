@@ -4,6 +4,8 @@
 ウォッチリスト更新・DB メンテナンス・A/B 評価・ルール評価。
 """
 
+from typing import Any
+
 from src.orchestration.job_errors import NonRetryableJobError
 from src.orchestration.jobs.common import _is_first_week_of_month
 from src.orchestration.jobs.index_strategies_stage import run_index_strategies_backtest_stage
@@ -301,7 +303,10 @@ def run_weekly_db_maintenance() -> None:
     from datetime import datetime, timezone
 
     from config.settings import DB_COMPACT_ENABLED, DB_LOG_RETENTION_DAYS, DB_SIZE_ALERT_GB
-    from src.orchestration.jobs.db_maintenance_record import write_db_maintenance_record
+    from src.orchestration.jobs.db_maintenance_record import (
+        fetch_top_tables,
+        write_db_maintenance_record,
+    )
     from src.reporting.discord.discord_utils import (
         send_db_maintenance_completion,
         send_webhook_text,
@@ -321,6 +326,15 @@ def run_weekly_db_maintenance() -> None:
         except Exception as e:
             logger.warning("DB サイズ取得に失敗: %s", e)
             return 0.0
+
+    def _db_top_tables() -> list[dict[str, Any]] | None:
+        # 大きい表の上位を記録だけに残す（#2737）。つながりが開けなくても None で続ける
+        try:
+            with _db_connection() as con:
+                return fetch_top_tables(con)
+        except Exception as e:
+            logger.warning("大きい表の上位の取得に失敗: %s", e)
+            return None
 
     size_before = _db_size_mb()
     start = time.monotonic()
@@ -352,13 +366,16 @@ def run_weekly_db_maintenance() -> None:
 
     elapsed = time.monotonic() - start
     size_after = _db_size_mb()
+    top_tables = _db_top_tables()
     logger.info(
         "=== 週次 DB メンテナンス完了: %.1f 秒, %.2f MB → %.2f MB ===",
         elapsed,
         size_before,
         size_after,
     )
-    write_db_maintenance_record(size_before, size_after, deleted, vacuumed, elapsed, error_msg)
+    write_db_maintenance_record(
+        size_before, size_after, deleted, vacuumed, elapsed, error_msg, top_tables=top_tables
+    )
     # 銘柄マスタ（社名）を JPX 一覧から埋め直す。落ちても WARNING で戻り、通知は続ける（#1080）
     run_symbol_master_refresh()
 

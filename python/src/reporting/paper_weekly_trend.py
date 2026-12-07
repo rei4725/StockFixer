@@ -12,6 +12,9 @@
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 - 右端に、約定の値段で評価した銘柄と週末の終値の無い銘柄の数を置く（#2062）。
   鍵の無い古い週は空にし、累計の計算には使わない
+- 週のファイルの最大の落ち込み・年率・Calmar と、ベンチマークの同じ3つ（#2209 の6つの鍵）を
+  同じ名前の列で出す（#2736）。今の列の後ろ、累計の列の前に置き、累計と銘柄の数の4列は
+  右端のままにする。鍵の無い古い週と null の週は空にし、累計の計算には使わない
 """
 
 import math
@@ -32,12 +35,22 @@ RETURN_METRICS: tuple[str, ...] = (
     "excess_return_unscaled",
     "exposure",
 )
+# 週のファイルの最大の落ち込み・年率・Calmar（口座とベンチマーク。#2209・#2736）
+DRAWDOWN_METRICS: tuple[str, ...] = (
+    "max_drawdown",
+    "annualized_return",
+    "calmar",
+    "benchmark_max_drawdown",
+    "benchmark_annualized_return",
+    "benchmark_calmar",
+)
 _KEY_COLUMNS = ["week", "start", "end", "market"]
 _BASE_COLUMNS = (
     _KEY_COLUMNS
     + ["benchmark_ticker"]
     + list(RETURN_METRICS)
     + ["excess_basis", "fills", "partial_week"]
+    + list(DRAWDOWN_METRICS)
 )
 CUM_WEEKLY_COLUMN = "cum_weekly_return"
 CUM_EXCESS_COLUMN = "cum_excess_return"
@@ -70,7 +83,7 @@ def _row(report: dict, market: str, section: dict) -> dict:
         "fills": finite_number(section.get("fills")),
         "partial_week": partial if isinstance(partial, bool) else None,
     }
-    for metric in RETURN_METRICS:
+    for metric in RETURN_METRICS + DRAWDOWN_METRICS:
         row[metric] = finite_number(section.get(metric))
     for column, key in COUNT_COLUMNS.items():
         symbols = section.get(key)
@@ -101,7 +114,7 @@ def build_paper_weekly_trend(reports: list[dict]) -> pd.DataFrame:
     rows = [row for report in reports for row in _report_rows(report)]
     counts = pd.DataFrame(rows, columns=list(COUNT_COLUMNS))
     df = pd.DataFrame(rows, columns=_BASE_COLUMNS)
-    for column in list(RETURN_METRICS) + ["fills"]:
+    for column in list(RETURN_METRICS) + ["fills"] + list(DRAWDOWN_METRICS):
         df[column] = pd.to_numeric(df[column], errors="coerce").astype(float)
     for column in COUNT_COLUMNS:
         counts[column] = pd.to_numeric(counts[column], errors="coerce").astype(float)
