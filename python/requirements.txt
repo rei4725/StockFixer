@@ -29,7 +29,7 @@ optuna>=5.1.0
 pydantic-settings>=2.16.4
 prometheus-client>=0.26.0
 anthropic>=2.11.0
-opentelemetry-api>=1.44.0,<1.46  # anthropic 経由の推移的依存。1.46.0 で _logs.get_logger の引数が変わり fastapi 0.165.0 の計装と合わない（Issue #2608）。requirements-service.txt と同じ上限
+opentelemetry-api>=1.45.3,<1.46  # anthropic 経由の推移的依存。1.46.0 で _logs.get_logger の引数が変わり fastapi 0.165.0 の計装と合わない（Issue #2608）。requirements-service.txt と同じ上限
 xlrd>=2.0.2             # JPX の東証上場銘柄一覧（.xls）を pandas で読む（run_symbol_master.py）
 openpyxl>=3.1.5         # 同じ一覧の .xlsx 版（2026-10 に JPX が .xlsx に切り替えた）
 
