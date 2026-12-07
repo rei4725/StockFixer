@@ -27,6 +27,9 @@
 - 株数0で飛ばした候補・SL/TP の断り・注文の断り・例外で落ちた注文の数（zero_qty_count・
   sl_tp_rejected_count・order_rejected_count・order_exception_count）は、鍵ごとに、どれかの記録に
   鍵があるときだけ、この順で注文の失敗の数の列のさらに右に置く（#2705）。鍵の無い記録・null は欠け
+- 相関ゲートが ENC を数えた銘柄（correlation_symbols）は、どれかの記録に鍵があるときだけ、
+  銘柄を記録の順に空白でつないだ文字列にして、断りの数の列のさらに右に置く（#2754）。
+  空のリストは空の文字、鍵の無い記録・null は欠け
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -111,6 +114,8 @@ REJECT_COUNT_COLUMNS: tuple[str, ...] = (
     "order_rejected_count",
     "order_exception_count",
 )
+# 相関ゲートが ENC を数えた銘柄の列（#2754）。どれかの記録に鍵があるときだけ、表の右端に置く
+CORRELATION_SYMBOLS_COLUMN = "correlation_symbols"
 SKIP_PREFIX = "skip_"
 _KEY_COLUMNS = ["date", "route"]
 _BASE_COLUMNS = (
@@ -163,6 +168,12 @@ def _number(value: Any) -> Any:
 
 def _text(value: Any) -> Any:
     return value if isinstance(value, str) else pd.NA
+
+
+def _symbols(value: Any) -> Any:
+    if not isinstance(value, list):
+        return pd.NA
+    return " ".join(str(symbol) for symbol in value)
 
 
 def _flag(record: dict, key: str) -> Any:
@@ -257,6 +268,14 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
     for row, record in zip(rows, records):
         for key in rejects:
             row[key] = _count(record.get(key))
+    symbols = (
+        [CORRELATION_SYMBOLS_COLUMN]
+        if any(CORRELATION_SYMBOLS_COLUMN in r for r in records)
+        else []
+    )
+    for row, record in zip(rows, records):
+        for key in symbols:
+            row[key] = _symbols(record.get(key))
     columns = (
         _BASE_COLUMNS
         + [SKIP_PREFIX + k for k in reason_keys]
@@ -266,8 +285,11 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
         + params
         + failures
         + rejects
+        + symbols
     )
     df = pd.DataFrame(rows, columns=columns)
+    for column in symbols:
+        df[column] = df[column].astype("string")
     for column in consecutive + n_symbols + failures + rejects:
         df[column] = df[column].astype("Int64")
     for column in params:
