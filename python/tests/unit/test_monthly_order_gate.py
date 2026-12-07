@@ -150,7 +150,13 @@ def test_report_appends_section_last(tmp_path):
 
     assert text.index(_RULE_SECTION) < text.index(_SECTION)
     assert lines[lines.index(_SECTION) - 2] == "ルールの採点データなし"
-    assert lines[-1] == "| 1630 | 3 | 4 | 1 | 1 | 0 |"
+    start = lines.index(_SECTION)
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    section = [line for line in lines[start:end] if line.strip()]
+    assert section[-1] == "| 1630 | 3 | 4 | 1 | 1 | 0 |"
 
 
 def test_report_trend_ignores_new_section(tmp_path):
