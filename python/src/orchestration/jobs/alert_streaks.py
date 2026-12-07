@@ -22,9 +22,21 @@ def record_loss_limit_streak(stats: dict) -> None:
 
     trading_stopped は連続損失やドローダウンの停止でも真になるため、
     損失上限による停止（reason_code == "daily_loss_limit"）だけを数える。
+    ゲートを評価していない朝（consecutive_losses の鍵があって None）と日次損失を読めなかった朝
+    （reason_code == "daily_loss_source_unavailable"）は、上限に届いたか分からないので据え置く（#2813）。
+    鍵の無い stats は、ゲートの記録を持たない形として今までどおり数える。
     """
+    reason_code = stats.get("reason_code")
+    gate_not_evaluated = "consecutive_losses" in stats and stats["consecutive_losses"] is None
+    if reason_code != "daily_loss_limit" and (
+        reason_code == "daily_loss_source_unavailable" or gate_not_evaluated
+    ):
+        logger.info(
+            "損失上限ストリーク据え置き: 損失上限を評価していない朝 reason_code=%s", reason_code
+        )
+        return
     try:
-        update_loss_limit_streak(stats.get("reason_code") == "daily_loss_limit", today_jst_key())
+        update_loss_limit_streak(reason_code == "daily_loss_limit", today_jst_key())
     except Exception as e:
         logger.error("損失上限ストリーク更新失敗: %s", e, exc_info=True)
 
