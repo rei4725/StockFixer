@@ -12,12 +12,10 @@ top_misses に書くが、同じ銘柄が何日続けて外れたかを読み返
 - 同じ日に同じ銘柄が2回出ても、出た日数は1日と数える（平均と最大と向きには両方を入れる）
 """
 
-import math
-from typing import Any
-
 import pandas as pd
 
 from src.reporting.accuracy_trend import load_accuracy_reports
+from src.reporting.json_reports import number_or_nan
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -33,12 +31,6 @@ TREND_COLUMNS: list[str] = _GROUP_COLUMNS + [
     "n_over",
     "n_under",
 ]
-
-
-def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return math.nan
-    return float(value)
 
 
 def _miss_rows(report: dict) -> list[dict]:
@@ -67,9 +59,9 @@ def _miss_rows(report: dict) -> list[dict]:
                         "horizon": str(horizon),
                         "market": str(miss.get("market", "")),
                         "symbol": str(miss["symbol"]),
-                        "predicted_ratio": _number(miss.get("predicted_ratio")),
-                        "actual_ratio": _number(miss.get("actual_ratio")),
-                        "abs_error": _number(miss.get("abs_error")),
+                        "predicted_ratio": number_or_nan(miss.get("predicted_ratio")),
+                        "actual_ratio": number_or_nan(miss.get("actual_ratio")),
+                        "abs_error": number_or_nan(miss.get("abs_error")),
                     }
                 )
     return rows
