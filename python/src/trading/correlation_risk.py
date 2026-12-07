@@ -260,11 +260,12 @@ def evaluate_correlation_gate(
     except CorrelationDataUnavailable as e:
         failure = f"相関のデータを読めないため新規エントリーを止める: {e}"
         logger.error("[corr] %s", failure)
+        # 測っていない ENC・平均相関を銘柄数や 0.0 で補わない（#2820）
         return CorrelationGateResult(
             is_allowed=False,
-            enc=float(n),
+            enc=None,
             enc_threshold=enc_threshold,
-            avg_correlation=0.0,
+            avg_correlation=None,
             n_symbols=n,
             symbols=list(symbols),
             reason=failure,
@@ -274,9 +275,9 @@ def evaluate_correlation_gate(
         logger.warning("[corr] リターンデータ不足のため相関ゲートをスキップ (symbols=%s)", symbols)
         return CorrelationGateResult(
             is_allowed=True,
-            enc=float(n),
+            enc=None,
             enc_threshold=enc_threshold,
-            avg_correlation=0.0,
+            avg_correlation=None,
             n_symbols=n,
             symbols=list(symbols),
             reason="リターンデータ不足のためスキップ",
