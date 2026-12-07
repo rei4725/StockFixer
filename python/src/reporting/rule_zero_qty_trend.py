@@ -17,6 +17,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.markdown_table import format_markdown_table, null_str_cell
 from src.reporting.order_gate_trend import read_order_records
 
 ZERO_QTY_KEY = "zero_qty_symbols"
@@ -181,24 +182,9 @@ def build_zero_qty_summary(days: list[ZeroQtyDay]) -> pd.DataFrame:
     )
 
 
-def _cell(value: Any) -> str:
-    if value is None or value is pd.NA:
-        return "null"
-    return str(value)
-
-
 def format_zero_qty_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df, null_str_cell)
 
 
 def format_zero_qty_csv(df: pd.DataFrame) -> str:
