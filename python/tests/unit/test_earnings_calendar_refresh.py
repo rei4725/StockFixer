@@ -7,7 +7,10 @@ from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
-from src.market_data.event_calendar import refresh_event_calendars
+from src.market_data.event_calendar import (
+    _fetch_event_dates_from_yfinance,
+    refresh_event_calendars,
+)
 from src.orchestration.jobs.earnings_calendar_stage import refresh_earnings_calendar_stage
 
 _MOD = "src.market_data.event_calendar"
@@ -74,6 +77,50 @@ def test_refresh_warns_when_write_fails(mock_fetch, mock_conn, mock_upsert):
     messages = [str(c.args[0]) for c in mock_logger.warning.call_args_list]
     assert any("保存失敗" in m for m in messages)
     assert any("書けなかった" in m for m in messages)
+
+
+@patch(f"{_MOD}.bulk_upsert")
+@patch(f"{_MOD}._db_connection")
+@patch(f"{_MOD}._fetch_event_dates_from_yfinance")
+def test_refresh_continues_after_one_symbol_raises(mock_fetch, mock_conn, mock_upsert):
+    """#2749: 1銘柄の取得が投げても残りの銘柄を書き、落ちた銘柄を warning に出す"""
+    mock_conn.return_value.__enter__.return_value = MagicMock()
+
+    def _fetch(market: str, symbol: str) -> pd.DatetimeIndex:
+        if symbol == "7203":
+            raise TypeError("Cannot compare tz-naive and tz-aware timestamps")
+        return pd.DatetimeIndex(["2026-11-10"])
+
+    mock_fetch.side_effect = _fetch
+
+    with patch(f"{_MOD}.logger") as mock_logger:
+        saved = refresh_event_calendars([_task("jp", "7203"), _task("jp", "6758")])
+
+    assert saved == 1
+    assert mock_fetch.call_count == 2
+    df = mock_upsert.call_args.args[2]
+    assert list(df["symbol"]) == ["6758"]
+    warned = [c.args for c in mock_logger.warning.call_args_list]
+    assert any("7203" in str(a) for a in warned)
+
+
+@patch(f"{_MOD}.yf.Ticker")
+@patch(f"{_MOD}.get_ticker", return_value="7203.T")
+def test_fetch_mixes_tz_naive_calendar_and_tz_aware_earnings(mock_get_ticker, mock_ticker_cls):
+    """#2749: calendar の tz の無い日と get_earnings_dates の tz の有る日を並べても投げない"""
+    ticker_obj = MagicMock()
+    ticker_obj.calendar = {"Earnings Date": [pd.Timestamp("2026-11-10").date()]}
+    ticker_obj.get_earnings_dates.return_value = pd.DataFrame(
+        index=pd.DatetimeIndex(
+            [pd.Timestamp("2026-11-10 15:00"), pd.Timestamp("2026-08-05 15:00")]
+        ).tz_localize("Asia/Tokyo")
+    )
+    mock_ticker_cls.return_value = ticker_obj
+
+    result = _fetch_event_dates_from_yfinance("jp", "7203")
+
+    assert result.tz is None
+    assert list(result) == [pd.Timestamp("2026-08-05"), pd.Timestamp("2026-11-10")]
 
 
 def test_stage_logs_warning_and_does_not_raise():
