@@ -1,0 +1,198 @@
+"""月次レポートの「影の比べの週」の節のテスト（#2773）"""
+
+from __future__ import annotations
+
+import json
+from unittest.mock import patch
+
+import pandas as pd
+
+from src.infrastructure.in_memory import InMemoryAnalyticsQuery
+from src.reporting.kpi import MonthlyKPI
+from src.reporting.monthly import run_monthly_report, save_monthly_report_to_file
+from src.reporting.monthly_report_trend import parse_monthly_market_rows, parse_monthly_report
+from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
+
+_SECTION = "## 影の比べの週"
+_ORDER_GATE_SECTION = "## 発注の門"
+_HEADER = (
+    "| 週 | production 的中率 | challenger 的中率 | 差 | production 順位相関 "
+    "| challenger 順位相関 | challenger 勝ち | 飛ばした理由 | 昇格 |"
+)
+_NO_DATA = "影の比べの週データなし"
+_DIFF_SUMMARY = {
+    "tracked_count": 0,
+    "comparable_count": 0,
+    "avg_abs_price_diff": 0.0,
+    "avg_abs_diff_ratio": 0.0,
+    "avg_paper_slippage": 0.0,
+    "avg_real_slippage": 0.0,
+}
+
+
+def _write_week(shadow_dir, week: str, **fields) -> None:
+    shadow_dir.mkdir(parents=True, exist_ok=True)
+    record = {"week": week, **fields}
+    (shadow_dir / f"{week}.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def _weeks(shadow_dir) -> None:
+    """W44 は月曜が 10-26 で 11-01 に終わる。W49 は月曜が 11-30 で 12-06 に終わる。"""
+    _write_week(
+        shadow_dir,
+        "2026-W44",
+        production_hit_rate=0.6,
+        challenger_hit_rate=0.7,
+        challenger_wins=True,
+        promoted=True,
+    )
+    _write_week(
+        shadow_dir,
+        "2026-W45",
+        production_hit_rate=0.52,
+        challenger_hit_rate=0.50,
+        production_daily_rank_corr=0.1234,
+        challenger_daily_rank_corr=0.05,
+        challenger_wins=False,
+        gate_skipped_reason="challenger_constant",
+        promoted=False,
+    )
+    _write_week(
+        shadow_dir,
+        "2026-W48",
+        production_hit_rate=0.55,
+        challenger_hit_rate=None,
+        challenger_wins=False,
+        gate_skipped_reason="no_shadow_data",
+        promoted=False,
+    )
+    _write_week(
+        shadow_dir,
+        "2026-W49",
+        production_hit_rate=0.5,
+        challenger_hit_rate=0.6,
+        production_daily_rank_corr=-0.02,
+        challenger_daily_rank_corr=0.08,
+        challenger_wins=True,
+        promoted=True,
+    )
+    _write_week(
+        shadow_dir,
+        "2026-W50",
+        production_hit_rate=0.5,
+        challenger_hit_rate=0.4,
+        challenger_wins=False,
+        gate_skipped_reason="challenger_lost",
+        promoted=False,
+    )
+
+
+def _table_rows(lines: list[str]) -> list[str]:
+    return [line for line in lines if line.startswith("| 2026-W")]
+
+
+def test_only_weeks_whose_monday_is_in_target_month(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    _weeks(shadow_dir)
+
+    rows = _table_rows(shadow_weeks_lines(str(shadow_dir), "2026-11"))
+
+    weeks = [row.split("|")[1].strip() for row in rows]
+    # W44 は 11-01 に終わるが月曜が 10月、W49 は 12月に終わるが月曜が 11-30
+    assert weeks == ["2026-W45", "2026-W48", "2026-W49"]
+
+
+def test_rows_match_json_and_missing_is_na(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    _weeks(shadow_dir)
+
+    lines = shadow_weeks_lines(str(shadow_dir), "2026-11")
+
+    assert lines[0] == _SECTION
+    assert _HEADER in lines
+    assert _table_rows(lines) == [
+        "| 2026-W45 | 52.00% | 50.00% | -2.00pt | 0.123 | 0.050 | false "
+        "| challenger_constant | false |",
+        # challenger の的中率と順位相関が無い週は N/A
+        "| 2026-W48 | 55.00% | N/A | N/A | N/A | N/A | false | no_shadow_data | false |",
+        "| 2026-W49 | 50.00% | 60.00% | +10.00pt | -0.020 | 0.080 | true | N/A | true |",
+    ]
+
+
+def test_count_line_after_table(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    _weeks(shadow_dir)
+
+    lines = shadow_weeks_lines(str(shadow_dir), "2026-11")
+
+    assert lines[-3:] == ["", "月の週数: 3、challenger が勝った週: 1、昇格した週: 1", ""]
+
+
+def test_missing_flags_are_na_and_not_counted(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    _write_week(shadow_dir, "2026-W46", production_hit_rate=0.5)
+
+    lines = shadow_weeks_lines(str(shadow_dir), "2026-11")
+
+    assert _table_rows(lines) == [
+        "| 2026-W46 | 50.00% | N/A | N/A | N/A | N/A | N/A | N/A | N/A |",
+    ]
+    assert "月の週数: 1、challenger が勝った週: 0、昇格した週: 0" in lines
+
+
+def test_no_shadow_dir_shows_no_data(tmp_path):
+    lines = shadow_weeks_lines(str(tmp_path / "shadow"), "2026-11")
+
+    assert lines == [_SECTION, "", _NO_DATA, ""]
+
+
+def test_no_week_in_target_month_shows_no_data(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    _weeks(shadow_dir)
+
+    assert shadow_weeks_lines(str(shadow_dir), "2026-09") == [_SECTION, "", _NO_DATA, ""]
+
+
+def _report(tmp_path) -> str:
+    with (
+        patch("src.reporting.monthly._load_latest_wf_summary", return_value=(pd.DataFrame(), None)),
+        patch(
+            "src.reporting.monthly.get_monthly_kpis",
+            return_value=MonthlyKPI(
+                hit_rate=0.55,
+                avg_slippage=0.001,
+                drift_count=3,
+                diff_summary=_DIFF_SUMMARY,
+            ),
+        ),
+        patch("src.reporting.monthly.get_results_dir", return_value=str(tmp_path)),
+    ):
+        analytics = InMemoryAnalyticsQuery()
+        summary = run_monthly_report(target_month="2026-11", analytics=analytics)
+        path = save_monthly_report_to_file(summary, analytics=analytics)
+    return open(path, encoding="utf-8").read()
+
+
+def test_report_appends_section_after_order_gate(tmp_path):
+    _weeks(tmp_path / "accuracy" / "shadow")
+
+    text = _report(tmp_path)
+    lines = text.splitlines()
+
+    assert text.index(_ORDER_GATE_SECTION) < text.index(_SECTION)
+    assert len(_table_rows(lines)) == 3
+    assert lines[-1] == "月の週数: 3、challenger が勝った週: 1、昇格した週: 1"
+
+
+def test_report_trend_ignores_new_section(tmp_path):
+    _weeks(tmp_path / "accuracy" / "shadow")
+
+    text = _report(tmp_path)
+    without = _report(tmp_path / "empty")
+
+    row = parse_monthly_report(text, "2026-11")
+    assert row is not None
+    assert row == parse_monthly_report(without, "2026-11")
+    assert parse_monthly_market_rows(text, "2026-11") == parse_monthly_market_rows(
+        without, "2026-11"
+    )
