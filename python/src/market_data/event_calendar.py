@@ -124,17 +124,25 @@ def _fetch_event_dates_from_yfinance(market: str, symbol: str) -> pd.DatetimeInd
             if earnings_df is not None and len(earnings_df) > 0:
                 raw = earnings_df.index if isinstance(earnings_df, pd.DataFrame) else earnings_df
                 for d in pd.DatetimeIndex(pd.to_datetime(raw, errors="coerce")).dropna():
-                    dates.add(d.normalize())
+                    dates.add(_to_naive_day(d))
         except Exception:
             logger.debug("earnings_dates 取得スキップ [%s]", ticker, exc_info=True)
     except Exception as exc:
         logger.warning("イベント日取得失敗 [%s/%s]: %s", market, symbol, exc, exc_info=True)
     if not dates:
         return pd.DatetimeIndex([])
-    result = pd.DatetimeIndex(sorted(dates))
-    if result.tz is not None:
-        result = result.tz_localize(None)
-    return result
+    return pd.DatetimeIndex(sorted(dates))
+
+
+def _to_naive_day(ts: pd.Timestamp) -> pd.Timestamp:
+    """tz の有る日は壁の時刻のまま tz を外し、日の始まりにそろえる（#2749）。
+
+    calendar の tz の無い日と get_earnings_dates の tz の有る日を同じ set で
+    並べられるようにする（loader.get_earnings_dates と同じ外し方）。
+    """
+    if ts.tzinfo is not None:
+        ts = ts.tz_localize(None)
+    return ts.normalize()
 
 
 def _extract_calendar_dates(
@@ -167,7 +175,7 @@ def _add_dates(values: Iterable[Any], dates: set[pd.Timestamp]) -> None:
             logger.debug("決算日の値を読めないので飛ばす: %r", d, exc_info=True)
             continue
         if not pd.isna(ts):
-            dates.add(ts.normalize())
+            dates.add(_to_naive_day(ts))
 
 
 def refresh_event_calendars(tasks: Iterable[Any], markets: tuple[str, ...] = ("jp",)) -> int:
@@ -185,7 +193,12 @@ def refresh_event_calendars(tasks: Iterable[Any], markets: tuple[str, ...] = ("j
         if key[0] not in markets or not key[1] or key in seen:
             continue
         seen.add(key)
-        dates = _fetch_event_dates_from_yfinance(*key)
+        try:
+            dates = _fetch_event_dates_from_yfinance(*key)
+        except Exception:
+            logger.warning("決算日の取得で落ちた銘柄 [%s/%s]", *key, exc_info=True)
+            failed.append(key[1])
+            continue
         if len(dates) == 0:
             empty.append(key[1])
             continue
@@ -196,7 +209,7 @@ def refresh_event_calendars(tasks: Iterable[Any], markets: tuple[str, ...] = ("j
     if empty:
         logger.warning("決算日が取れなかった銘柄 %d 件: %s", len(empty), empty[:20])
     if failed:
-        logger.warning("決算日を書けなかった銘柄 %d 件: %s", len(failed), failed[:20])
+        logger.warning("決算日を取れず落ちた・書けなかった銘柄 %d 件: %s", len(failed), failed[:20])
     logger.info("earnings_calendar 更新: 書けた %d / 対象 %d 銘柄", saved, len(seen))
     return saved
 
