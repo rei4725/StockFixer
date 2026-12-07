@@ -35,8 +35,14 @@ def write_accuracy_skip_record(
     skipped: dict[str, int],
     out_dir: str | None = None,
     now: datetime | None = None,
+    *,
+    no_future_rows: list[dict[str, str]] | None = None,
 ) -> str | None:
-    """1回の採点を <out_dir>/<JST の日付>_<model_name>.json に書き、パスを返す（失敗は None）。"""
+    """1回の採点を <out_dir>/<JST の日付>_<model_name>.json に書き、パスを返す（失敗は None）。
+
+    no_future_rows を渡すと、まだデータなしで飛ばした行の一覧（market・symbol・
+    predicted_at・last_bar_date）を上限なしで残す。None なら鍵を書かない（#2786）。
+    """
     try:
         stamp = to_jst(now) if now is not None else now_jst()
         target_dir = out_dir if out_dir is not None else get_accuracy_skip_record_dir()
@@ -52,6 +58,8 @@ def write_accuracy_skip_record(
             "skipped": dict(skipped),
             "recorded_at": isoformat_utc(),
         }
+        if no_future_rows is not None:
+            payload["no_future_rows"] = [dict(row) for row in no_future_rows]
         path = os.path.join(target_dir, f"{date_key}_{model_name}.json")
         write_json_atomic(path, payload)
         return path
