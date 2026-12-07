@@ -133,3 +133,47 @@ class TestFormat:
         assert "1234.5" in md
         csv = format_order_run_csv(df)
         assert csv.splitlines()[0].startswith("date,market,mode,runs,")
+
+
+def _old_format(df: pd.DataFrame) -> str:
+    # 置き換えの前の format_order_run_markdown の本文の写し（#2804）
+    if df.empty:
+        return "データなし"
+    columns = [str(c) for c in df.columns]
+    lines = [
+        "| " + " | ".join(columns) + " |",
+        "| " + " | ".join("---" for _ in columns) + " |",
+    ]
+    for values in df.itertuples(index=False):
+        lines.append("| " + " | ".join(str(v) for v in values) + " |")
+    return "\n".join(lines)
+
+
+def _mixed_sample() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "date": ["2026-12-01", "2026-12-02"],
+            "market": ["jp", "us"],
+            "runs": [3, 0],
+            "total_turnover": [0.123456, float("nan")],
+            # object の型にして、None を NaN にせずそのまま持たせる
+            "mode": pd.Series([None, "paper"], dtype=object),
+        }
+    )
+
+
+def test_replaced_function_returns_same_string_as_before():
+    for df in (_mixed_sample(), pd.DataFrame(columns=["date", "market"])):
+        assert format_order_run_markdown(df) == _old_format(df)
+
+
+def test_mixed_sample_hand_written():
+    expected = "\n".join(
+        [
+            "| date | market | runs | total_turnover | mode |",
+            "| --- | --- | --- | --- | --- |",
+            "| 2026-12-01 | jp | 3 | 0.123456 | None |",
+            "| 2026-12-02 | us | 0 | nan | paper |",
+        ]
+    )
+    assert format_order_run_markdown(_mixed_sample()) == expected

@@ -306,3 +306,46 @@ def test_build_market_trend_empty():
     assert df.empty
     assert list(df.columns) == MARKET_TREND_COLUMNS
     assert format_monthly_trend_markdown(df) == "データなし"
+
+
+def _old_format(df: pd.DataFrame) -> str:
+    # 置き換えの前の format_monthly_trend_markdown の本文の写し（#2804）
+    if df.empty:
+        return "データなし"
+    columns = [str(c) for c in df.columns]
+    lines = [
+        "| " + " | ".join(columns) + " |",
+        "| " + " | ".join("---" for _ in columns) + " |",
+    ]
+    for values in df.itertuples(index=False):
+        lines.append("| " + " | ".join(str(v) for v in values) + " |")
+    return "\n".join(lines)
+
+
+def _mixed_sample() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "month": ["2026-11", "2026-12"],
+            "drift_count": [3, 0],
+            "sharpe": [0.123456, float("nan")],
+            # object の型にして、None を NaN にせずそのまま持たせる
+            "hit_rate": pd.Series([None, "55.00%"], dtype=object),
+        }
+    )
+
+
+def test_replaced_function_returns_same_string_as_before():
+    for df in (_mixed_sample(), pd.DataFrame(columns=["month", "hit_rate"])):
+        assert format_monthly_trend_markdown(df) == _old_format(df)
+
+
+def test_mixed_sample_hand_written():
+    expected = "\n".join(
+        [
+            "| month | drift_count | sharpe | hit_rate |",
+            "| --- | --- | --- | --- |",
+            "| 2026-11 | 3 | 0.123456 | None |",
+            "| 2026-12 | 0 | nan | 55.00% |",
+        ]
+    )
+    assert format_monthly_trend_markdown(_mixed_sample()) == expected
