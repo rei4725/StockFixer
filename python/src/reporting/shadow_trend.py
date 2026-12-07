@@ -16,15 +16,17 @@
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
-import glob
-import json
 import math
-import os
 from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import finite_number
+from src.reporting.json_reports import (
+    bool_or_none,
+    finite_number,
+    read_json_reports,
+    text_or_none,
+)
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -110,28 +112,7 @@ SHADOW_COLUMNS += [*RANK_T_COLUMNS]
 
 def load_shadow_records(shadow_dir: str) -> list[dict]:
     """shadow_dir の YYYY-Www.json を週の順に読む（読めないものは飛ばす）。"""
-    records: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(shadow_dir, "*.json"))):
-        try:
-            with open(path, encoding="utf-8") as f:
-                record = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("影の比べの JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(record, dict):
-            logger.warning("影の比べの JSON の形が違うため飛ばす: %s", path)
-            continue
-        record.setdefault("week", os.path.splitext(os.path.basename(path))[0])
-        records.append(record)
-    return records
-
-
-def _flag(value: Any) -> bool | None:
-    return value if isinstance(value, bool) else None
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
+    return read_json_reports(shadow_dir, "*.json", "week", "影の比べの JSON", logger)
 
 
 def _row(record: dict) -> dict:
@@ -139,25 +120,25 @@ def _row(record: dict) -> dict:
     for column in NUMBER_COLUMNS:
         row[column] = finite_number(record.get(column))
     for column in FLAG_COLUMNS:
-        row[column] = _flag(record.get(column))
+        row[column] = bool_or_none(record.get(column))
     for column in TEXT_COLUMNS:
-        row[column] = _text(record.get(column))
+        row[column] = text_or_none(record.get(column))
     production = row["production_hit_rate"]
     challenger = row["challenger_hit_rate"]
     row[DIFF_COLUMN] = None if production is None or challenger is None else challenger - production
     for column in STATUS_FLAG_COLUMNS:
-        row[column] = _flag(record.get(column))
+        row[column] = bool_or_none(record.get(column))
     fresh = record.get("fresh_challengers")
     row[FRESH_COUNT] = float(len(fresh)) if isinstance(fresh, list) else None
-    error = _text(record.get(SHADOW_ERROR))
+    error = text_or_none(record.get(SHADOW_ERROR))
     row[SHADOW_ERROR] = None if error is None else error[:SHADOW_ERROR_HEAD]
     for column in RANK_NUMBER_COLUMNS:
         row[column] = finite_number(record.get(column))
-    row[WIN_RULE] = _text(record.get(WIN_RULE))
+    row[WIN_RULE] = text_or_none(record.get(WIN_RULE))
     for column in GATE_TEXT_COLUMNS:
-        row[column] = _text(record.get(column))
-    row[ELIGIBLE] = _flag(record.get(ELIGIBLE))
-    reason = _text(record.get("reason"))
+        row[column] = text_or_none(record.get(column))
+    row[ELIGIBLE] = bool_or_none(record.get(ELIGIBLE))
+    reason = text_or_none(record.get("reason"))
     row[GATE_REASON] = None if reason is None else reason[:SHADOW_ERROR_HEAD]
     for column in RANK_T_COLUMNS:
         row[column] = finite_number(record.get(column))
