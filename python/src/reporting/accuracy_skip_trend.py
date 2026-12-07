@@ -9,6 +9,7 @@
   オブジェクトでない JSON は警告を出して飛ばす
 - 理由ごとの件数は skipped_<理由> の列にする。列は記録に出てきた順（日と model_name の順に読む）
 - その日の記録に理由の鍵が無ければ、0 でなく欠け（null）にする。数でない値も欠けにする
+- まだデータなしの行の一覧（#2786）があれば、件数といちばん古い predicted_at の列を末尾に足す
 """
 
 import re
@@ -28,6 +29,10 @@ BASE_COLUMNS: list[str] = ["date", "model_name", "horizon", "loaded", "scored", 
 _COUNT_COLUMNS: list[str] = ["horizon", "loaded", "scored", "saved"]
 
 SKIP_COLUMN_PREFIX = "skipped_"
+
+# まだデータなしの行の一覧（#2786）の件数と、いちばん古い predicted_at の列。
+# どれかの記録に一覧の鍵があるときだけ、理由の列の後ろに足す。鍵の無い記録の行は欠け
+NO_FUTURE_COLUMNS: list[str] = ["no_future_rows", "oldest_no_future_predicted_at"]
 
 # 1つ目の組に「日付_model_name」をまとめて取り、日付（先頭10文字）と model_name に分ける
 _NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}_.+)\.json$")
@@ -55,6 +60,19 @@ def _skipped(data: dict) -> dict[str, Any]:
     return {str(k): v for k, v in skipped.items()} if isinstance(skipped, dict) else {}
 
 
+def _no_future(data: dict) -> tuple[int | None, str | None]:
+    """一覧の件数と、いちばん古い predicted_at を返す（一覧でなければ両方とも欠け）。"""
+    rows = data.get("no_future_rows")
+    if not isinstance(rows, list):
+        return None, None
+    stamps = [
+        r["predicted_at"]
+        for r in rows
+        if isinstance(r, dict) and isinstance(r.get("predicted_at"), str)
+    ]
+    return len(rows), (min(stamps) if stamps else None)
+
+
 def build_accuracy_skip_trend(records: list[tuple[str, str, dict]]) -> pd.DataFrame:
     """(日付, model_name, 中身) の並びから、日・model_name の順に1行ずつの表を作る。"""
     ordered = sorted(records, key=lambda r: (r[0], r[1]))
@@ -64,6 +82,8 @@ def build_accuracy_skip_trend(records: list[tuple[str, str, dict]]) -> pd.DataFr
             if reason not in reasons:
                 reasons.append(reason)
     reason_columns = [SKIP_COLUMN_PREFIX + reason for reason in reasons]
+    has_no_future = any("no_future_rows" in data for _, _, data in ordered)
+    extra_columns = NO_FUTURE_COLUMNS if has_no_future else []
 
     rows: list[dict] = []
     for date, model_name, data in ordered:
@@ -73,10 +93,12 @@ def build_accuracy_skip_trend(records: list[tuple[str, str, dict]]) -> pd.DataFr
         skipped = _skipped(data)
         for reason, column in zip(reasons, reason_columns):
             row[column] = _count(skipped.get(reason))
+        if has_no_future:
+            row[NO_FUTURE_COLUMNS[0]], row[NO_FUTURE_COLUMNS[1]] = _no_future(data)
         rows.append(row)
-    df = pd.DataFrame(rows, columns=BASE_COLUMNS + reason_columns)
+    df = pd.DataFrame(rows, columns=BASE_COLUMNS + reason_columns + extra_columns)
     # 欠けが混じっても 3.0 でなく 3 と出るよう、欠けを持てる整数の列にする
-    return df.astype(dict.fromkeys(_COUNT_COLUMNS + reason_columns, "Int64"))
+    return df.astype(dict.fromkeys(_COUNT_COLUMNS + reason_columns + extra_columns[:1], "Int64"))
 
 
 def load_accuracy_skip_trend(record_dir: str, model_name: str | None = None) -> pd.DataFrame:

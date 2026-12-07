@@ -391,6 +391,8 @@ def run_accuracy_check(
     ohlcv_read_failed: list[str] = []
     # まだデータなしで飛ばした行の値を数件だけ残し、日付の比べが合わない原因の切り分けに使う
     no_future_samples: list[str] = []
+    # まだデータなしの行を上限なしで集め、採点の記録に残す（#2786）
+    no_future_rows: list[dict[str, str]] = []
 
     for _, pred in df_pred.iterrows():
         market = pred.get("market")
@@ -440,6 +442,14 @@ def run_accuracy_check(
         future_dates = ohlcv.index[ohlcv.index > pred_date]
         if len(future_dates) < horizon:
             skipped["まだデータなし"] += 1
+            no_future_rows.append(
+                {
+                    "market": str(market),
+                    "symbol": str(symbol),
+                    "predicted_at": str(predicted_at_str),
+                    "last_bar_date": str(pd.Timestamp(ohlcv.index[-1]).date()),
+                }
+            )
             if len(no_future_samples) < _NO_FUTURE_SAMPLE_LIMIT:
                 no_future_samples.append(
                     f"{market}/{symbol} predicted_at={predicted_at_str} "
@@ -525,7 +535,15 @@ def run_accuracy_check(
     )
     from src.prediction.accuracy_skip_record import write_accuracy_skip_record  # #2648
 
-    write_accuracy_skip_record(model_name, horizon, len(df_pred), len(new_rows), saved, skipped)
+    write_accuracy_skip_record(
+        model_name,
+        horizon,
+        len(df_pred),
+        len(new_rows),
+        saved,
+        skipped,
+        no_future_rows=no_future_rows,
+    )
 
     # 足を読めなかった銘柄があれば、保存の後に例外にして日次の [2/6] の知らせに乗せる（#2392）
     if ohlcv_read_failed:
