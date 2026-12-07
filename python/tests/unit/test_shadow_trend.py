@@ -1,10 +1,12 @@
 """results/accuracy/shadow の週ごとの JSON を読む表のテスト（#1863）。"""
 
 import json
+import logging
 import math
 
 import pytest
 
+from src.reporting import shadow_trend
 from src.reporting.shadow_trend import (
     CONSTANT_STREAK,
     DIFF_COLUMN,
@@ -65,6 +67,19 @@ def test_loads_only_readable_records(shadow_dir):
         "2026-W45",
         "2026-W46",
     ]
+
+
+def test_broken_and_non_dict_files_warn_with_same_text(shadow_dir, caplog):
+    # 読み込みを read_json_reports に寄せても、警告の文とロガー名は変わらない（#2767）
+    name = shadow_trend.logger.name
+    with caplog.at_level(logging.WARNING, logger=name):
+        load_shadow_records(str(shadow_dir))
+    assert name == "src.reporting.shadow_trend"
+    messages = [r.getMessage() for r in caplog.records if r.name == name]
+    assert len(messages) == 2
+    broken = shadow_dir / "2026-W47.json"
+    assert messages[0].startswith(f"影の比べの JSON を読めず飛ばす: {broken} (")
+    assert messages[1] == f"影の比べの JSON の形が違うため飛ばす: {shadow_dir / '2026-W48.json'}"
 
 
 def test_week_falls_back_to_file_name(tmp_path):
