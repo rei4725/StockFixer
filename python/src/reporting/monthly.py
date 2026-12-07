@@ -32,6 +32,7 @@ from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_li
 from src.reporting.monthly_order_gate import order_gate_lines
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
+from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
 from src.reporting.monthly_wf_market import wf_market_lines
 from src.reporting.types import MonthlyReportSummary, WfMarketKPI
 from src.utils.data_path_utils import get_results_dir
@@ -349,6 +350,9 @@ def save_monthly_report_to_file(
         *paper_weeks_lines(str(Path(get_results_dir()) / "paper"), summary.target_month),
         *rule_accuracy_lines(str(Path(get_results_dir()) / "rule_accuracy"), summary.target_month),
         *order_gate_lines(str(Path(get_results_dir()) / "orders"), summary.target_month),
+        *shadow_weeks_lines(
+            str(Path(get_results_dir()) / "accuracy" / "shadow"), summary.target_month
+        ),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
