@@ -20,6 +20,7 @@ from src.reporting import (
 from src.reporting.json_reports import (
     bool_or_none,
     finite_number,
+    float_or_none,
     int_or_none,
     number_or_nan,
     read_json_reports,
@@ -365,6 +366,63 @@ def test_number_or_nan_values():
     assert math.isnan(number_or_nan(None))
     assert math.isnan(number_or_nan("1"))
     assert math.isnan(number_or_nan({"v": 1}))
+
+
+# --- float_or_none（#2779） ---
+
+
+def _old_number_keep_nan(value: Any) -> float | None:
+    """置き換えの前の db_maintenance_trend と drift_check_symbol_trend の _number の本文の写し。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        0,
+        3,
+        -7,
+        0.25,
+        -1.5,
+        math.nan,
+        math.inf,
+        -math.inf,
+        True,
+        False,
+        None,
+        "0.5",
+        "",
+        {"v": 1},
+        [1],
+    ],
+)
+def test_float_or_none_matches_old_number(value):
+    expected = _old_number_keep_nan(value)
+    actual = float_or_none(value)
+
+    assert type(actual) is type(expected)
+    if expected is not None and math.isnan(expected):
+        assert actual is not None and math.isnan(actual)
+    else:
+        assert actual == expected
+
+
+def test_float_or_none_values():
+    assert float_or_none(3) == 3.0
+    assert isinstance(float_or_none(3), float)
+    assert float_or_none(0.25) == 0.25
+    nan_value = float_or_none(math.nan)
+    assert nan_value is not None and math.isnan(nan_value)
+    assert float_or_none(math.inf) == math.inf
+    assert float_or_none(-math.inf) == -math.inf
+    assert float_or_none(True) is None
+    assert float_or_none(False) is None
+    assert float_or_none(None) is None
+    assert float_or_none("1") is None
+    assert float_or_none({"v": 1}) is None
+    assert float_or_none([1]) is None
 
 
 # --- int_or_none（#2694） ---
