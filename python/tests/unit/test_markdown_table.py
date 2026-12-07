@@ -204,7 +204,6 @@ def test_null_str_cell_matches_old_cell():
     values: list[Any] = [
         None,
         pd.NA,
-        float("nan"),
         0.123456,
         1.5,
         12345.678,
@@ -217,12 +216,14 @@ def test_null_str_cell_matches_old_cell():
     ]
     for value in values:
         assert null_str_cell(value) == _old_null_str_cell(value)
+    # float の NaN だけは、意図して nan から null に変えた（#2751）
+    assert _old_null_str_cell(float("nan")) == "nan"
 
 
 def test_null_str_cell_hand_written():
     assert null_str_cell(None) == "null"
     assert null_str_cell(pd.NA) == "null"
-    assert null_str_cell(float("nan")) == "nan"
+    assert null_str_cell(float("nan")) == "null"
     assert null_str_cell(0.123456) == "0.123456"
     assert null_str_cell(7) == "7"
     assert null_str_cell(True) == "True"

@@ -30,8 +30,11 @@ def null_cell(value: Any) -> str:
 
 
 def null_str_cell(value: Any) -> str:
-    """セルの値を文字列にする（None と pd.NA は null、ほかは str。float の桁は丸めない）。"""
+    """セルの値を文字列にする（None・pd.NA・NaN は null、ほかは str。float の桁は丸めない）。"""
     if value is None or value is pd.NA:
+        return "null"
+    if isinstance(value, float) and math.isnan(value):
+        # pandas 3 の str の型の列は、欠けを float の NaN で持つ（#2751）
         return "null"
     return str(value)
 
