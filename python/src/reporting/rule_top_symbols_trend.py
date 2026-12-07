@@ -13,11 +13,11 @@
   2回出たときは、後に書かれた要素を使う
 """
 
-import math
 from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import number_or_nan
 from src.reporting.rule_accuracy_trend import load_rule_accuracy_reports
 from src.utils.logger import get_logger
 
@@ -36,12 +36,6 @@ TREND_COLUMNS: list[str] = _GROUP_COLUMNS + [
     "min_edge_h5",
     "max_edge_h5",
 ]
-
-
-def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return math.nan
-    return float(value)
 
 
 def _top_symbol_rows(report: dict) -> list[dict]:
@@ -63,7 +57,7 @@ def _top_symbol_rows(report: dict) -> list[dict]:
             "direction": str(item.get("direction", "")),
         }
         for column in _VALUE_COLUMNS:
-            row[column] = _number(item.get(column))
+            row[column] = number_or_nan(item.get(column))
         rows.append(row)
     return rows
 

@@ -21,6 +21,7 @@ from src.reporting.drift_check_trend import (
     read_drift_check_files,
     triggered_entries,
 )
+from src.reporting.json_reports import float_or_none
 
 # 書く側（orchestration/jobs/drift_record.py）の扱いの値と、表の列の名前
 _DISPOSITION_COLUMNS: dict[str, str] = {
@@ -57,12 +58,6 @@ class DriftSymbolTrend:
         return len(self.days_without_list)
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
-
-
 def _new_row(market: str, symbol: str, date: str) -> dict:
     row: dict[str, Any] = dict.fromkeys(SYMBOL_TREND_COLUMNS, 0)
     row.update(market=market, symbol=symbol, first_date=date)
@@ -89,8 +84,8 @@ def build_drift_symbol_trend(records: list[tuple[str, dict]]) -> DriftSymbolTren
             row["last_date"] = date
             column = _DISPOSITION_COLUMNS.get(str(entry.get("disposition")), _OTHER_COLUMN)
             row[column] += 1
-            row["last_mean_abs_error"] = _number(entry.get("mean_abs_error"))
-            row["last_direction_accuracy"] = _number(entry.get("direction_accuracy"))
+            row["last_mean_abs_error"] = float_or_none(entry.get("mean_abs_error"))
+            row["last_direction_accuracy"] = float_or_none(entry.get("direction_accuracy"))
     ordered = sorted(rows.values(), key=lambda r: (-r["n_days"], r["market"], r["symbol"]))
     table = pd.DataFrame(ordered, columns=SYMBOL_TREND_COLUMNS)
     return DriftSymbolTrend(table=table, n_days_with_list=with_list, days_without_list=without_list)
