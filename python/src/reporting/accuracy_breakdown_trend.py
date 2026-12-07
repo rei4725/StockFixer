@@ -20,6 +20,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.accuracy_trend import VERSION_COLUMN, load_accuracy_reports
+from src.reporting.json_reports import number_or_nan
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -41,12 +42,6 @@ _SUMMARY_COLUMNS = (
     + [f"{metric}_wavg" for metric in BREAKDOWN_METRICS]
     + [VERSION_COLUMN]
 )
-
-
-def _number(value: Any) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return math.nan
-    return float(value)
 
 
 def _report_rows(report: dict, kind: str) -> list[dict]:
@@ -77,10 +72,10 @@ def _report_rows(report: dict, kind: str) -> list[dict]:
                     "horizon": str(horizon),
                     "kind": kind,
                     "bucket": str(bucket),
-                    "n_scored": _number(bucket_section.get("n_scored")),
+                    "n_scored": number_or_nan(bucket_section.get("n_scored")),
                 }
                 for metric in BREAKDOWN_METRICS:
-                    row[metric] = _number(bucket_section.get(metric))
+                    row[metric] = number_or_nan(bucket_section.get(metric))
                 row[VERSION_COLUMN] = version
                 rows.append(row)
     return rows

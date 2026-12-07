@@ -21,6 +21,7 @@ from src.reporting.json_reports import (
     bool_or_none,
     finite_number,
     int_or_none,
+    number_or_nan,
     read_json_reports,
     read_named_json_files,
     text_or_none,
@@ -309,6 +310,61 @@ def test_finite_number_values():
     assert finite_number(None) is None
     assert finite_number("1") is None
     assert finite_number({"v": 1}) is None
+
+
+# --- number_or_nan（#2769） ---
+
+
+def _old_number_nan(value: Any) -> float:
+    """置き換えの前の accuracy_breakdown_trend と top_misses_trend の _number の本文の写し。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return math.nan
+    return float(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        0,
+        3,
+        -7,
+        0.25,
+        -1.5,
+        math.nan,
+        math.inf,
+        -math.inf,
+        True,
+        False,
+        None,
+        "0.5",
+        "",
+        {"v": 1},
+        [1],
+    ],
+)
+def test_number_or_nan_matches_old_number(value):
+    expected = _old_number_nan(value)
+    actual = number_or_nan(value)
+
+    assert type(actual) is type(expected)
+    if math.isnan(expected):
+        assert math.isnan(actual)
+    else:
+        assert actual == expected
+
+
+def test_number_or_nan_values():
+    assert number_or_nan(3) == 3.0
+    assert isinstance(number_or_nan(3), float)
+    assert number_or_nan(0.25) == 0.25
+    assert math.isnan(number_or_nan(math.nan))
+    assert number_or_nan(math.inf) == math.inf
+    assert number_or_nan(-math.inf) == -math.inf
+    assert math.isnan(number_or_nan(True))
+    assert math.isnan(number_or_nan(False))
+    assert math.isnan(number_or_nan(None))
+    assert math.isnan(number_or_nan("1"))
+    assert math.isnan(number_or_nan({"v": 1}))
 
 
 # --- int_or_none（#2694） ---
