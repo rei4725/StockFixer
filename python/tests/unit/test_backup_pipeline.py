@@ -10,6 +10,7 @@
 """
 
 import os
+import shutil
 import subprocess
 from datetime import datetime
 from unittest.mock import MagicMock, patch
@@ -167,6 +168,28 @@ class TestRunDbBackup:
         assert result["error"] is not None
         assert not os.path.exists(os.path.dirname(result["backup_path"]))
         assert os.listdir(backup_root) == []
+
+    def test_failure_keeps_pg_dump_error_when_folder_cannot_be_removed(self, tmp_path):
+        backup_root = tmp_path / "backups"
+        pg_dump_error = "pg_dump 失敗 (code=1): auth failed"
+
+        with (
+            patch(
+                "src.orchestration.backup_pipeline.shutil.rmtree",
+                side_effect=PermissionError("locked"),
+            ) as mock_rmtree,
+            patch("src.orchestration.backup_pipeline.logger") as mock_logger,
+        ):
+            result = self._run_failing_backup(backup_root, RuntimeError(pg_dump_error))
+
+        this_run_dir = os.path.dirname(result["backup_path"])
+        mock_rmtree.assert_called_once_with(this_run_dir)
+        assert result["error"] == pg_dump_error
+        assert result["size_mb"] == 0.0
+        assert result["pruned_count"] == 0
+        error_formats = [c.args[0] for c in mock_logger.error.call_args_list]
+        assert "失敗したバックアップのフォルダ削除失敗 (%s): %s" in error_formats
+        assert os.path.isdir(this_run_dir)
 
     def test_success_keeps_newest_five_good_generations_among_failure_leftovers(self, tmp_path):
         backup_root = tmp_path / "backups"
@@ -328,3 +351,39 @@ class TestPruneOldBackups:
 
         assert deleted == 0
         assert len(os.listdir(tmp_path)) == 2
+
+    def test_continues_deleting_when_first_rmtree_fails(self, tmp_path):
+        names = [
+            "20260101_000000",
+            "20260102_000000",
+            "20260103_000000",
+            "20260104_000000",
+            "20260105_000000",
+            "20260106_000000",
+            "20260107_000000",
+            "20260108_000000",
+        ]
+        for name in names:
+            _write_good_backup(tmp_path / name)
+        real_rmtree = shutil.rmtree
+        calls = []
+
+        def _rmtree_failing_first(path):
+            calls.append(path)
+            if len(calls) == 1:
+                raise PermissionError("locked")
+            real_rmtree(path)
+
+        with (
+            patch(
+                "src.orchestration.backup_pipeline.shutil.rmtree",
+                side_effect=_rmtree_failing_first,
+            ),
+            patch("src.orchestration.backup_pipeline.logger") as mock_logger,
+        ):
+            _prune_old_backups(str(tmp_path), 5)
+
+        assert calls == [str(tmp_path / name) for name in names[:3]]
+        assert sorted(os.listdir(tmp_path)) == [names[0]] + names[3:]
+        error_formats = [c.args[0] for c in mock_logger.error.call_args_list]
+        assert error_formats == ["バックアップ削除失敗 (%s): %s"]

@@ -228,23 +228,24 @@ def send_weekly_report(
                     f" ({weeks_str})"
                 )
 
-    if diff_summary.get("tracked_count", 0) > 0:
+    tracked = diff_summary.get("tracked_count", 0)
+    if tracked > 0:
+        # 件数が0のときの平均はアダプタが 0.0 で補った値なので、計測値として出さない（#2798）
+        has_paper_fills = diff_summary.get("paper_filled_count", tracked) > 0
+        has_comparable = diff_summary["comparable_count"] > 0
+        na = "N/A"
+        paper_slip = f"{diff_summary['avg_paper_slippage']:.3%}" if has_paper_fills else na
+        real_slip = f"{diff_summary['avg_real_slippage']:.3%}" if has_comparable else na
+        price_diff = f"{diff_summary['avg_abs_price_diff']:.3f}" if has_comparable else na
+        diff_ratio = f"{diff_summary['avg_abs_diff_ratio']:.3%}" if has_comparable else na
+        max_diff = f"{diff_summary['max_abs_price_diff']:.3f}" if has_comparable else na
         lines.append("\n**paper/real 乖離サマリー（直近7日）**")
         lines.append(
-            "• "
-            f"tracked={diff_summary['tracked_count']}件, "
-            f"comparable={diff_summary['comparable_count']}件"
+            "• " f"tracked={tracked}件, " f"comparable={diff_summary['comparable_count']}件"
         )
+        lines.append("• " f"平均paper slippage={paper_slip}, " f"平均real slippage={real_slip}")
         lines.append(
-            "• "
-            f"平均paper slippage={diff_summary['avg_paper_slippage']:.3%}, "
-            f"平均real slippage={diff_summary['avg_real_slippage']:.3%}"
-        )
-        lines.append(
-            "• "
-            f"平均価格差={diff_summary['avg_abs_price_diff']:.3f}, "
-            f"平均乖離率={diff_summary['avg_abs_diff_ratio']:.3%}, "
-            f"最大価格差={diff_summary['max_abs_price_diff']:.3f}"
+            "• " f"平均価格差={price_diff}, " f"平均乖離率={diff_ratio}, " f"最大価格差={max_diff}"
         )
 
     if llm_review:
