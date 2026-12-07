@@ -8,7 +8,14 @@ import pandas as pd
 from src.reporting.data_quality_trend import format_data_quality_trend_markdown
 from src.reporting.drift_check_trend import format_drift_check_markdown
 from src.reporting.factory_runs_trend import format_factory_runs_trend_markdown
-from src.reporting.markdown_table import blank_cell, format_markdown_table, null_cell
+from src.reporting.markdown_table import (
+    blank_cell,
+    format_markdown_table,
+    null_cell,
+    null_str_cell,
+)
+from src.reporting.order_sector_cap_trend import format_sector_cap_markdown
+from src.reporting.rule_zero_qty_trend import format_zero_qty_markdown
 from src.reporting.unified_training_trend import format_unified_training_markdown
 
 
@@ -170,3 +177,85 @@ def test_null_sample_hand_written():
         ]
     )
     assert format_markdown_table(_null_sample(), null_cell) == expected
+
+
+def _old_null_str_cell(value: Any) -> str:
+    # 置き換えの前に order_sector_cap_trend.py と rule_zero_qty_trend.py にあった _cell の本文の写し（#2743）
+    if value is None or value is pd.NA:
+        return "null"
+    return str(value)
+
+
+def _old_null_str_format(df: pd.DataFrame) -> str:
+    # 置き換えの前の format_sector_cap_markdown と format_zero_qty_markdown の本文の写し
+    if df.empty:
+        return "データなし"
+    columns = [str(c) for c in df.columns]
+    lines = [
+        "| " + " | ".join(columns) + " |",
+        "| " + " | ".join("---" for _ in columns) + " |",
+    ]
+    for values in df.itertuples(index=False):
+        lines.append("| " + " | ".join(_old_null_str_cell(v) for v in values) + " |")
+    return "\n".join(lines)
+
+
+def test_null_str_cell_matches_old_cell():
+    values: list[Any] = [
+        None,
+        pd.NA,
+        float("nan"),
+        0.123456,
+        1.5,
+        12345.678,
+        7,
+        0,
+        True,
+        False,
+        "jp",
+        "",
+    ]
+    for value in values:
+        assert null_str_cell(value) == _old_null_str_cell(value)
+
+
+def test_null_str_cell_hand_written():
+    assert null_str_cell(None) == "null"
+    assert null_str_cell(pd.NA) == "null"
+    assert null_str_cell(float("nan")) == "nan"
+    assert null_str_cell(0.123456) == "0.123456"
+    assert null_str_cell(7) == "7"
+    assert null_str_cell(True) == "True"
+    assert null_str_cell("jp") == "jp"
+
+
+def _null_str_sample() -> pd.DataFrame:
+    df = pd.DataFrame(
+        {
+            "date": ["2026-12-01", "2026-12-02", "2026-12-03"],
+            "price": [1234.5, None, 0.123456],
+            "dropped": [3, None, 0],
+            "note": ["w", "x", "y"],
+        }
+    )
+    return df.astype({"price": "Float64", "dropped": "Int64"})
+
+
+def test_null_str_replaced_functions_return_same_string_as_before():
+    for df in (_null_str_sample(), pd.DataFrame(columns=["date", "sector"])):
+        before = _old_null_str_format(df)
+        assert format_sector_cap_markdown(df) == before
+        assert format_zero_qty_markdown(df) == before
+
+
+def test_null_str_sample_hand_written():
+    expected = "\n".join(
+        [
+            "| date | price | dropped | note |",
+            "| --- | --- | --- | --- |",
+            "| 2026-12-01 | 1234.5 | 3 | w |",
+            "| 2026-12-02 | null | null | x |",
+            "| 2026-12-03 | 0.123456 | 0 | y |",
+        ]
+    )
+    assert format_markdown_table(_null_str_sample(), null_str_cell) == expected

@@ -29,6 +29,13 @@ def null_cell(value: Any) -> str:
     return str(value)
 
 
+def null_str_cell(value: Any) -> str:
+    """セルの値を文字列にする（None と pd.NA は null、ほかは str。float の桁は丸めない）。"""
+    if value is None or value is pd.NA:
+        return "null"
+    return str(value)
+
+
 def format_markdown_table(df: pd.DataFrame, cell: Callable[[Any], str] = blank_cell) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
     if df.empty:
