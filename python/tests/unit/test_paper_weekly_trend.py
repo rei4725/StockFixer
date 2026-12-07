@@ -217,3 +217,75 @@ def test_count_columns_for_fill_price_and_missing_close(tmp_path):
     filled_line = [line for line in markdown.splitlines() if "2026-W46" in line][0]
     cells = [c.strip() for c in filled_line.strip("|").split("|")]
     assert cells[columns.index("valued_at_fill_price_count")] == "2.000000"
+
+
+_DRAWDOWN_KEYS = [
+    "max_drawdown",
+    "annualized_return",
+    "calmar",
+    "benchmark_max_drawdown",
+    "benchmark_annualized_return",
+    "benchmark_calmar",
+]
+
+
+def test_drawdown_columns_from_weekly_files(tmp_path):
+    """週のファイルの最大の落ち込み・年率・Calmar の6つの鍵を同じ名前の列で出す（#2736）。"""
+    legacy = _new_market(0.02, 0.01, 0.01, 0.01, 0.5)
+    valued = _new_market(0.01, 0.0, 0.01, 0.01, 0.4)
+    valued.update(
+        {
+            "max_drawdown": 0.130136,
+            "annualized_return": 0.073356,
+            "calmar": 0.563684,
+            "benchmark_max_drawdown": 0.12307,
+            "benchmark_annualized_return": 0.102074,
+            "benchmark_calmar": 0.829402,
+        }
+    )
+    nulls = _new_market(None, 0.01, None, None, None)
+    nulls.update(dict.fromkeys(_DRAWDOWN_KEYS))
+    _write(tmp_path / "2026-W44.json", "2026-W44", "2026-10-26", "2026-10-30", {"jp": legacy})
+    _write(
+        tmp_path / "2026-W48.json",
+        "2026-W48",
+        "2026-11-23",
+        "2026-11-27",
+        {"jp": valued, "us": nulls},
+    )
+
+    df = load_paper_weekly_trend(str(tmp_path))
+    for key in _DRAWDOWN_KEYS:
+        assert key in df.columns
+    legacy_row, valued_row, null_row = (df.iloc[i] for i in range(3))
+    assert (legacy_row["week"], valued_row["market"], null_row["market"]) == (
+        "2026-W44",
+        "jp",
+        "us",
+    )
+    for key in _DRAWDOWN_KEYS:
+        assert math.isnan(legacy_row[key])
+        assert math.isnan(null_row[key])
+        assert valued_row[key] == pytest.approx(valued[key])
+
+    # 今の列の並びは変えない（累計の2列と銘柄の数の2列は右端のまま）
+    assert list(df.columns[-4:]) == [
+        CUM_WEEKLY_COLUMN,
+        CUM_EXCESS_COLUMN,
+        "valued_at_fill_price_count",
+        "missing_week_end_close_count",
+    ]
+    # 累計の計算には使わない
+    assert valued_row[CUM_WEEKLY_COLUMN] == pytest.approx(1.02 * 1.01 - 1)
+
+    markdown = format_paper_weekly_markdown(df)
+    columns = [c.strip() for c in markdown.splitlines()[0].strip("|").split("|")]
+    lines = markdown.splitlines()
+    legacy_cells = [c.strip() for c in lines[2].strip("|").split("|")]
+    valued_cells = [c.strip() for c in lines[3].strip("|").split("|")]
+    null_cells = [c.strip() for c in lines[4].strip("|").split("|")]
+    for key in _DRAWDOWN_KEYS:
+        assert legacy_cells[columns.index(key)] == ""
+        assert null_cells[columns.index(key)] == ""
+    assert valued_cells[columns.index("calmar")] == "0.563684"
+    assert valued_cells[columns.index("benchmark_max_drawdown")] == "0.123070"
