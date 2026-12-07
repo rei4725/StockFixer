@@ -29,6 +29,7 @@ from src.reporting.kpi import (
 from src.reporting.monthly_drift import drift_section_lines
 from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
+from src.reporting.monthly_order_gate import order_gate_lines
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
 from src.reporting.monthly_wf_market import wf_market_lines
@@ -347,6 +348,7 @@ def save_monthly_report_to_file(
         *drift_section_lines(drift_count, _kpi.drift_breakdown),
         *paper_weeks_lines(str(Path(get_results_dir()) / "paper"), summary.target_month),
         *rule_accuracy_lines(str(Path(get_results_dir()) / "rule_accuracy"), summary.target_month),
+        *order_gate_lines(str(Path(get_results_dir()) / "orders"), summary.target_month),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
