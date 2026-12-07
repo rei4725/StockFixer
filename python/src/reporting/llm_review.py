@@ -55,14 +55,28 @@ def _build_metrics_digest(
             f"- {row['market']}/{row['symbol']}: 正解率{acc:.1%}, 平均誤差{err:.4f}, N={n}"
         )
 
-    if diff_summary and diff_summary.get("tracked_count", 0) > 0:
+    tracked = diff_summary.get("tracked_count", 0) if diff_summary else 0
+    if diff_summary and tracked > 0:
+        # 件数が0のときの平均はアダプタが 0.0 で補った値なので、測った値として渡さない（#2798）
+        has_paper_fills = diff_summary.get("paper_filled_count", tracked) > 0
+        has_comparable = diff_summary["comparable_count"] > 0
+        no_comparable = "N/A（比べられる約定なし）"
+        paper_slip = (
+            f"{diff_summary['avg_paper_slippage']:.3%}"
+            if has_paper_fills
+            else "N/A（約定したペーパーなし）"
+        )
+        real_slip = f"{diff_summary['avg_real_slippage']:.3%}" if has_comparable else no_comparable
+        diff_ratio = (
+            f"{diff_summary['avg_abs_diff_ratio']:.3%}" if has_comparable else no_comparable
+        )
         lines.append("paper/real 乖離（直近7日）:")
         lines.append(
-            f"- tracked={diff_summary['tracked_count']}件, "
+            f"- tracked={tracked}件, "
             f"comparable={diff_summary['comparable_count']}件, "
-            f"平均paper slippage={diff_summary['avg_paper_slippage']:.3%}, "
-            f"平均real slippage={diff_summary['avg_real_slippage']:.3%}, "
-            f"平均乖離率={diff_summary['avg_abs_diff_ratio']:.3%}"
+            f"平均paper slippage={paper_slip}, "
+            f"平均real slippage={real_slip}, "
+            f"平均乖離率={diff_ratio}"
         )
 
     return "\n".join(lines)
