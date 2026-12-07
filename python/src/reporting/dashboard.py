@@ -113,13 +113,30 @@ def _section_paper_real_diff(d: dict) -> list[list]:
     Args:
         d: AnalyticsQuery.paper_real_diff_summary() の戻り値
     """
+    # 件数が0のときの平均・最大はアダプタが 0.0 で補った値なので、計測値として出さない
+    # （月報 monthly.py と同じ線。#2797）
+    has_paper_fills = d["tracked_count"] > 0 and d.get("paper_filled_count", d["tracked_count"]) > 0
+    has_comparable = d["comparable_count"] > 0
+    na = "N/A"
     return [
         ["追跡件数", str(d["tracked_count"])],
         ["比較可能件数", str(d["comparable_count"])],
-        ["Paper Slippage 平均", f"{d['avg_paper_slippage'] * 100:.4f}%"],
-        ["Real Slippage 平均", f"{d['avg_real_slippage'] * 100:.4f}%"],
-        ["価格乖離率 平均 (abs)", f"{d['avg_abs_diff_ratio'] * 100:.4f}%"],
-        ["価格乖離 最大 (abs)", f"¥{d['max_abs_price_diff']:.2f}"],
+        [
+            "Paper Slippage 平均",
+            f"{d['avg_paper_slippage'] * 100:.4f}%" if has_paper_fills else na,
+        ],
+        [
+            "Real Slippage 平均",
+            f"{d['avg_real_slippage'] * 100:.4f}%" if has_comparable else na,
+        ],
+        [
+            "価格乖離率 平均 (abs)",
+            f"{d['avg_abs_diff_ratio'] * 100:.4f}%" if has_comparable else na,
+        ],
+        [
+            "価格乖離 最大 (abs)",
+            f"¥{d['max_abs_price_diff']:.2f}" if has_comparable else na,
+        ],
     ]
 
 

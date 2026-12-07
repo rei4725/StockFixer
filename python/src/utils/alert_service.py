@@ -243,6 +243,7 @@ def update_drift_warn_streak(
     share: float = 0.0,
     n_triggered: int = 0,
     n_evaluated: int = 0,
+    not_evaluated: bool = False,
 ) -> int:
     """
     ドリフト Warn の有無に基づきストリークを更新して返す。
@@ -250,7 +251,14 @@ def update_drift_warn_streak(
     orchestration 層の run_daily_drift_check() から呼び出す。warn_detected は閾値超えの割合が
     drift.warn_share 以上の日に真（#1369）。割合・件数・分母は知らせの本文に出すため
     `<key>.stats` に置く。day_key は JST の今日（YYYYMMDD）で、同じ日の2回目は加算しない（#1242）。
+    not_evaluated が真の日（判定した銘柄が0）は連続回数を加えも戻しもせず据え置き、
+    `<key>.stats` の4つ目に印 1 を置く（#2796）。
     """
+    if not_evaluated:
+        _set_config_str(_KEY_DRIFT_STATS, f"{share:.6f}|{n_triggered}|{n_evaluated}|1")
+        current = _get_streak(_KEY_DRIFT_WARN_STREAK)
+        logger.info("ドリフト警告ストリーク据え置き: %d (判定0銘柄の日は数えない)", current)
+        return current
     _set_config_str(_KEY_DRIFT_STATS, f"{share:.6f}|{n_triggered}|{n_evaluated}")
     current, new_value = _update_daily_streak(_KEY_DRIFT_WARN_STREAK, warn_detected, day_key)
     logger.info(
@@ -281,9 +289,10 @@ def check_drift_warn_rule() -> AlertResult:
             _KEY_DRIFT_WARN_STREAK,
             exc,
         )
-    share, n_triggered, n_evaluated = _parse_fields(_get_config_str(_KEY_DRIFT_STATS), 3)
+    share, n_triggered, n_evaluated, skipped = _parse_fields(_get_config_str(_KEY_DRIFT_STATS), 4)
     notified_count, notified_share = _parse_fields(_get_config_str(_KEY_DRIFT_NOTIFIED), 2)
-    kind = decide_drift_notice(count, share, int(notified_count), notified_share)
+    # 判定0銘柄の日は見ていないので、始まり・悪化・続き・解けたのどれも知らせない（#2796）
+    kind = "" if skipped else decide_drift_notice(count, share, int(notified_count), notified_share)
     mark = "0|0" if kind == "resolved" else f"{count}|{share:.6f}"
     triggered = bool(kind)
     logger.info(
@@ -296,6 +305,8 @@ def check_drift_warn_rule() -> AlertResult:
         triggered,
     )
     note = f"  閾値超過 {int(n_triggered)} / 判定 {int(n_evaluated)} 銘柄（割合 {share:.1%}）"
+    if skipped:
+        note = "  判定0銘柄（採点が最小サンプル数に届かず判定していない）、連続回数は据え置き"
     if notified_count > 0:
         note += f"、前の知らせは連続 {int(notified_count)} 回目・割合 {notified_share:.1%}"
     details = {"config_key": _KEY_DRIFT_WARN_STREAK, "notice": kind, "notes": [note]}

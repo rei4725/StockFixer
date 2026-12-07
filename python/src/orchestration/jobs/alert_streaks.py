@@ -30,11 +30,25 @@ def record_loss_limit_streak(stats: dict) -> None:
 
 
 def record_drift_warn_streak(
-    warn_detected: bool, share: float = 0.0, n_triggered: int = 0, n_evaluated: int = 0
+    warn_detected: bool,
+    share: float = 0.0,
+    n_triggered: int = 0,
+    n_evaluated: int = 0,
+    not_evaluated: bool = False,
 ) -> None:
-    """日次ドリフトチェックの判定からドリフト警告の連続回数と、その日の割合・件数・分母を記録する。"""
+    """日次ドリフトチェックの判定からドリフト警告の連続回数と、その日の割合・件数・分母を記録する。
+
+    not_evaluated が真の日（判定した銘柄が0）は連続回数を据え置く（#2796）。
+    """
     try:
-        update_drift_warn_streak(warn_detected, today_jst_key(), share, n_triggered, n_evaluated)
+        update_drift_warn_streak(
+            warn_detected,
+            today_jst_key(),
+            share,
+            n_triggered,
+            n_evaluated,
+            not_evaluated=not_evaluated,
+        )
     except Exception as e:
         logger.error("ドリフト警告ストリーク更新失敗: %s", e, exc_info=True)
 
