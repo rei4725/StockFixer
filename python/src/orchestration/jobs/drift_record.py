@@ -28,6 +28,37 @@ RETRAINED = "retrained"
 RETRAIN_FAILED = "retrain_failed"  # 例外・success でない・タスクなし
 OVER_CAP = "over_cap"  # 再学習の上限の外
 
+# 判定した銘柄が0の日の理由（#2784）
+BELOW_MIN_SAMPLES_AFTER_BOUNDARY = "below_min_samples_after_boundary"
+BELOW_MIN_SAMPLES = "below_min_samples"  # production の版の境が分からない日
+NOT_EVALUATED_KEY = "not_evaluated"
+
+
+@dataclass
+class DriftNotEvaluated:
+    """判定した銘柄が0の日に、判定できなかった理由と数と境（#2784）。"""
+
+    reason: str
+    n_below_min_samples: int
+    min_samples: int
+    production_changed_at: str | None
+
+
+def build_not_evaluated(
+    n_below_min_samples: int, min_samples: int, changed_at: datetime | None
+) -> DriftNotEvaluated:
+    """判定0銘柄の理由を組む。境があれば境の後の採点が足りないと書く。"""
+    if changed_at is None:
+        return DriftNotEvaluated(
+            BELOW_MIN_SAMPLES, int(n_below_min_samples), int(min_samples), None
+        )
+    return DriftNotEvaluated(
+        BELOW_MIN_SAMPLES_AFTER_BOUNDARY,
+        int(n_below_min_samples),
+        int(min_samples),
+        isoformat_utc(changed_at),
+    )
+
 
 @dataclass
 class DriftTriggeredSymbol:
@@ -60,6 +91,8 @@ class DriftCheckRecord:
     # （再学習の無い日は None）（#2167）
     triggered_symbols: list[DriftTriggeredSymbol] | None = None
     retrain_seconds: float | None = None
+    # 判定した銘柄が0の日だけ書く。1以上の日は鍵ごと書かない（#2784）
+    not_evaluated: DriftNotEvaluated | None = None
 
 
 def _number_or_none(value: Any) -> float | None:
@@ -135,6 +168,8 @@ def write_drift_check_record(
         os.makedirs(target_dir, exist_ok=True)
         date_key = stamp.strftime("%Y-%m-%d")
         payload = {"date": date_key, "recorded_at": isoformat_utc(), **asdict(record)}
+        if record.not_evaluated is None:
+            payload.pop(NOT_EVALUATED_KEY)
         path = os.path.join(target_dir, f"{date_key}.json")
         write_json_atomic(path, payload)
         return path

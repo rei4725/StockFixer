@@ -20,6 +20,7 @@ import pandas as pd
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
 from src.reporting.json_reports import (
     bool_or_none,
+    float_or_none,
     int_or_none,
     read_named_json_files,
     text_or_none,
@@ -50,12 +51,6 @@ def read_db_maintenance_files(record_dir: str) -> list[tuple[str, dict]]:
     )
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
-
-
 def _deleted_rows(data: dict) -> dict[str, Any] | None:
     rows = data.get("deleted_rows")
     return {str(t): v for t, v in rows.items()} if isinstance(rows, dict) else None
@@ -79,8 +74,8 @@ def build_db_maintenance_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
     columns = BASE_COLUMNS + table_columns(tables)
     rows: list[dict] = []
     for name_date, data in sorted(records, key=lambda r: r[0]):
-        before = _number(data.get("size_before_mb"))
-        after = _number(data.get("size_after_mb"))
+        before = float_or_none(data.get("size_before_mb"))
+        after = float_or_none(data.get("size_after_mb"))
         row: dict[str, Any] = {
             "date": text_or_none(data.get("date")) or name_date,
             "size_before_mb": before,
@@ -90,7 +85,7 @@ def build_db_maintenance_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
             ),
             "deleted_total": int_or_none(data.get("deleted_total")),
             "vacuumed": bool_or_none(data.get("vacuumed")),
-            "elapsed_seconds": _number(data.get("elapsed_seconds")),
+            "elapsed_seconds": float_or_none(data.get("elapsed_seconds")),
             "error": text_or_none(data.get("error")),
         }
         deleted = _deleted_rows(data) or {}
