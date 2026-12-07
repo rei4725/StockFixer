@@ -153,6 +153,61 @@ class TestSectionPaperRealDiff(unittest.TestCase):
         self.assertEqual(rows[0], ["追跡件数", "10"])
         self.assertEqual(rows[2], ["Paper Slippage 平均", "0.1000%"])
 
+    def test_no_comparable_rows_shows_na_for_real_side(self):
+        """比べられる行が0件なら、アダプタが 0.0 で補った値を出さず N/A にする（#2797）。"""
+        rows = _section_paper_real_diff(
+            {
+                "tracked_count": 5,
+                "comparable_count": 0,
+                "paper_filled_count": 5,
+                "avg_paper_slippage": 0.001,
+                "avg_real_slippage": 0.0,
+                "avg_abs_price_diff": 0.0,
+                "avg_abs_diff_ratio": 0.0,
+                "max_abs_price_diff": 0.0,
+            }
+        )
+        self.assertEqual(rows[2], ["Paper Slippage 平均", "0.1000%"])
+        self.assertEqual(rows[3], ["Real Slippage 平均", "N/A"])
+        self.assertEqual(rows[4], ["価格乖離率 平均 (abs)", "N/A"])
+        self.assertEqual(rows[5], ["価格乖離 最大 (abs)", "N/A"])
+
+    def test_no_paper_fills_shows_na_for_paper_slippage(self):
+        """約定したペーパーの行が0件なら Paper Slippage を N/A にする（#2797）。"""
+        rows = _section_paper_real_diff(
+            {
+                "tracked_count": 3,
+                "comparable_count": 0,
+                "paper_filled_count": 0,
+                "avg_paper_slippage": 0.0,
+                "avg_real_slippage": 0.0,
+                "avg_abs_price_diff": 0.0,
+                "avg_abs_diff_ratio": 0.0,
+                "max_abs_price_diff": 0.0,
+            }
+        )
+        self.assertEqual(rows[0], ["追跡件数", "3"])
+        self.assertEqual(rows[2], ["Paper Slippage 平均", "N/A"])
+
+    def test_counts_present_keep_measured_values(self):
+        """件数があるときの表示は今と同じ。"""
+        rows = _section_paper_real_diff(
+            {
+                "tracked_count": 10,
+                "comparable_count": 7,
+                "paper_filled_count": 8,
+                "avg_paper_slippage": 0.001,
+                "avg_real_slippage": 0.002,
+                "avg_abs_price_diff": 3.5,
+                "avg_abs_diff_ratio": 0.0035,
+                "max_abs_price_diff": 9.0,
+            }
+        )
+        self.assertEqual(rows[2], ["Paper Slippage 平均", "0.1000%"])
+        self.assertEqual(rows[3], ["Real Slippage 平均", "0.2000%"])
+        self.assertEqual(rows[4], ["価格乖離率 平均 (abs)", "0.3500%"])
+        self.assertEqual(rows[5], ["価格乖離 最大 (abs)", "¥9.00"])
+
 
 # ---------------------------------------------------------------------------
 # _section_paper_balance（#1178）

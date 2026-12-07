@@ -114,7 +114,8 @@ def run_daily_drift_check():
         before - len(summary),
     )
     if summary.empty:
-        record_drift_warn_streak(False)
+        # 判定した銘柄が0の日なので連続回数は据え置く（#2796）
+        record_drift_warn_streak(False, not_evaluated=True)
         logger.info("ドリフトチェック: 今の銘柄の精度データなし（スキップ）")
         return
 
@@ -158,7 +159,11 @@ def run_daily_drift_check():
             thresholds.warn_share * 100,
             warn,
         )
-    record_drift_warn_streak(warn, share, len(triggered), selection.n_evaluated)
+    if selection.n_evaluated == 0:
+        # 見ていない日を「Warn でない日」と数えず、連続回数を据え置く（#2796）
+        record_drift_warn_streak(warn, share, len(triggered), 0, not_evaluated=True)
+    else:
+        record_drift_warn_streak(warn, share, len(triggered), selection.n_evaluated)
     # その日の判定を results/drift_check に1日1件残す（#2050）。判定・再学習には効かない
     day_record = DriftCheckRecord(
         n_evaluated=int(selection.n_evaluated),
