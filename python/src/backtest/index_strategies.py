@@ -13,10 +13,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 import pandas as pd
 
 TRADING_DAYS_PER_YEAR = 252
+VOL_TARGET_CAP = 2.0
+VOL_WINDOW = 20
 
 
 @dataclass(frozen=True)
@@ -62,19 +65,38 @@ def simulate_allocation(
     return pd.Series(values, index=frame.index, dtype=float)
 
 
-def regime_exposure(close: pd.Series, ma_window: int = 200) -> pd.Series:
+def regime_exposure(close: pd.Series, ma_window: int = 200, daily: bool = False) -> pd.Series:
     """各営業日に持つかどうか（1.0 か 0.0）を返す。
 
     週の最後の営業日の終値と200日線で決め、決めた次の営業日から次の週の判定まで続ける
     （判定の日の騰落には乗らない。先読みをしない）。200日線が出るまでは持たない。
+    daily が True なら毎日の終値で決め、線を割った日の次の営業日から現金にする（#2748）。
     """
     ma = close.rolling(ma_window, min_periods=ma_window).mean()
+    up = (close > ma) & ma.notna()
+    if daily:
+        return up.astype(float).shift(1).fillna(0.0)
     week_key = close.index.to_series().dt.to_period("W-FRI")
     is_week_end = week_key != week_key.shift(-1)
     signal = pd.Series(float("nan"), index=close.index)
-    up = (close > ma) & ma.notna()
     signal[is_week_end] = up[is_week_end].astype(float)
     return signal.ffill().shift(1).fillna(0.0)
+
+
+def vol_target_multiplier(
+    close: pd.Series,
+    target_vol: float,
+    cap: float = VOL_TARGET_CAP,
+    window: int = VOL_WINDOW,
+) -> pd.Series:
+    """引け t までの値で決めた、荒さに合わせた倍率 min(上限, 目標の荒さ / 荒さ) を返す（#2748）。
+
+    荒さは日々の騰落の直近 window 日の標準偏差×√252（research/sfr/vol_target.py の ma_vt と
+    同じ）。荒さが出るまでと荒さが0の日は0にする。まだ遅らせていない（使う側で1日遅らせる）。
+    """
+    vol = close.pct_change().rolling(window, min_periods=window).std() * TRADING_DAYS_PER_YEAR**0.5
+    mult = (target_vol / vol.where(vol > 0)).clip(upper=cap)
+    return mult.fillna(0.0)
 
 
 def simulate_regime_leverage(
@@ -82,16 +104,25 @@ def simulate_regime_leverage(
     leverage: float,
     annual_interest: float = 0.0,
     ma_window: int = 200,
+    daily: bool = False,
+    target_vol: Optional[float] = None,
 ) -> pd.Series:
     """レジームレバレッジ戦略の資産の曲線（初めを1.0）を返す。
 
     持つ日は「倍率×騰落 − 借りた分（倍率−1）の金利」、持たない日は0（現金）で数える。
+    倍率が1.0より小さい日は借りないので金利は0。daily は regime_exposure の日の判定。
+    target_vol を渡すと、倍率は leverage でなく、前の日の終値までで決めた
+    vol_target_multiplier（上限 VOL_TARGET_CAP）にする（#2748）。
     """
     returns = close.pct_change().fillna(0.0)
-    exposure = regime_exposure(close, ma_window)
-    borrow_cost = max(leverage - 1.0, 0.0) * annual_interest / TRADING_DAYS_PER_YEAR
-    daily = exposure * (returns * leverage - borrow_cost)
-    return (1 + daily).cumprod()
+    exposure = regime_exposure(close, ma_window, daily)
+    if target_vol is None:
+        lev: pd.Series = pd.Series(leverage, index=close.index, dtype=float)
+    else:
+        lev = vol_target_multiplier(close, target_vol).shift(1).fillna(0.0)
+    borrow_cost = (lev - 1.0).clip(lower=0.0) * annual_interest / TRADING_DAYS_PER_YEAR
+    daily_returns = exposure * (returns * lev - borrow_cost)
+    return (1 + daily_returns).cumprod()
 
 
 def buy_and_hold(close: pd.Series) -> pd.Series:

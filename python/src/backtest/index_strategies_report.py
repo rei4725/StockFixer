@@ -20,6 +20,7 @@ import pandas as pd
 
 from src.backtest.index_strategies import (
     TRADING_DAYS_PER_YEAR,
+    VOL_TARGET_CAP,
     DrawdownStats,
     buy_and_hold,
     drawdown_stats,
@@ -40,6 +41,10 @@ HISTORY_START = "1999-03-10"
 TICKERS = ("QQQ", "SPY", "TQQQ", "SHY", "^IRX")
 TQQQ_PROXY_ANNUAL_COST = 0.0095
 LEVERAGE_SWEEP = (1.0, 1.5, 2.0, 3.0)
+# 日の判定・荒さの倍率・1.0 より小さいレバレッジの組（#2748）。値を選ぶための数字で、本番の値ではない
+VARIANT_FIXED_LEVERAGES = (0.5, 0.75, 1.0)
+VARIANT_TARGET_VOLS = (0.16, 0.18, 0.20)
+VARIANT_SPEEDS = ("weekly", "daily")
 FRESH_DAYS = 30
 STRATEGY_KEYS = (
     "allocation",
@@ -133,6 +138,42 @@ def max_drawdown_period(equity: pd.Series) -> dict[str, Optional[str]]:
         "trough": trough.date().isoformat(),
         "recovered": back.index[0].date().isoformat() if not back.empty else None,
     }
+
+
+def regime_variant_sweep(close: pd.Series, annual_interest: float) -> list[dict[str, Any]]:
+    """週と日の判定それぞれで、決まった倍率（1.0 以下）と荒さに合わせた倍率の組の成績を返す。
+
+    荒さの倍率の行の leverage は上限（VOL_TARGET_CAP）を書く（#2748）。
+    """
+    combos: list[tuple[float, str, Optional[float]]] = []
+    for speed in VARIANT_SPEEDS:
+        combos += [(lev, speed, None) for lev in VARIANT_FIXED_LEVERAGES]
+        combos += [(VOL_TARGET_CAP, speed, target) for target in VARIANT_TARGET_VOLS]
+    rows = []
+    for leverage, speed, target in combos:
+        stats = _stats_dict(
+            drawdown_stats(
+                simulate_regime_leverage(
+                    close,
+                    leverage,
+                    annual_interest,
+                    daily=speed == "daily",
+                    target_vol=target,
+                )
+            )
+        )
+        rows.append(
+            {
+                "leverage": leverage,
+                "speed": speed,
+                "sizing": "fixed" if target is None else "vol_target",
+                "target_vol": target,
+                "max_drawdown": stats["max_drawdown"],
+                "cagr": stats["cagr"],
+                "calmar": stats["calmar"],
+            }
+        )
+    return rows
 
 
 def _first_date(frame: pd.DataFrame) -> Optional[str]:
@@ -235,6 +276,7 @@ def build_index_strategies_report(
         "params": asdict(params),
         "strategies": {key: _stats_dict(strategies[key]) for key in STRATEGY_KEYS},
         "regime_leverage_sweep": sweep,
+        "regime_variant_sweep": regime_variant_sweep(regime_ohlc["Close"], params.annual_interest),
         "yearly_returns": {key: yearly_returns(curves[key]) for key in STRATEGY_KEYS},
         "max_drawdown_period": {key: max_drawdown_period(curves[key]) for key in STRATEGY_KEYS},
     }
