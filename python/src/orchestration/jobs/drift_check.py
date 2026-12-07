@@ -10,6 +10,7 @@ from src.orchestration.jobs.alert_streaks import record_drift_warn_streak
 from src.orchestration.jobs.common import _drift_check_lock, skip_if_running
 from src.orchestration.jobs.drift_record import (
     DriftCheckRecord,
+    build_not_evaluated,
     build_triggered_symbols,
     elapsed_seconds,
     read_timer,
@@ -136,14 +137,27 @@ def run_daily_drift_check():
     # 再学習は割合に関わらず、閾値超えが1銘柄でもあれば下で回す
     share = selection.triggered_share
     warn = selection.n_evaluated > 0 and share >= thresholds.warn_share
-    logger.info(
-        "ドリフトチェック: 閾値超過 %s / 判定 %s 銘柄 (割合=%.1f%%, Warn の線=%.1f%%, Warn=%s)",
-        len(triggered),
-        selection.n_evaluated,
-        share * 100,
-        thresholds.warn_share * 100,
-        warn,
-    )
+    not_evaluated = None
+    if selection.n_evaluated == 0:
+        # 判定0銘柄を「ドリフトなし」と読み違えないよう書き分ける（#2784）
+        not_evaluated = build_not_evaluated(len(summary), thresholds.min_samples, changed_at)
+        logger.info(
+            "ドリフトチェック: 判定0銘柄（境の後の採点が足りない）: "
+            "採点が最小サンプル数=%s に届かない %s 銘柄 (production の版の境=%s, Warn=%s)",
+            thresholds.min_samples,
+            len(summary),
+            changed_at,
+            warn,
+        )
+    else:
+        logger.info(
+            "ドリフトチェック: 閾値超過 %s / 判定 %s 銘柄 (割合=%.1f%%, Warn の線=%.1f%%, Warn=%s)",
+            len(triggered),
+            selection.n_evaluated,
+            share * 100,
+            thresholds.warn_share * 100,
+            warn,
+        )
     record_drift_warn_streak(warn, share, len(triggered), selection.n_evaluated)
     # その日の判定を results/drift_check に1日1件残す（#2050）。判定・再学習には効かない
     day_record = DriftCheckRecord(
@@ -154,6 +168,7 @@ def run_daily_drift_check():
         warn=bool(warn),
         mae_threshold=float(mae_threshold),
         hit_rate_threshold=float(hit_rate_threshold),
+        not_evaluated=not_evaluated,
     )
 
     if triggered.empty:
