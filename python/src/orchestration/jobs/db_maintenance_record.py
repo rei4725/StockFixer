@@ -20,6 +20,31 @@ logger = get_logger(__name__)
 
 DB_MAINTENANCE_SUBDIR = "db_maintenance"
 
+# 大きい表の上位10件（索引と TOAST を含む pg_total_relation_size の順。#2737）
+_TOP_TABLES_SQL = """
+SELECT n.nspname || '.' || c.relname AS table_name,
+       pg_total_relation_size(c.oid) AS size_bytes
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'm')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+ORDER BY size_bytes DESC
+LIMIT 10
+"""
+
+
+def fetch_top_tables(con: Any) -> list[dict[str, Any]] | None:
+    """大きい表の上位10件を [{"table": 名前, "size_mb": MB}] で返す（取れなければ None）。"""
+    try:
+        rows = con.execute(_TOP_TABLES_SQL).fetchall()
+        return [
+            {"table": str(name), "size_mb": round(float(size or 0) / (1024 * 1024), 1)}
+            for name, size in rows
+        ]
+    except Exception as e:
+        logger.warning("大きい表の上位を取れず: %s", e)
+        return None
+
 
 def get_db_maintenance_record_dir() -> str:
     """記録の置き場（results/db_maintenance）を返す。"""
@@ -35,6 +60,7 @@ def write_db_maintenance_record(
     error: str | None,
     out_dir: str | None = None,
     now: datetime | None = None,
+    top_tables: list[dict[str, Any]] | None = None,
 ) -> str | None:
     """1回の手入れを <out_dir>/<JST の日付>.json に書き、書いたパスを返す（失敗したら None）。"""
     try:
@@ -52,6 +78,7 @@ def write_db_maintenance_record(
             "vacuumed": vacuumed,
             "elapsed_seconds": elapsed_seconds,
             "error": error,
+            "top_tables": list(top_tables) if top_tables is not None else None,
             "recorded_at": isoformat_utc(),
         }
         path = os.path.join(target_dir, f"{date_key}.json")
