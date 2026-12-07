@@ -3,6 +3,7 @@
 import json
 import os
 from datetime import datetime, timezone
+from unittest.mock import MagicMock
 
 from src.orchestration.jobs.db_maintenance_record import (
     get_db_maintenance_record_dir,
@@ -115,3 +116,71 @@ def test_write_failure_returns_none_without_raising(tmp_path):
 
 def test_default_dir_is_under_results():
     assert get_db_maintenance_record_dir() == os.path.join(get_results_dir(), "db_maintenance")
+
+
+def test_top_tables_are_written_in_same_order(tmp_path):
+    top = [
+        {"table": "public.training_logs", "size_mb": 20480.5},
+        {"table": "public.stock_features", "size_mb": 9000.0},
+    ]
+    path = write_db_maintenance_record(
+        size_before_mb=1.0,
+        size_after_mb=1.0,
+        deleted_rows={},
+        vacuumed=False,
+        elapsed_seconds=0.1,
+        error=None,
+        out_dir=str(tmp_path),
+        now=_NOW,
+        top_tables=top,
+    )
+
+    assert _read(path)["top_tables"] == top
+
+
+def test_top_tables_omitted_is_null_and_other_keys_unchanged(tmp_path):
+    path = write_db_maintenance_record(
+        size_before_mb=1024.5,
+        size_after_mb=1000.25,
+        deleted_rows={"training_logs": 10, "prediction_logs": 5},
+        vacuumed=True,
+        elapsed_seconds=12.5,
+        error=None,
+        out_dir=str(tmp_path),
+        now=_NOW,
+    )
+
+    data = _read(path)
+    assert "top_tables" in data
+    assert data["top_tables"] is None
+    assert data["size_before_mb"] == 1024.5
+    assert data["size_after_mb"] == 1000.25
+    assert data["deleted_rows"] == {"training_logs": 10, "prediction_logs": 5}
+    assert data["deleted_total"] == 15
+    assert data["vacuumed"] is True
+    assert data["elapsed_seconds"] == 12.5
+    assert data["error"] is None
+
+
+def test_fetch_top_tables_converts_bytes_to_mb_in_order():
+    from src.orchestration.jobs.db_maintenance_record import fetch_top_tables
+
+    con = MagicMock()
+    con.execute.return_value.fetchall.return_value = [
+        ("public.training_logs", 2 * 1024 * 1024),
+        ("public.stock_features", 1024 * 1024),
+    ]
+
+    assert fetch_top_tables(con) == [
+        {"table": "public.training_logs", "size_mb": 2.0},
+        {"table": "public.stock_features", "size_mb": 1.0},
+    ]
+
+
+def test_fetch_top_tables_returns_none_when_connection_raises():
+    from src.orchestration.jobs.db_maintenance_record import fetch_top_tables
+
+    con = MagicMock()
+    con.execute.side_effect = RuntimeError("connection lost")
+
+    assert fetch_top_tables(con) is None
