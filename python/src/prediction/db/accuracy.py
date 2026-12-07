@@ -149,6 +149,7 @@ def load_top_prediction_misses(
     top_n: int = 10,
     since_days: int = 30,
     model_name: str = "production",
+    since: Optional[datetime] = None,
 ) -> pd.DataFrame:
     """
     直近 since_days 日の予測について外れ幅が大きい上位 top_n 件を返す。
@@ -160,13 +161,22 @@ def load_top_prediction_misses(
         top_n: 返却件数上限
         since_days: 対象期間（日数）
         model_name: 対象のモデル名ラベル（challenger の採点を混ぜない。#877）
+        since: この時刻より後の predicted_at の行だけから上位を選ぶ（production の版の境。
+            境と同じ時刻の行は入れない。None なら絞らない。#2733）
 
     Returns:
         pd.DataFrame: [market, symbol, model_name, predicted_at, horizon,
                        predicted_ratio, actual_ratio, abs_error]
         abs_error 降順でソート済み。actual_ratio / predicted_ratio が NULL のレコードは除外。
     """
-    since = (datetime.now() - timedelta(days=since_days)).strftime("%Y%m%d")
+    since_date = (datetime.now() - timedelta(days=since_days)).strftime("%Y%m%d")
+    since_sql = ""
+    params: list = [horizon, model_name, since_date]
+    if since is not None:
+        if since.tzinfo is not None:
+            since = since.astimezone(timezone.utc)
+        since_sql = "AND LEFT(REGEXP_REPLACE(predicted_at, '[^0-9]', '', 'g'), 14) > %s"
+        params.append(since.strftime("%Y%m%d%H%M%S"))
     with _db_connection() as con:
         try:
             return pd.read_sql(
@@ -181,11 +191,12 @@ def load_top_prediction_misses(
                   AND actual_ratio IS NOT NULL
                   AND predicted_ratio IS NOT NULL
                   AND predicted_at >= %s
+                  {since_sql}
                 ORDER BY abs_error DESC
                 LIMIT {int(top_n)}
                 """,
                 con,
-                params=[horizon, model_name, since],
+                params=params,
             )
         except Exception as e:
             logger.error(f"load_top_prediction_misses 失敗: {e}", exc_info=True)
