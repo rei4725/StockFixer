@@ -10,6 +10,7 @@ JSON の値を数として読む finite_number もここに置く（#2653）。
 欠けを NaN にして数として読む number_or_nan もここに置く（#2769）。
 NaN を残し欠けを None にして数として読む float_or_none もここに置く（#2779）。
 JSON の値を整数として読む int_or_none もここに置く（#2694）。
+float を切り捨てず int だけを受ける exact_int_or_none もここに置く（#2840）。
 JSON の値を文字列・真偽として読む text_or_none・bool_or_none もここに置く（#2709）。
 """
 
@@ -63,6 +64,17 @@ def int_or_none(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return int(value)
+
+
+def exact_int_or_none(value: Any) -> int | None:
+    """int ならそのまま返す。bool・数でないものは None（#2840）。
+
+    float は None。int_or_none と違い切り捨てない（置き換えの前の accuracy_skip_trend と
+    horizon_exit_trend の _count と同じ）。
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
 
 
 def text_or_none(value: Any) -> str | None:
