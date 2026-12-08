@@ -32,9 +32,10 @@ class TradingGateStatus:
     stop_active: bool
     reason_code: Optional[str] = None
     reason: Optional[str] = None
-    daily_loss: float = 0.0
+    # 数えなかった朝（数える元が無い・読めない・上限が無い・評価が落ちた）は None（#2825）
+    daily_loss: Optional[float] = None
     daily_loss_limit: Optional[float] = None
-    consecutive_losses: int = 0
+    consecutive_losses: Optional[int] = None
     consecutive_loss_limit: Optional[int] = None
     position_count: int = 0
     max_positions: Optional[int] = None
