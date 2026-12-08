@@ -20,6 +20,8 @@ _SHADOW_METRIC_KEYS = (
     "challenger_hit_rate",
     "challenger_sharpe",
 )
+# [4/4] で学び直す型。_UNIFIED_CHALLENGER_NAMES の前から順に組にする
+_RETRAIN_MODEL_TYPES = ("XGBoostModel", "LightGBMModel")
 
 
 def _challengers_trained_this_week(challenger_names: list[str]) -> list[str]:
@@ -402,7 +404,7 @@ def _run_weekly_training_locked():
         retrain_pairs: list[tuple[str, str]] = []
     else:
         logger.info("[4/4] Challenger 再学習開始")
-        retrain_pairs = list(zip(["XGBoostModel", "LightGBMModel"], _UNIFIED_CHALLENGER_NAMES))
+        retrain_pairs = list(zip(_RETRAIN_MODEL_TYPES, _UNIFIED_CHALLENGER_NAMES))
     # 知らせには実際に学び直した名前だけを渡す（#2477）
     retrained: list[str] = []
     for model_type, challenger_name in retrain_pairs:

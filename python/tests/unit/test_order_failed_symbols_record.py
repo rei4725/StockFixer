@@ -59,7 +59,8 @@ class TestMorningRecordRejectedSymbols(unittest.TestCase):
         self.assertEqual(record["order_rejected_symbols"], [])
         self.assertEqual(record["order_rejected_count"], 0)
         self.assertEqual(record["errors"], 0)
-        self.assertEqual(record["sl_tp_unevaluable_symbols"], [])
+        # SL/TP を走査していない stats の初期値は null（#2846）
+        self.assertIsNone(record["sl_tp_unevaluable_symbols"])
         self.assertIsNone(record["held_without_prediction_symbols"])
 
 
