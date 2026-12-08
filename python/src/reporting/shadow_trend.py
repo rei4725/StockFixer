@@ -12,7 +12,10 @@
   理由（記録の reason の頭）の列を足す（#2335）
 - その後ろに、production と challenger の順位相関の t と日数の列を足す（#2704）
 - 欄の無い古い週はその列を空にする。続いた数は、その欄の値が条件に合う週だけを数え、
-  合わない週と欄の無い週で 0 に戻る
+  合わない週で 0 に戻る
+- 比べていない週（challenger_wins が欠け・shadow_failed が真・window_days が 0）は、
+  2つの続いた数の列を欠け（pd.NA）にし、数を 0 に戻さず加えもせずに次の週へ持ち越す
+  （promotion_gate_trend._add_fail_streaks と同じ形、#2822）
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -145,11 +148,23 @@ def _row(record: dict) -> dict:
     return row
 
 
-def _streaks(flags: list[bool | None], target: bool) -> list[int]:
-    """flags が target と同じ値の週が、その週まで何週続いたかを返す。"""
-    out: list[int] = []
+def _unmeasured(row: dict) -> bool:
+    """比べていない週か（challenger_wins が欠け・影の比べが落ちた・窓が0日）を返す（#2822）。"""
+    return row["challenger_wins"] is None or row["shadow_failed"] is True or row["window_days"] == 0
+
+
+def _streaks(flags: list[bool | None], measured: list[bool], target: bool) -> list[Any]:
+    """flags が target と同じ値の週が、その週まで何週続いたかを返す。
+
+    比べていない週は pd.NA にし、数は戻さず加えもせずに次の週へ持ち越す
+    （promotion_gate_trend._add_fail_streaks と同じ形）。
+    """
+    out: list[Any] = []
     count = 0
-    for flag in flags:
+    for flag, ok in zip(flags, measured):
+        if not ok:
+            out.append(pd.NA)
+            continue
         count = count + 1 if flag is target else 0
         out.append(count)
     return out
@@ -160,7 +175,10 @@ def build_shadow_trend(records: list[dict]) -> pd.DataFrame:
     rows = sorted((_row(r) for r in records), key=lambda r: r["week"])
     wins = [r["challenger_wins"] for r in rows]
     constants = [r["challenger_constant"] for r in rows]
-    for row, not_win, constant in zip(rows, _streaks(wins, False), _streaks(constants, True)):
+    measured = [not _unmeasured(r) for r in rows]
+    not_wins = _streaks(wins, measured, False)
+    constant_streaks = _streaks(constants, measured, True)
+    for row, not_win, constant in zip(rows, not_wins, constant_streaks):
         row[NOT_WIN_STREAK] = not_win
         row[CONSTANT_STREAK] = constant
     df = pd.DataFrame(rows, columns=SHADOW_COLUMNS)
@@ -173,7 +191,7 @@ def build_shadow_trend(records: list[dict]) -> pd.DataFrame:
     ]:
         df[column] = pd.to_numeric(df[column], errors="coerce").astype(float)
     for column in (NOT_WIN_STREAK, CONSTANT_STREAK):
-        df[column] = df[column].astype(int)
+        df[column] = df[column].astype("Int64")
     for column in list(FLAG_COLUMNS) + list(TEXT_COLUMNS):
         df[column] = df[column].astype(object)
     # 文字の列は pandas が空を NaN にするため、足した列は空を None にそろえる
@@ -196,7 +214,7 @@ def load_shadow_trend(shadow_dir: str) -> pd.DataFrame:
 
 
 def _cell(value: Any) -> str:
-    if value is None:
+    if value is None or value is pd.NA:
         return ""
     if isinstance(value, float):
         return "" if math.isnan(value) else f"{value:.4g}"
