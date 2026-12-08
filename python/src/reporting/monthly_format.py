@@ -2,11 +2,20 @@
 
 monthly.py・monthly_market_baseline.py・monthly_wf_market.py が同じ書き方で節を書く。
 monthly_report_trend.py は "N/A" の字を読み返すので、書き方はここだけで変える。
+節の数の読み方 _value（None と NaN を None にする）もここに置く（#2841）。
 """
 
 from __future__ import annotations
 
-from typing import Optional
+import math
+from typing import Any, Optional
+
+
+def _value(value: Any) -> Optional[float]:
+    if value is None:
+        return None
+    number = float(value)
+    return None if math.isnan(number) else number
 
 
 def _pct(val: Optional[float]) -> str:

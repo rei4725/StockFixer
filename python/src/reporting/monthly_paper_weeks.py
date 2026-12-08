@@ -8,22 +8,14 @@ monthly_report_trend.py は知らない節を読み飛ばすので、月報の�
 
 from __future__ import annotations
 
-import math
-from typing import Any, Optional
+from typing import Any
 
-from src.reporting.monthly_format import _pct
+from src.reporting.monthly_format import _pct, _value
 from src.reporting.paper_weekly_trend import build_paper_weekly_trend, load_paper_weekly_reports
 
 PAPER_WEEKS_SECTION = "## 紙の売買の週の成績"
 _NO_DATA = "紙の週の成績データなし"
 _HEADER = "| 週 | 市場 | 開始 | 終了 | 騰落率 | ベンチマーク | 超過 | 投資比率 | 約定数 |"
-
-
-def _value(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
 
 
 def _fills(value: Any) -> str:
