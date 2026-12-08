@@ -63,6 +63,47 @@ class TestLossLimitStreakHold(unittest.TestCase):
         self._morning(_HIT)
         self.assertEqual(self.store[_KEY_LOSS], "3")
 
+    def test_gate_error_morning_with_daily_loss_key_holds(self):
+        # 評価が落ちた朝（#2825 の後の stats の初期値）: 日次損失も連続損失も数えていない
+        self._morning(_HIT)
+        self._morning(_HIT)
+        self._morning({"reason_code": None, "daily_loss": None, "consecutive_losses": None})
+        self.assertEqual(self.store[_KEY_LOSS], "2")
+
+    def test_daily_loss_unreadable_morning_with_daily_loss_key_holds(self):
+        self._morning(_HIT)
+        self._morning(_HIT)
+        self._morning(
+            {
+                "reason_code": "daily_loss_source_unavailable",
+                "daily_loss": None,
+                "consecutive_losses": None,
+            }
+        )
+        self.assertEqual(self.store[_KEY_LOSS], "2")
+
+    def test_consecutive_loss_unreadable_morning_resets(self):
+        # 日次損失は数えて上限未満、連続損失だけを読めない朝（#2833）
+        for daily_loss in (1_000.0, None):
+            with self.subTest(daily_loss=daily_loss):
+                self._morning(_HIT)
+                self._morning(_HIT)
+                self._morning(
+                    {
+                        "reason_code": "consecutive_loss_source_unavailable",
+                        "daily_loss": daily_loss,
+                        "consecutive_losses": None,
+                    }
+                )
+                self.assertEqual(self.store[_KEY_LOSS], "0")
+
+    def test_hit_morning_without_consecutive_count_counts(self):
+        # 損失上限で止めた朝は連続損失を数えない（#2825）が、上限に届いた朝として数える
+        self._morning(
+            {"reason_code": "daily_loss_limit", "daily_loss": None, "consecutive_losses": None}
+        )
+        self.assertEqual(self.store[_KEY_LOSS], "1")
+
     def test_evaluated_mornings_below_limit_reset(self):
         for stats in (
             {"reason_code": None, "consecutive_losses": 0},

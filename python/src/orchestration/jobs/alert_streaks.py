@@ -16,19 +16,28 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# 日次損失の上限を確かめ終えた朝の reason_code（届いた朝と、その後の連続損失で止まった朝。#2833）
+_LOSS_LIMIT_CHECKED_CODES = frozenset({"daily_loss_limit", "consecutive_loss_source_unavailable"})
+# どちらも数えていなければ、ゲートを評価していない朝とみなす（#2825 の後は両方 None になりうる）
+_GATE_COUNT_KEYS = ("daily_loss", "consecutive_losses")
+
 
 def record_loss_limit_streak(stats: dict) -> None:
     """自動発注の結果から損失上限（R-003）の連続回数を更新する。
 
     trading_stopped は連続損失やドローダウンの停止でも真になるため、
     損失上限による停止（reason_code == "daily_loss_limit"）だけを数える。
-    ゲートを評価していない朝（consecutive_losses の鍵があって None）と日次損失を読めなかった朝
-    （reason_code == "daily_loss_source_unavailable"）は、上限に届いたか分からないので据え置く（#2813）。
+    日次損失を読めなかった朝（reason_code == "daily_loss_source_unavailable"）と、ゲートを評価して
+    いない朝（consecutive_losses の鍵があって、日次損失も連続損失も None）は、上限に届いたか分からないので据え置く（#2813）。
+    連続損失だけを読めない朝（consecutive_loss_source_unavailable）は日次損失の上限を確かめた後に
+    止まった朝なので、上限未満として0に戻す（#2833）。
     鍵の無い stats は、ゲートの記録を持たない形として今までどおり数える。
     """
     reason_code = stats.get("reason_code")
-    gate_not_evaluated = "consecutive_losses" in stats and stats["consecutive_losses"] is None
-    if reason_code != "daily_loss_limit" and (
+    gate_not_evaluated = "consecutive_losses" in stats and all(
+        stats.get(key) is None for key in _GATE_COUNT_KEYS
+    )
+    if reason_code not in _LOSS_LIMIT_CHECKED_CODES and (
         reason_code == "daily_loss_source_unavailable" or gate_not_evaluated
     ):
         logger.info(

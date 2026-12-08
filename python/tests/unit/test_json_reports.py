@@ -19,6 +19,7 @@ from src.reporting import (
 )
 from src.reporting.json_reports import (
     bool_or_none,
+    exact_int_or_none,
     finite_number,
     float_or_none,
     int_or_none,
@@ -444,6 +445,35 @@ def test_int_or_none_keeps_raising_on_nan_and_inf(value):
     # 置き換えの前の _integer と同じく、NaN・inf の float は int() が投げるまま（直さない）
     with pytest.raises((ValueError, OverflowError)):
         int_or_none(value)
+
+
+# --- exact_int_or_none（#2840） ---
+
+
+def _count_before(value: Any) -> int | None:
+    # 置き換えの前の accuracy_skip_trend と horizon_exit_trend の _count の本文
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+@pytest.mark.parametrize("value", [3, 0, -2, True, False, 1.0, math.nan, None, "3"])
+def test_exact_int_or_none_matches_previous_count(value):
+    assert exact_int_or_none(value) == _count_before(value)
+    assert type(exact_int_or_none(value)) is type(_count_before(value))
+
+
+def test_exact_int_or_none_values():
+    assert exact_int_or_none(3) == 3
+    assert exact_int_or_none(0) == 0
+    assert exact_int_or_none(-2) == -2
+    # int_or_none と違い、float は切り捨てずに None にする
+    assert exact_int_or_none(1.0) is None
+    assert exact_int_or_none(math.nan) is None
+    assert exact_int_or_none(True) is None
+    assert exact_int_or_none(False) is None
+    assert exact_int_or_none(None) is None
+    assert exact_int_or_none("3") is None
 
 
 # --- text_or_none・bool_or_none（#2709） ---

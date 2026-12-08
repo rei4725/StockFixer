@@ -2,8 +2,8 @@
 ユニットテスト: 8:50 の記録に、相関ゲートが ENC を数えた銘柄の一覧を写す（#2594）
 
 鍵は correlation_symbols（16:30 の #2595 と同じ名前）。評価した朝は保有と約定待ちの BUY を
-銘柄の順で入れ、数は correlation_n_symbols と一致する。評価できなかった朝は空の一覧にし、
-correlation_n_symbols の 0 とそろえる。ゲートの判定と注文は変えない。
+銘柄の順で入れ、数は correlation_n_symbols と一致する。評価できなかった朝は null にし、
+correlation_n_symbols の null とそろえる（#2835）。ゲートの判定と注文は変えない。
 """
 
 import json
@@ -121,9 +121,9 @@ class TestOrderGateRecordCorrelationSymbols(unittest.TestCase):
     def _read(self):
         return json.loads(self.dest.read_text(encoding="utf-8"))
 
-    def test_initial_value_is_empty_list(self):
-        """stats の初期値は空の一覧"""
-        self.assertEqual(_new_stats()["correlation_symbols"], [])
+    def test_initial_value_is_none(self):
+        """stats の初期値は None（評価しなかった朝、#2835）"""
+        self.assertIsNone(_new_stats()["correlation_symbols"])
 
     def test_held_and_pending_symbols_in_order(self):
         """保有2・約定待ちの BUY 1 の朝は、ゲートに渡した3銘柄が銘柄の順で記録に入る"""
@@ -138,15 +138,15 @@ class TestOrderGateRecordCorrelationSymbols(unittest.TestCase):
         self.assertEqual(stats["correlation_symbols"], ["0100", "9000", "9001"])
         self.assertEqual(stats["held_symbols_list"], ["9000", "9001"])  # 約定待ちを含まない
 
-    def test_gate_error_day_records_empty_list(self):
-        """約定待ち・相関ゲートの評価が落ちた朝は、空の一覧（数の 0 とそろう）"""
+    def test_gate_error_day_records_null(self):
+        """約定待ち・相関ゲートの評価が落ちた朝は、一覧も数も null（#2835）"""
         broker = _make_broker(["9000", "9001"], [])
         broker.get_pending_buy_symbols = MagicMock(side_effect=RuntimeError("db down"))
         with self.assertRaises(RuntimeError):
             self._run(broker, patch("src.trading.execution.runner.evaluate_correlation_gate"))
         record = self._read()
-        self.assertEqual(record["correlation_symbols"], [])
-        self.assertEqual(record["correlation_n_symbols"], 0)
+        self.assertIsNone(record["correlation_symbols"])
+        self.assertIsNone(record["correlation_n_symbols"])
 
     def test_order_gate_trend_reads_record_with_new_key(self):
         """run_order_gate_trend の読み手が新しい鍵の入った記録で落ちない"""
