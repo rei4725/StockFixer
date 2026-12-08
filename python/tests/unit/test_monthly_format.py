@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import math
+
+import numpy as np
 import pytest
 
-from src.reporting.monthly_format import _f2, _pct, _pt
+from src.reporting.monthly_format import _f2, _pct, _pt, _value
 
 
 @pytest.mark.parametrize(
@@ -47,3 +50,22 @@ def test_pt(val, expected):
 )
 def test_f2(val, expected):
     assert _f2(val) == expected
+
+
+def _value_before(value):
+    """置き換えの前の monthly_paper_weeks・monthly_rule_accuracy の _value の本文（#2841）。"""
+    if value is None:
+        return None
+    number = float(value)
+    return None if math.isnan(number) else number
+
+
+@pytest.mark.parametrize(
+    "val",
+    [None, 0.0, -0.0123, 1.5, 0, 7, -3, float("nan"), np.float64(0.25), np.float64("nan")],
+)
+def test_value_matches_before(val):
+    got = _value(val)
+    expected = _value_before(val)
+    assert got == expected
+    assert type(got) is type(expected)
