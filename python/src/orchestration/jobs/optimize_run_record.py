@@ -48,7 +48,13 @@ def _backlog_by_market(tasks: list, skip_days: int) -> dict[str, dict[str, Any] 
     for task in tasks:
         try:
             market = str(_task_field(task, "market"))
-        except Exception:
+        except Exception as e:
+            logger.warning(
+                "週の最適化の記録: market を読めない銘柄の行を unknown に入れる: %r: %s",
+                task,
+                e,
+                exc_info=True,
+            )
             market = _UNKNOWN_MARKET
         groups.setdefault(market, []).append(task)
 
