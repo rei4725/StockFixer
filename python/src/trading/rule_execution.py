@@ -227,6 +227,9 @@ def execute_rule_paper_trades(
         buy_step_error = exc
         record.new_buy_step_error = repr(exc)
         sector_allowed = set()
+    # 株数の計算に入る日だけ株数0の一覧を [] で始め、止めた日の null と分ける（#2858）
+    if buys_allowed and record.correlation_gate_allowed is not False:
+        record.zero_qty_symbols = []
     # 朝の約定で据え置かれた SELL がある銘柄には2本目を出さない（#1169。8:50 の道と同じ確かめ）
     pending = _load_pending_exits(broker)
     pending_skipped: list[str] = []

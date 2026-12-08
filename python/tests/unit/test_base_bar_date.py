@@ -4,7 +4,11 @@ from datetime import datetime
 
 import pytest
 
-from src.prediction.base_bar_date import _base_bar_date, _split_adjust_scale
+from src.prediction.base_bar_date import (
+    _actual_ratio_and_match,
+    _base_bar_date,
+    _split_adjust_scale,
+)
 
 
 @pytest.mark.parametrize(
@@ -67,3 +71,39 @@ def test_split_adjust_scale(
         assert result is None
     else:
         assert result == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    ("current_price", "predicted_ratio", "actual_price", "expected_ratio", "expected_match"),
+    [
+        # ふつうの上げ・下げの当たりと外れ
+        pytest.param(100.0, 0.01, 102.0, 0.02, True, id="up-hit"),
+        pytest.param(100.0, -0.01, 98.0, -0.02, True, id="down-hit"),
+        pytest.param(100.0, 0.01, 98.0, -0.02, False, id="up-miss"),
+        pytest.param(100.0, -0.01, 102.0, 0.02, False, id="down-miss"),
+        # 予想がちょうど 0 の行は上げ側に入る
+        pytest.param(100.0, 0.0, 101.0, 0.01, True, id="zero-pred-actual-up"),
+        # 実績がちょうど 0 の行は上げ側に入るので、下げの予想は外れ
+        pytest.param(100.0, -0.01, 100.0, 0.0, False, id="down-pred-zero-actual"),
+        pytest.param(100.0, 0.0, 100.0, 0.0, True, id="zero-pred-zero-actual"),
+        # 基準の値段が 0 の行は変化率も当たりも出さない
+        pytest.param(0.0, 0.01, 102.0, None, None, id="zero-current-price"),
+        # 予想の変化率が無い行は、変化率だけ出して当たりは出さない
+        pytest.param(100.0, None, 102.0, 0.02, None, id="no-predicted-ratio"),
+    ],
+)
+def test_actual_ratio_and_match(
+    current_price: float,
+    predicted_ratio: float | None,
+    actual_price: float,
+    expected_ratio: float | None,
+    expected_match: bool | None,
+) -> None:
+    actual_ratio, direction_match = _actual_ratio_and_match(
+        current_price, predicted_ratio, actual_price
+    )
+    if expected_ratio is None:
+        assert actual_ratio is None
+    else:
+        assert actual_ratio == pytest.approx(expected_ratio)
+    assert direction_match is expected_match

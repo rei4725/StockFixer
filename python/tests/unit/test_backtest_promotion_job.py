@@ -1630,8 +1630,8 @@ def test_weekly_training_lock_timeout_is_error_and_recovers_same_day(
     job_id = "weekly_model_training"
     notifier = MagicMock()
     manager = _queue_manager(job_id, tmp_path, notifier)
-    # 2026-11-03 は定時の曜日の火曜。定時は 01:00、補完の待ちは 15 分
-    now = datetime(2026, 11, 3, 1, 20, tzinfo=manager.tz)
+    # 2026-11-03 は定時の曜日の火曜。定時は 11:00（#2845）、補完の待ちは 15 分
+    now = datetime(2026, 11, 3, 11, 20, tzinfo=manager.tz)
     period_key = manager._build_period_key(manager.schedule_config[job_id], now)
 
     mock_train = MagicMock()
