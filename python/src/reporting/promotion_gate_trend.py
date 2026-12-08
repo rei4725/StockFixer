@@ -24,6 +24,7 @@ from typing import Any
 import pandas as pd
 
 from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
+from src.reporting.json_reports import bool_or_na, number_or_na, text_or_na
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -85,20 +86,6 @@ def load_promotion_gate_records(results_dir: str) -> list[dict]:
     return records
 
 
-def _number(value: Any) -> Any:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return pd.NA
-    return value
-
-
-def _flag(value: Any) -> Any:
-    return value if isinstance(value, bool) else pd.NA
-
-
-def _text(value: Any) -> Any:
-    return value if isinstance(value, str) else pd.NA
-
-
 def _basis(record: dict) -> str:
     """JSON の頭の束ね方の印。無い（古い）JSON は predicted_at ごとの束ね方とする。"""
     basis = record.get(BASIS_COLUMN)
@@ -108,25 +95,25 @@ def _basis(record: dict) -> str:
 def _field(criterion: dict, field: str) -> Any:
     for key in _FIELD_ALIASES[field]:
         if key in criterion:
-            return _number(criterion.get(key))
+            return number_or_na(criterion.get(key))
     return pd.NA
 
 
 def _row(record: dict) -> dict[str, Any]:
     row: dict[str, Any] = {"file": record["_file"]}
-    row["evaluated_at"] = _text(record.get("evaluated_at"))
-    row["shadow_model"] = _text(record.get("shadow_model"))
-    row["current_model"] = _text(record.get("current_model"))
-    row["eligible"] = _flag(record.get("eligible"))
+    row["evaluated_at"] = text_or_na(record.get("evaluated_at"))
+    row["shadow_model"] = text_or_na(record.get("shadow_model"))
+    row["current_model"] = text_or_na(record.get("current_model"))
+    row["eligible"] = bool_or_na(record.get("eligible"))
     criteria = record.get("criteria")
     criteria = criteria if isinstance(criteria, dict) else {}
     for name in CRITERIA:
         criterion = criteria.get(name)
         criterion = criterion if isinstance(criterion, dict) else {}
-        row[f"{name}_passed"] = _flag(criterion.get("passed"))
+        row[f"{name}_passed"] = bool_or_na(criterion.get("passed"))
         for field in VALUE_FIELDS:
             row[f"{name}_{field}"] = _field(criterion, field)
-    row["wf_source_file"] = _text(record.get("wf_source_file"))
+    row["wf_source_file"] = text_or_na(record.get("wf_source_file"))
     row[BASIS_COLUMN] = _basis(record)
     return row
 
