@@ -229,9 +229,9 @@ class TestBlockEntries(unittest.TestCase):
     def test_correlation_gate_is_blocked(self):
         _, corr = _block_entries(TradingGateStatus(is_allowed=True, stop_active=False))
         self.assertFalse(corr.is_allowed)
-        self.assertEqual(corr.enc, 0.0)
+        self.assertIsNone(corr.enc)  # 測っていない値は補わない（#2820）
         self.assertEqual(corr.enc_threshold, CORRELATION_ENC_THRESHOLD)
-        self.assertEqual(corr.avg_correlation, 0.0)
+        self.assertIsNone(corr.avg_correlation)
         self.assertEqual(corr.n_symbols, 0)
         self.assertEqual(corr.symbols, [])
         self.assertEqual(corr.reason, _GATE_ERROR_REASON)

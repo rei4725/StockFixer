@@ -15,9 +15,10 @@ class CorrelationGateResult:
     """相関ベースのポートフォリオリスクゲートの評価結果。"""
 
     is_allowed: bool
-    enc: float
+    # 測れなかった朝（DB を読めない・リターンが足りない・評価が落ちた）は None（#2820）
+    enc: Optional[float]
     enc_threshold: float
-    avg_correlation: float
+    avg_correlation: Optional[float]
     n_symbols: int
     symbols: list[str] = field(default_factory=list)
     reason: Optional[str] = None
