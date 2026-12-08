@@ -22,8 +22,9 @@ _JST = ZoneInfo("Asia/Tokyo")
 _SEND = "src.reporting.discord.discord_utils.send_webhook_text"
 _TRAINING = "weekly_model_training"
 _WEEK = "2026-W46"
-_LOST_START = "2026-11-09T16:00:00+00:00"
-_LOST_AT = datetime(2026, 11, 10, 1, 0, tzinfo=_JST)
+# 定時は火曜 11:00 JST（#2845）。本番の W46 の消え方を、今の定時に合わせて置く
+_LOST_START = "2026-11-10T02:00:00+00:00"
+_LOST_AT = datetime(2026, 11, 10, 11, 0, tzinfo=_JST)
 
 
 def _lost_run(index: int, started_at: str = _LOST_START) -> dict:
@@ -70,7 +71,7 @@ def test_lost_run_log_says_it_is_redone_within_the_limit(tmp_path, caplog):
 
 
 def test_redo_lost_again_notifies_once(tmp_path):
-    redo_start = "2026-11-09T20:00:00+00:00"
+    redo_start = "2026-11-10T06:00:00+00:00"
     manager = _manager(tmp_path, [_lost_run(0), _lost_run(1, redo_start)])
     now = _LOST_AT + timedelta(hours=5)
     assert manager.should_recover(_TRAINING, now=now) is False
