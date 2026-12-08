@@ -3,7 +3,7 @@
 3回×3銘柄:
 - us/A: -0.10, 0.05, -0.20 -> 直近は負が1回で、前の回の正で切れる
 - us/B: 0.20, -0.10, -0.30 -> 負が2回続く
-- jp/C: -0.30, error, （最後の回は欠け） -> error で切れて 0
+- jp/C: -0.30, error, （最後の回は欠け） -> error は飛ばして持ち越し、負が1回（#2828）
 """
 
 import math
@@ -14,6 +14,7 @@ import pytest
 from src.reporting.walk_forward_symbol_trend import (
     POSITIVE_COLUMNS,
     SYMBOL_COLUMNS,
+    _losing_streak,
     build_positive_share,
     build_symbol_streaks,
     format_table_csv,
@@ -58,11 +59,40 @@ def test_losing_streak_is_cut_by_positive_run(report_dir):
     assert _row(df, symbol="B")["losing_streak"] == 2
 
 
-def test_error_run_cuts_streak_and_is_counted(report_dir):
+def test_error_run_is_skipped_for_streak_and_is_counted(report_dir):
     c = _row(load_symbol_streaks(report_dir, recent_n=2), symbol="C")
-    assert c["losing_streak"] == 0
+    # 新しい順に error, -0.30。error は数えずに飛ばし、前の負けを数える（#2828）
+    assert c["losing_streak"] == 1
     assert c["n_errors"] == 1
     assert c["n_runs"] == 2
+
+
+_NAN = float("nan")
+
+
+@pytest.mark.parametrize(
+    ("total_returns", "errors", "expected"),
+    [
+        # 新しい順。負け・error・負け -> error を飛ばして 2
+        ([-0.1, _NAN, -0.2], [False, True, False], 2),
+        # error だけ -> 0
+        ([_NAN], [True], 0),
+        ([_NAN, _NAN], [True, True], 0),
+        # 負け・error・正 -> 正で切れて 1
+        ([-0.1, _NAN, 0.3], [False, True, False], 1),
+        # 負け・欠け・負け -> 欠けを飛ばして 2
+        ([-0.1, _NAN, -0.2], [False, False, False], 2),
+        # いちばん新しい回が error でも、前の負けを持ち越す
+        ([_NAN, -0.1, -0.2, 0.0], [True, False, False, False], 2),
+        # 0 の回で切れる
+        ([-0.1, 0.0, -0.2], [False, False, False], 1),
+        # error の行に値が残っていても数えない
+        ([-0.1, -0.5, -0.2], [False, True, False], 2),
+        ([], [], 0),
+    ],
+)
+def test_losing_streak_skips_unmeasured_runs(total_returns, errors, expected):
+    assert _losing_streak(total_returns, errors) == expected
 
 
 def test_missing_run_symbol_uses_own_runs(report_dir):
