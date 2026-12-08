@@ -63,6 +63,7 @@ from src.orchestration.jobs.unavailable_gates import (
     _rule_signals_mostly_unavailable,
     order_market_predictions_mostly_missing,
 )
+from src.orchestration.jobs.weekly_training_guarded import weekly_training_stage_in_daily_run
 from src.orchestration.types import PipelineStage
 from src.utils.logger import get_logger
 
@@ -167,6 +168,10 @@ def run_daily_pipeline():
     # 採点の JSON も 3 の保存の前に業種なしで書き、業種は道の最後で書き足す（#843）
     if not rerun:
         accuracy_report = write_accuracy_json_without_sectors()
+
+    # 火曜は採点の後・予想の前に週の学習を試みる。月曜の予想の採点まで比べに入れ、
+    # 学んだ challenger で今日から5回の影の予想を出す（#2845）。08:10 を過ぎれば学ばない
+    weekly_training_stage_in_daily_run()
 
     # 3. 予測（CRITICAL: 失敗時はパイプライン停止 + Discord通知）
     logger.info("[3/6] 予測開始 (production)")

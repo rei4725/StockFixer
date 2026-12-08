@@ -26,6 +26,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import bool_or_na, number_or_na
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -109,16 +110,6 @@ def load_backtest_promotion_records(results_dir: str) -> list[dict]:
     return records
 
 
-def _number(value: Any) -> Any:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return pd.NA
-    return value
-
-
-def _flag(value: Any) -> Any:
-    return value if isinstance(value, bool) else pd.NA
-
-
 def _votes(evaluation: dict) -> tuple[Any, Any]:
     vote_dates = evaluation.get("vote_dates")
     daily = evaluation.get("daily")
@@ -129,7 +120,7 @@ def _votes(evaluation: dict) -> tuple[Any, Any]:
     for day in daily:
         if not isinstance(day, dict) or day.get("date") not in vote_set:
             continue
-        diff = _number(day.get("diff"))
+        diff = number_or_na(day.get("diff"))
         if diff is not pd.NA and diff > 0:
             wins += 1
     return wins, len(vote_dates)
@@ -154,7 +145,7 @@ def _row(record: dict) -> tuple[dict, dict[str, Any] | None]:
     for key in RUN_COLUMNS:
         value = record.get(key)
         if key in ("force", "dry_run", "swapped", "lock_timeout"):
-            row[key] = _flag(value)
+            row[key] = bool_or_na(value)
         else:
             row[key] = value if isinstance(value, str) else pd.NA
     evaluation = record.get("evaluation")
@@ -167,14 +158,14 @@ def _row(record: dict) -> tuple[dict, dict[str, Any] | None]:
         metrics = evaluation.get(side)
         metrics = metrics if isinstance(metrics, dict) else {}
         for key in METRIC_KEYS:
-            row[f"{side}_{key}"] = _number(metrics.get(key))
+            row[f"{side}_{key}"] = number_or_na(metrics.get(key))
     row.update(_reason_flags(record.get("reason")))
     markets = evaluation.get("markets")
     n_compared: dict[str, Any] = {}
     if isinstance(markets, dict):
         for market, summary in markets.items():
             value = summary.get("n_compared") if isinstance(summary, dict) else None
-            n_compared[str(market)] = _number(value)
+            n_compared[str(market)] = number_or_na(value)
     return row, n_compared
 
 
@@ -190,13 +181,13 @@ def _judged_metrics(record: dict, markets: list[str]) -> dict[str, Any]:
     values: dict[str, Any] = {}
     for key in JUDGED_KEYS:
         for side in SIDES:
-            values[f"{side}_{key}"] = _number(_child(evaluation, side).get(key))
+            values[f"{side}_{key}"] = number_or_na(_child(evaluation, side).get(key))
     by_market = _child(evaluation, "markets")
     for market in markets:
         for side in SIDES:
             metrics = _child(_child(by_market, market), side)
             for key in MARKET_METRIC_KEYS:
-                values[f"{market}_{side}_{key}"] = _number(metrics.get(key))
+                values[f"{market}_{side}_{key}"] = number_or_na(metrics.get(key))
     return values
 
 

@@ -380,8 +380,8 @@ def test_rule_evaluation_recovers_after_a_lost_run_without_the_gap(tmp_path):
 
 
 TRAINING = "weekly_model_training"
-# 2026-11-03 は火曜（ISO 週 2026-W45）。定時は 01:00
-TUESDAY_RUN = datetime(2026, 11, 3, 1, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+# 2026-11-03 は火曜（ISO 週 2026-W45）。定時は 11:00（#2845）
+TUESDAY_RUN = datetime(2026, 11, 3, 11, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
 # 定時の 15 分の遅れより後に終わった回で、間の判定だけを見る（#1682）
 TRAINING_FAILED = TUESDAY_RUN + timedelta(minutes=20)
 

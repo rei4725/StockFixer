@@ -25,6 +25,7 @@ from typing import Any, Optional, Protocol
 
 import pandas as pd
 
+from src.trading.types import CorrelationGateResult, TradingGateStatus
 from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import now_jst
@@ -90,6 +91,34 @@ def held_without_prediction(predictions: pd.DataFrame, held_symbols: Collection[
             missing,
         )
     return missing
+
+
+def note_gate_values(
+    stats: OrderExecutionStats,
+    gate_status: TradingGateStatus,
+    corr_gate: CorrelationGateResult,
+    predictions: pd.DataFrame,
+    held_symbols: Collection[str],
+) -> None:
+    """ゲートの値を記録のために stats に写す（#2859 で runner から移した）。判定には使わない。"""
+    stats.update(
+        {
+            "daily_loss": gate_status.daily_loss,
+            "daily_loss_limit": gate_status.daily_loss_limit,
+            "n_held_symbols": len(held_symbols),
+            "held_symbols_list": sorted(held_symbols),
+            "held_without_prediction_symbols": held_without_prediction(predictions, held_symbols),
+            "correlation_blocked": not corr_gate.is_allowed,
+            "enc": corr_gate.enc,
+            "avg_correlation": corr_gate.avg_correlation,
+            "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）
+            # 記録に写すだけ（#2594）。評価しなかった朝は None（#2835）
+            "correlation_symbols": (
+                list(corr_gate.symbols) if corr_gate.symbols is not None else None
+            ),
+            "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
+        }
+    )
 
 
 def save_order_gate_record(
@@ -178,7 +207,8 @@ class RuleGateRecord:
     zero_qty_scaled は縮小（confidence・dd・vix）で単元を割ったもの。理由が分からないものは zero_qty。
     zero_qty_symbols は株数0で飛ばした新規買いの銘柄ごとの行（symbol・reason は skip_reasons の鍵・
     price・lot_cost は price×lot・sized_qty は calc_position_size の株数・budget は
-    initial_budget_per_trade）で、記録の zero_qty_count はその数（#1997）。
+    initial_budget_per_trade）で、記録の zero_qty_count はその数（#1997）。株数の計算に入らなかった
+    日（新規買いを止めた・保有を読めない・判定の手順が落ちた）は両方 None で書く（#2858）。
     stopped_buy_symbols は株数を決める前に止めた新規買いの銘柄ごとの行（symbol・reason は
     skip_reasons の鍵）で、記録の stopped_buy_count はその数（#2829）。株数0の分は入れない。
     """
@@ -207,7 +237,8 @@ class RuleGateRecord:
     sell_orders: int = 0
     skipped: int = 0
     errors: int = 0
-    zero_qty_symbols: list[dict[str, Any]] = field(default_factory=list)
+    # 株数の計算に入らなかった日（ゲート・保有を読めない・手順の失敗）は None（#2858）
+    zero_qty_symbols: Optional[list[dict[str, Any]]] = None
     # errors に数えた注文の銘柄（#2514）。行は symbol・side・kind（rejected か exception）
     failed_symbols: list[dict[str, Optional[str]]] = field(default_factory=list)
     # 株数を決める前に止めた新規買いの銘柄（#2829）。行は symbol・reason（skip_reasons の鍵）
@@ -225,6 +256,8 @@ class RuleGateRecord:
         self, symbol: str, reason: str, *, price: float, lot: int, sized_qty: int, budget: float
     ) -> None:
         """株数0で飛ばした新規買いを1行足す（#1997）。判定と数には使わない。"""
+        if self.zero_qty_symbols is None:
+            self.zero_qty_symbols = []
         self.zero_qty_symbols.append(
             {
                 "symbol": symbol,
@@ -269,7 +302,8 @@ def save_rule_gate_record(
         day = now.date().isoformat()
         dest = Path(get_results_dir()) / "orders" / "rule" / f"{day}.json"
         payload: dict[str, Any] = {"date": day, "written_at": now.isoformat(), **asdict(record)}
-        payload["zero_qty_count"] = len(record.zero_qty_symbols)
+        zero_qty = record.zero_qty_symbols
+        payload["zero_qty_count"] = None if zero_qty is None else len(zero_qty)
         payload["failed_count"] = len(record.failed_symbols)
         payload["stopped_buy_count"] = len(record.stopped_buy_symbols)
         rows = [

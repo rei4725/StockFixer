@@ -8,6 +8,9 @@ budget）を書く（#1997）。ここでは読むだけで、日・銘柄ごと
 - 読むのは results/orders/rule/*.json だけ
 - 鍵の無い古い記録は飛ばす（行を作らない。鍵のある日数 recorded_days にも数えない）
 - 鍵が空のリストの記録は、その日に株数0で落ちた銘柄が無かった日として recorded_days に数える
+- 株数の計算に入らなかった日は数えない。新しい記録は鍵が null（#2858）。鍵が [] の古い記録は、
+  allow_new_buys・risk_gate_allowed・correlation_gate_allowed のどれかが false か、
+  new_buy_step_error が null でないものを飛ばす
 - 辞書でない行・symbol の無い行は飛ばす。数でない値（null・文字・真偽）は null にする
 - 読めないファイル・形の違う JSON は警告を出して飛ばす（order_sector_cap_trend.py の読み方にそろえる）
 """
@@ -22,6 +25,12 @@ from src.reporting.markdown_table import format_markdown_table, null_str_cell
 from src.reporting.order_gate_trend import read_order_records
 
 ZERO_QTY_KEY = "zero_qty_symbols"
+# どれかが false なら株数の計算に入らなかった日（#2858）
+_GATE_FLAG_KEYS: tuple[str, ...] = (
+    "allow_new_buys",
+    "risk_gate_allowed",
+    "correlation_gate_allowed",
+)
 DAILY_COLUMNS: tuple[str, ...] = (
     "date",
     "symbol",
@@ -89,12 +98,22 @@ def _to_row(item: Any) -> ZeroQtyRow | None:
     )
 
 
+def _sizing_skipped(record: dict) -> bool:
+    """株数の計算に入らなかった日の古い記録か（門が false か手順の失敗。#2858）。"""
+    if record.get("new_buy_step_error") is not None:
+        return True
+    return any(record.get(key) is False for key in _GATE_FLAG_KEYS)
+
+
 def to_zero_qty_days(records: list[dict]) -> list[ZeroQtyDay]:
-    """記録のうち zero_qty_symbols がリストのものだけを日の順に返す（鍵の無い記録は飛ばす）。"""
+    """記録のうち zero_qty_symbols がリストのものだけを日の順に返す（鍵の無い記録は飛ばす）。
+
+    鍵が [] でも、株数の計算に入らなかった日の古い記録は飛ばす（#2858）。
+    """
     days: list[ZeroQtyDay] = []
     for record in records:
         items = record.get(ZERO_QTY_KEY)
-        if not isinstance(items, list):
+        if not isinstance(items, list) or _sizing_skipped(record):
             continue
         rows = tuple(row for row in (_to_row(item) for item in items) if row is not None)
         days.append(ZeroQtyDay(date=str(record.get("date", "")), rows=rows))

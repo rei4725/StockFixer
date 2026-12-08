@@ -13,14 +13,11 @@ DuckDB の最新予測結果を読み込み、RiskManager のゲートチェッ�
     6. paper_orders への predicted_at/signal_price/horizon 等の補完・paper_real_diff 記録
 """
 
-import uuid
-
 from config.settings import (
     CORRELATION_ENC_THRESHOLD,
     CORRELATION_WINDOW_DAYS,
     ENABLE_SHORT_SIDE,
     MAX_POSITIONS,
-    MIN_CHANGE_RATIO,
 )
 from src.domain.ports import (
     AlertLevel,
@@ -31,7 +28,6 @@ from src.domain.ports import (
     TradeDiffSink,
 )
 from src.domain.trading_rules import get_lot_size
-from src.domain.types import OrderRunSummary
 from src.trading.brokers.base import BrokerBase, BrokerError, OrderSide
 from src.trading.correlation_risk import evaluate_correlation_gate
 from src.trading.position_valuation import (
@@ -46,7 +42,7 @@ from src.utils.logger import get_logger
 from .entry_gates import _block_entries, _evaluate_entry_gate, _stopped_buy_key
 from .entry_sizing import _sized_entry_qty, _skip_small_change
 from .freshness import _block_new_if_stale, _note_no_predictions
-from .gate_record import finish_order_run, held_without_prediction
+from .gate_record import finish_order_run, note_gate_values
 from .params import (
     _SPLIT_LOW_CONFIDENCE,
     _attach_dynamic_thresholds,
@@ -55,7 +51,12 @@ from .params import (
     _choose_order_params,
 )
 from .pending import _load_pending_exits, _log_pending_skips
-from .recording import _record_order, _recorder, _sync_live_execution_diffs
+from .recording import (
+    _record_order,
+    _recorder,
+    _sync_live_execution_diffs,
+    save_order_run_summary,
+)
 from .rejected import note_if_rejected
 from .selection import (
     _cap_per_run,
@@ -162,24 +163,7 @@ def run_order_steps(
         predictions["effective_buy_threshold"].min() * 100,
         predictions["effective_buy_threshold"].max() * 100,
     )
-    stats.update(
-        {
-            "daily_loss": gate_status.daily_loss,
-            "daily_loss_limit": gate_status.daily_loss_limit,
-            "n_held_symbols": len(held_symbols),
-            "held_symbols_list": sorted(held_symbols),
-            "held_without_prediction_symbols": held_without_prediction(predictions, held_symbols),
-            "correlation_blocked": not corr_gate.is_allowed,
-            "enc": corr_gate.enc,
-            "avg_correlation": corr_gate.avg_correlation,
-            "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）
-            # 記録に写すだけ（#2594）。評価しなかった朝は None（#2835）
-            "correlation_symbols": (
-                list(corr_gate.symbols) if corr_gate.symbols is not None else None
-            ),
-            "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
-        }
-    )
+    note_gate_values(stats, gate_status, corr_gate, predictions, held_symbols)
 
     # --- SL/TP チェック: 含み損益が閾値を超えたポジションを強制クローズ ---
     sl_tp_error: Exception | None = None  # 落ちても予想の売りまで出し、新規の前に投げ直す（#1731）
@@ -548,22 +532,5 @@ def run_order_steps(
     )
     if mode == "live":
         _sync_live_execution_diffs(broker, trade_diff_sink)
-    # 発注サマリーを保存（R-214）
-    try:
-        order_run_sink.save(
-            OrderRunSummary(
-                run_id=str(uuid.uuid4())[:12],
-                market=market,
-                mode=mode,
-                buy_orders=stats["buy_orders"],
-                sell_orders=stats["sell_orders"],
-                short_orders=stats["short_orders"],
-                skipped=stats["skipped"],
-                skipped_min_change=stats["skipped_min_change"],
-                total_turnover=stats["total_turnover"],
-                min_change_ratio=MIN_CHANGE_RATIO,
-            )
-        )
-    except Exception:
-        logger.error("[exec] order_run_summary 保存失敗", exc_info=True)
+    save_order_run_summary(order_run_sink, stats, market=market, mode=mode)  # R-214
     return finish_order_run(stats, market=market, mode=mode, entry_error=entry_error)
