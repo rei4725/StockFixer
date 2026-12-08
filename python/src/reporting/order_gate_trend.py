@@ -38,7 +38,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import read_json_reports
+from src.reporting.json_reports import read_json_reports, text_or_na
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
 from src.utils.logger import get_logger
 
@@ -166,10 +166,6 @@ def _number(value: Any) -> Any:
     return float(value)
 
 
-def _text(value: Any) -> Any:
-    return value if isinstance(value, str) else pd.NA
-
-
 def _symbols(value: Any) -> Any:
     if not isinstance(value, list):
         return pd.NA
@@ -213,7 +209,7 @@ def _gate_row(record: dict) -> dict:
     for key in GATE_FLAG_COLUMNS:
         row[key] = _flag(record, key)
     reason_key = _REASON_CODE_KEYS.get(record["route"])
-    row[REASON_CODE_COLUMN] = pd.NA if reason_key is None else _text(record.get(reason_key))
+    row[REASON_CODE_COLUMN] = pd.NA if reason_key is None else text_or_na(record.get(reason_key))
     row[STALE_COLUMN] = _has_error(record, STALE_COLUMN)
     return row
 
