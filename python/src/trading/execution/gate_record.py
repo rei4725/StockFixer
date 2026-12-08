@@ -102,8 +102,8 @@ def save_order_gate_record(
 ) -> Optional[str]:
     """stats のゲートの判定を書き、ファイルのパスを返す。書けなければ None を返す。
 
-    token_error が入った朝は SL/TP も評価していないので、SL/TP の評価できない数の 0 は
-    「全部評価できた」の意味にならない（#1533）。
+    token_error が入った朝は SL/TP も評価していないので、SL/TP の評価できない一覧と数は
+    null になる（#1533・#2846）。
     """
     try:
         now = now_jst()
@@ -132,10 +132,13 @@ def save_order_gate_record(
         zero_qty = [dict(row) for row in stats.get("zero_qty_symbols") or []]
         payload["zero_qty_symbols"] = zero_qty
         payload["zero_qty_count"] = len(zero_qty)
-        # SL/TP を評価できずに飛ばした保有（#1516）。判定はせず stats を写すだけ
-        unevaluable = list(stats.get("sl_tp_unevaluable_symbols") or [])
-        payload["sl_tp_unevaluable_symbols"] = unevaluable
-        payload["sl_tp_unevaluable_count"] = len(unevaluable)
+        # SL/TP を評価できずに飛ばした保有（#1516）。判定はせず stats を写すだけ。
+        # 走査に入らなかった朝は null にし、全部評価できた朝の [] と 0 と分ける（#2846）
+        unevaluable = stats.get("sl_tp_unevaluable_symbols")
+        payload["sl_tp_unevaluable_symbols"] = (
+            list(unevaluable) if unevaluable is not None else None
+        )
+        payload["sl_tp_unevaluable_count"] = None if unevaluable is None else len(unevaluable)
         # 断られた SL/TP の決済と予想の注文の銘柄（#2514）。stats を写すだけ
         sl_tp_rejected = list(stats.get("sl_tp_rejected_symbols") or [])
         payload["sl_tp_rejected_symbols"] = sl_tp_rejected
