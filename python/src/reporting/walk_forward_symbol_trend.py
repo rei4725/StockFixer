@@ -5,7 +5,8 @@ walk_forward_trend は回と市場ごとの平均と中央値だけを出し、�
 
 1. 銘柄ごと（market, symbol）の表
    - losing_streak: その銘柄が載った回を新しい順にたどり、total_return が負の回が何回続いているか。
-     正か 0 の回で切れる。error の回・total_return が欠けた回も、負と確かめられないので切れる
+     正か 0 の回で切れる。error の回・total_return が欠けた回は、負とも正とも測れていないので、
+     数えに足さずに飛ばし、古い回へ数えを持ち越す（#2828）
    - 銘柄が載っていない回（欠けた回）は飛ばし、その銘柄が載った回だけを並べる。
      last_run で、その銘柄が最後に載った回を見る
    - recent_total_return_mean / recent_sharpe_ratio_mean: その銘柄が載った直近 N 回の平均
@@ -89,10 +90,16 @@ def _long_table(runs: list[tuple[str, pd.DataFrame]]) -> pd.DataFrame:
 
 
 def _losing_streak(total_returns: list[float], errors: list[bool]) -> int:
-    """新しい順の値をたどり、負が続いた数を返す（正・0・error・欠けで切れる）。"""
+    """新しい順の値をたどり、負が続いた数を返す（正・0 で切れる）。
+
+    error の回と total_return が欠けた回は、負とも正とも測れていないので、
+    数えに足さずに飛ばし、古い回へ数えを持ち越す（#2828）。
+    """
     streak = 0
     for value, is_error in zip(total_returns, errors):
-        if is_error or value != value or value >= 0:
+        if is_error or value != value:
+            continue
+        if value >= 0:
             break
         streak += 1
     return streak

@@ -83,9 +83,9 @@ def trade_pnl_consecutive_losses(
 
 def source_unavailable_status(
     reason_code: str,
-    daily_loss: float,
+    daily_loss: Optional[float],
     daily_loss_limit: Optional[float],
-    consecutive: int,
+    consecutive: Optional[int],
     n_positions: int,
 ) -> TradingGateStatus:
     """数える元が無い・読めないときの不合格のゲート（新規の買いを止める）"""
