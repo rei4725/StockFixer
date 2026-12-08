@@ -142,7 +142,9 @@ class TestTradingGateStatus(unittest.TestCase):
 
         self.assertTrue(status.is_allowed)
         self.assertFalse(status.stop_active)
-        self.assertEqual(status.daily_loss, 0.0)
+        # 数えていない日次損失・連続損失は 0 で補わず None（#2825）
+        self.assertIsNone(status.daily_loss)
+        self.assertIsNone(status.consecutive_losses)
         self.assertIsNone(status.daily_loss_limit)
         self.assertEqual(status.position_count, 0)
 

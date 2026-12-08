@@ -5,7 +5,6 @@
 """
 
 import glob
-import json
 import logging
 import os
 import warnings
@@ -32,7 +31,6 @@ from src.utils.data_path_utils import get_models_dir
 from src.utils.db import get_active_symbols
 from src.utils.df_to_string import df_to_pretty_string
 from src.utils.logger import get_logger
-from src.utils.optimal_params_loader import hold_read_lock, optimal_params_read_path
 from src.utils.run_context import new_run_context
 
 # yfinanceの警告を抑制
@@ -44,41 +42,6 @@ logger = get_logger(__name__)
 MAX_WORKERS = MAX_PREDICTION_WORKERS
 # 精度チェックで「まだデータなし」の行をログに出す件数の上限
 _NO_FUTURE_SAMPLE_LIMIT = 5
-
-
-def get_optimal_params(market: str, symbol: str) -> dict:
-    """
-    保存された最適パラメータをJSONから読み込む。
-
-    Args:
-        market: マーケット識別子
-        symbol: 銘柄シンボル
-
-    Returns:
-        最適パラメータ辞書、見つからない場合は空辞書
-    """
-    # 発注の読む側と同じ置き場（週の最適化の結果があればそれ、無ければ初めの値）（#1081）
-    json_path = optimal_params_read_path()
-
-    try:
-        # 週の最適化の置き換えの一瞬を読まないよう、書き手と同じロックの内で開く（#2007）
-        with hold_read_lock(json_path):
-            if not json_path.exists():
-                return {}
-            with open(json_path, "r", encoding="utf-8") as f:
-                all_params = json.load(f)
-        key = f"{market}_{symbol}"
-        params = all_params.get(key, {})
-        if params:
-            logger.debug(
-                f"[{market}_{symbol}] 最適パラメータを読み込みました: "
-                f"閉値={params.get('threshold')}, "
-                f"SharpeRatio={params.get('metrics', {}).get('sharpe_ratio')}"
-            )
-        return params
-    except Exception as e:
-        logger.error(f"[{market}_{symbol}] 最適パラメータ読み込みエラー: {e}", exc_info=True)
-        return {}
 
 
 def find_model_files(model_root=None, model_name="StockXGBoostModel.joblib"):
