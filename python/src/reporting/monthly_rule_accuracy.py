@@ -9,12 +9,9 @@ n が1以上のルール×向きを1行ずつ書く。読むのは reporting/rul
 
 from __future__ import annotations
 
-import math
-from typing import Any, Optional
-
 import pandas as pd
 
-from src.reporting.monthly_format import _pct, _pt
+from src.reporting.monthly_format import _pct, _pt, _value
 from src.reporting.rule_accuracy_trend import (
     OVERALL_RULE,
     build_rule_accuracy_summary_trend,
@@ -28,13 +25,6 @@ _WINDOW = "28d"
 _HORIZON = "5"
 _NO_DATA = "ルールの採点データなし"
 _HEADER = "| ルール | 向き | n | 的中率 | 基準 | 差 | 平均の損益 |"
-
-
-def _value(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
 
 
 def _rows(df: pd.DataFrame) -> list[str]:

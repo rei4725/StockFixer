@@ -20,7 +20,7 @@ import pandas as pd
 
 from src.reporting.accuracy_skip_trend import tail_days as _tail_days
 from src.reporting.drift_check_trend import format_drift_check_csv
-from src.reporting.json_reports import read_named_json_files
+from src.reporting.json_reports import exact_int_or_none, read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -47,12 +47,6 @@ def read_horizon_exit_files(record_dir: str) -> list[tuple[str, dict]]:
     return records
 
 
-def _count(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
-
-
 def _length(value: Any) -> int | None:
     return len(value) if isinstance(value, list) else None
 
@@ -76,7 +70,7 @@ def _row(stem: str, data: dict) -> dict[str, Any]:
         "targets_short": _length(targets.get("short")),
     }
     for key in COUNT_KEYS:
-        row[key] = _count(counts.get(key))
+        row[key] = exact_int_or_none(counts.get(key))
     for key, column in zip(_SYMBOL_KEYS, SYMBOL_COLUMNS):
         row[column] = _joined(data.get(key))
     return row

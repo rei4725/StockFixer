@@ -17,6 +17,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.reporting.json_reports import float_or_none
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
 from src.reporting.order_gate_trend import read_order_records
 
@@ -62,14 +63,8 @@ class ZeroQtyDay:
     rows: tuple[ZeroQtyRow, ...]
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
-
-
 def _int(value: Any) -> int | None:
-    number = _number(value)
+    number = float_or_none(value)
     return None if number is None else int(number)
 
 
@@ -87,9 +82,9 @@ def _to_row(item: Any) -> ZeroQtyRow | None:
     return ZeroQtyRow(
         symbol=str(symbol),
         reason="" if reason is None else str(reason),
-        price=_number(item.get("price")),
-        lot_cost=_number(item.get("lot_cost")),
-        budget=_number(item.get("budget")),
+        price=float_or_none(item.get("price")),
+        lot_cost=float_or_none(item.get("lot_cost")),
+        budget=float_or_none(item.get("budget")),
         sized_qty=_int(item.get("sized_qty")),
     )
 
