@@ -175,6 +175,8 @@ class RuleGateRecord:
     zero_qty_symbols は株数0で飛ばした新規買いの銘柄ごとの行（symbol・reason は skip_reasons の鍵・
     price・lot_cost は price×lot・sized_qty は calc_position_size の株数・budget は
     initial_budget_per_trade）で、記録の zero_qty_count はその数（#1997）。
+    stopped_buy_symbols は株数を決める前に止めた新規買いの銘柄ごとの行（symbol・reason は
+    skip_reasons の鍵）で、記録の stopped_buy_count はその数（#2829）。株数0の分は入れない。
     """
 
     market: str
@@ -204,6 +206,12 @@ class RuleGateRecord:
     zero_qty_symbols: list[dict[str, Any]] = field(default_factory=list)
     # errors に数えた注文の銘柄（#2514）。行は symbol・side・kind（rejected か exception）
     failed_symbols: list[dict[str, Optional[str]]] = field(default_factory=list)
+    # 株数を決める前に止めた新規買いの銘柄（#2829）。行は symbol・reason（skip_reasons の鍵）
+    stopped_buy_symbols: list[dict[str, str]] = field(default_factory=list)
+
+    def add_stopped_buy(self, symbol: str, reason: str) -> None:
+        """株数を決める前に止めた新規買いを1行足す（#2829）。判定と数には使わない。"""
+        self.stopped_buy_symbols.append({"symbol": symbol, "reason": reason})
 
     def add_failed(self, symbol: str, side: Optional[str], kind: str) -> None:
         """errors に数えた注文を1行足す（#2514）。判定と数には使わない。"""
@@ -259,6 +267,7 @@ def save_rule_gate_record(
         payload: dict[str, Any] = {"date": day, "written_at": now.isoformat(), **asdict(record)}
         payload["zero_qty_count"] = len(record.zero_qty_symbols)
         payload["failed_count"] = len(record.failed_symbols)
+        payload["stopped_buy_count"] = len(record.stopped_buy_symbols)
         rows = [
             {"symbol": u.symbol, "rule": u.rule, "reason": u.reason} for u in unavailable_symbols
         ]
