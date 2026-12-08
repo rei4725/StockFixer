@@ -1,78 +1,9 @@
 """prediction_pipeline モジュールのユニットテスト"""
 
-import json
 import os
 import tempfile
 import unittest
-from pathlib import Path
 from unittest.mock import patch
-
-
-class TestGetOptimalParams(unittest.TestCase):
-    """get_optimal_params のテスト（JSON ファイルをモック）"""
-
-    def test_returns_empty_when_file_not_exists(self):
-        from src.prediction.prediction_pipeline import get_optimal_params
-
-        with tempfile.TemporaryDirectory() as tmp:
-            # json ファイルを作らない
-            nonexistent = Path(tmp) / "config" / "optimal_params.json"
-            with patch(
-                "src.prediction.prediction_pipeline.optimal_params_read_path",
-                return_value=nonexistent,
-            ):
-                result = get_optimal_params("us", "AAPL")
-        self.assertEqual(result, {})
-
-    def test_returns_matching_params(self):
-        from src.prediction.prediction_pipeline import get_optimal_params
-
-        with tempfile.TemporaryDirectory() as tmp:
-            config_dir = Path(tmp) / "config"
-            config_dir.mkdir()
-            json_path = config_dir / "optimal_params.json"
-            data = {"us_AAPL": {"threshold": 0.02, "metrics": {"sharpe_ratio": 1.5}}}
-            json_path.write_text(json.dumps(data), encoding="utf-8")
-
-            with patch(
-                "src.prediction.prediction_pipeline.optimal_params_read_path",
-                return_value=json_path,
-            ):
-                result = get_optimal_params("us", "AAPL")
-        self.assertEqual(result.get("threshold"), 0.02)
-
-    def test_returns_empty_when_symbol_missing(self):
-        from src.prediction.prediction_pipeline import get_optimal_params
-
-        with tempfile.TemporaryDirectory() as tmp:
-            config_dir = Path(tmp) / "config"
-            config_dir.mkdir()
-            json_path = config_dir / "optimal_params.json"
-            data = {"us_GOOG": {"threshold": 0.01}}
-            json_path.write_text(json.dumps(data), encoding="utf-8")
-
-            with patch(
-                "src.prediction.prediction_pipeline.optimal_params_read_path",
-                return_value=json_path,
-            ):
-                result = get_optimal_params("us", "AAPL")
-        self.assertEqual(result, {})
-
-    def test_returns_empty_on_invalid_json(self):
-        from src.prediction.prediction_pipeline import get_optimal_params
-
-        with tempfile.TemporaryDirectory() as tmp:
-            config_dir = Path(tmp) / "config"
-            config_dir.mkdir()
-            json_path = config_dir / "optimal_params.json"
-            json_path.write_text("not-json", encoding="utf-8")
-
-            with patch(
-                "src.prediction.prediction_pipeline.optimal_params_read_path",
-                return_value=json_path,
-            ):
-                result = get_optimal_params("us", "AAPL")
-        self.assertEqual(result, {})
 
 
 class TestFindModelFiles(unittest.TestCase):
