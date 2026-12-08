@@ -35,6 +35,10 @@ def run_daily_backup() -> None:
     except Exception as e:
         logger.error("バックアップ通知失敗: %s", e, exc_info=True)
 
+    from src.orchestration.jobs import backup_record
+
+    backup_record.write_backup_record(result)
+
     if result["error"]:
         raise RuntimeError(f"バックアップ失敗: {result['error']}")
 
