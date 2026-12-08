@@ -18,7 +18,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv
-from src.reporting.json_reports import read_named_json_files
+from src.reporting.json_reports import exact_int_or_none, read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -47,12 +47,6 @@ def read_accuracy_skip_files(record_dir: str) -> list[tuple[str, str, dict]]:
         records.append((stem[:10], stem[11:], data))
     records.sort(key=lambda r: (r[0], r[1]))
     return records
-
-
-def _count(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
 
 
 def _skipped(data: dict) -> dict[str, Any]:
@@ -89,10 +83,10 @@ def build_accuracy_skip_trend(records: list[tuple[str, str, dict]]) -> pd.DataFr
     for date, model_name, data in ordered:
         row: dict[str, Any] = {"date": date, "model_name": model_name}
         for column in _COUNT_COLUMNS:
-            row[column] = _count(data.get(column))
+            row[column] = exact_int_or_none(data.get(column))
         skipped = _skipped(data)
         for reason, column in zip(reasons, reason_columns):
-            row[column] = _count(skipped.get(reason))
+            row[column] = exact_int_or_none(skipped.get(reason))
         if has_no_future:
             row[NO_FUTURE_COLUMNS[0]], row[NO_FUTURE_COLUMNS[1]] = _no_future(data)
         rows.append(row)
