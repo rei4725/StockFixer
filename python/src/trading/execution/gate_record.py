@@ -155,12 +155,16 @@ def save_order_gate_record(
         payload["correlation_symbols"] = list(corr_symbols) if corr_symbols is not None else None
         # skipped の理由ごとの数（#1765）。鍵は 16:30 の RuleGateRecord とそろえる
         payload["skip_reasons"] = dict(stats.get("skip_reasons") or {})
-        # 業種の上限で落とした候補の業種ごとの数（#1908）。和は skip_reasons の sector_cap
-        payload["sector_cap_by_sector"] = dict(stats.get("sector_cap_by_sector") or {})
-        # 株数0で飛ばした新規の候補（#2610。行の形は 16:30 の #1997 に side を足したもの）
-        zero_qty = [dict(row) for row in stats.get("zero_qty_symbols") or []]
+        # 業種の上限で落とした候補の業種ごとの数（#1908）。和は skip_reasons の sector_cap。
+        # 業種の上限を当てなかった朝は null にし、当てて0件だった朝の {} と分ける（#2870）
+        by_sector = stats.get("sector_cap_by_sector")
+        payload["sector_cap_by_sector"] = dict(by_sector) if by_sector is not None else None
+        # 株数0で飛ばした新規の候補（#2610。行の形は 16:30 の #1997 に side を足したもの）。
+        # 新規の候補の走査に入らなかった朝は一覧と数を null にする（#2870。16:30 の #2858 と同じ形）
+        zero_rows = stats.get("zero_qty_symbols")
+        zero_qty = [dict(row) for row in zero_rows] if zero_rows is not None else None
         payload["zero_qty_symbols"] = zero_qty
-        payload["zero_qty_count"] = len(zero_qty)
+        payload["zero_qty_count"] = None if zero_qty is None else len(zero_qty)
         # SL/TP を評価できずに飛ばした保有（#1516）。判定はせず stats を写すだけ。
         # 走査に入らなかった朝は null にし、全部評価できた朝の [] と 0 と分ける（#2846）
         unevaluable = stats.get("sl_tp_unevaluable_symbols")

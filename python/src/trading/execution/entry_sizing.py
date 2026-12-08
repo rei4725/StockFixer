@@ -8,7 +8,7 @@ from src.trading.risk_manager import RiskManager
 from src.utils.logger import get_logger
 
 from .params import _apply_split_qty, _resolve_kelly_params
-from .stats import OrderExecutionStats, count_skip, note_zero_qty
+from .stats import OrderExecutionStats, count_skip, note_zero_qty, start_zero_qty
 
 # 発注の手順の一部なので、ログは前と同じ runner の名前で出す（テストと本番のログの name を変えない）
 logger = get_logger("src.trading.execution.runner")
@@ -47,7 +47,9 @@ def _sized_entry_qty(
 
     words は (0 株のときの語, 分けたときの語)。買いは ("スキップ", "発注")。
     side は記録の zero_qty_symbols に写す向き（buy か short、#2610）。
+    株数の計算に入ったので、zero_qty_symbols が None なら [] で始める（#2870）。
     """
+    start_zero_qty(stats)
     kelly_win_rate, kelly_avg_win, kelly_avg_loss = _resolve_kelly_params(
         str(row["market"]), symbol
     )

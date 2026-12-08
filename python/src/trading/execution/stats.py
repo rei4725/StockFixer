@@ -24,9 +24,11 @@ class OrderExecutionStats(TypedDict):
     skipped_min_change: int
     skip_reasons: dict[str, int]  # skipped の理由ごとの数。和は skipped と一致する（#1765）
     # 業種の上限で落とした新規買いの候補の業種ごとの数。和は skip_reasons の sector_cap（#1908）
-    sector_cap_by_sector: dict[str, int]
+    # 業種の上限を当てなかった朝は None（#2870）
+    sector_cap_by_sector: dict[str, int] | None
     # 株数0で飛ばした新規の候補。行は symbol・side（buy か short）・reason・price・lot_cost（#2610）
-    zero_qty_symbols: list[dict[str, Any]]
+    # 新規の候補の走査に入らなかった朝は None（#2870）
+    zero_qty_symbols: list[dict[str, Any]] | None
     errors: int
     trading_stopped: bool
     stop_reason: str | None
@@ -71,8 +73,8 @@ def _new_stats() -> OrderExecutionStats:
         "skipped": 0,
         "skipped_min_change": 0,
         "skip_reasons": {},
-        "sector_cap_by_sector": {},
-        "zero_qty_symbols": [],
+        "sector_cap_by_sector": None,  # 業種の上限を当てた朝だけ {} から数える（#2870）
+        "zero_qty_symbols": None,  # 新規の候補の走査に入った朝だけ [] から足す（#2870）
         "errors": 0,
         "trading_stopped": False,
         "stop_reason": None,
@@ -156,6 +158,18 @@ def order_failure_count(stats: Mapping[str, Any]) -> int:
     return errors - count_params_gate(stats) - count_params_default_holdings(stats)
 
 
+def start_zero_qty(stats: OrderExecutionStats) -> list[dict[str, Any]]:
+    """株数の計算に入る朝に zero_qty_symbols を [] で始め、その一覧を返す（#2870）。
+
+    入らなかった朝は None のまま残し、記録で null にして、測って0件だった朝と分ける。
+    """
+    rows = stats.get("zero_qty_symbols")
+    if rows is None:
+        rows = []
+        stats["zero_qty_symbols"] = rows
+    return rows
+
+
 def note_zero_qty(
     stats: OrderExecutionStats, symbol: str, side: str, reason: str, price: float, lot: int
 ) -> None:
@@ -163,7 +177,7 @@ def note_zero_qty(
 
     行の形は 16:30 の RuleGateRecord.zero_qty_symbols（#1997）にそろえ、side（buy か short）を足す。
     """
-    stats.setdefault("zero_qty_symbols", []).append(
+    start_zero_qty(stats).append(
         {
             "symbol": str(symbol),
             "side": side,

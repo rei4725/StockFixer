@@ -53,9 +53,12 @@ def _select_buy_signals(
 
     業種の上限で落とした候補は sector_cap、head で落とした候補は max_orders_per_run に数える
     （鍵は 16:30 の RuleGateRecord とそろえる）。業種の上限で落とした候補の業種ごとの数は
-    sector_cap_by_sector に足す（#1908）。
+    sector_cap_by_sector に足す（#1908）。ここに入った朝だけ {} から数える（#2870）。
     """
-    dropped_by_sector = stats.setdefault("sector_cap_by_sector", {})
+    dropped_by_sector = stats.get("sector_cap_by_sector")
+    if dropped_by_sector is None:
+        dropped_by_sector = {}
+        stats["sector_cap_by_sector"] = dropped_by_sector
     limited = _apply_buy_sector_limit(
         candidates,
         held_symbols=held_symbols,

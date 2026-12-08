@@ -68,7 +68,13 @@ from .selection import (
     _select_buy_signals,
 )
 from .sl_tp import _check_sl_tp_exits, _sl_tp_exits_only
-from .stats import OrderExecutionStats, count_skip, note_exception, note_order
+from .stats import (
+    OrderExecutionStats,
+    count_skip,
+    note_exception,
+    note_order,
+    start_zero_qty,
+)
 
 logger = get_logger(__name__)
 
@@ -266,6 +272,7 @@ def run_order_steps(
         & (predictions["multi_horizon_score"] >= predictions["effective_buy_threshold"])
     ]
     if gate_status.is_allowed and corr_gate.is_allowed:
+        start_zero_qty(stats)  # 新規買いの走査に入る朝だけ測る（#2870）
         buy_signals = _select_buy_signals(buy_candidates, held_or_pending, market, stats)
     else:
         logger.warning(
@@ -434,6 +441,8 @@ def run_order_steps(
             & (predictions["multi_horizon_score"] <= predictions["effective_sell_threshold"])
         ].sort_values("multi_horizon_score", kind="stable")
         short_entry_candidates = _cap_per_run(short_entry_candidates, stats, gate_status.is_allowed)
+        if gate_status.is_allowed:
+            start_zero_qty(stats)  # 新規ショートの走査に入る朝だけ測る（#2870）
 
         for _, row in short_entry_candidates.iterrows():
             symbol = row["symbol"]
