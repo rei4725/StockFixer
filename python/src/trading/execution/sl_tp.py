@@ -77,6 +77,11 @@ def _check_sl_tp_exits(
         short_read_error = exc
     exits = [(pos, False) for pos in broker.get_positions()]
     exits += [(pos, True) for pos in short_positions]
+    # 保有の一覧を読めた後に空の一覧を置く。読めずに落ちた朝は None のまま（#2846）
+    unevaluable = stats.get("sl_tp_unevaluable_symbols")
+    if unevaluable is None:
+        unevaluable = []
+        stats["sl_tp_unevaluable_symbols"] = unevaluable
     pending = _load_pending_exits(broker)
     pending_skipped: list[str] = []
     for pos, is_short in exits:
@@ -90,7 +95,7 @@ def _check_sl_tp_exits(
             if is_short and is_failed_short_row(pos):
                 # 返済は出さないが、約定待ちだけの空売りと違い判定できない保有として知らせる（#1601）
                 logger.warning("[exec] %s: 空売りの行の処理が落ち SL/TP を評価できない", symbol)
-                stats.setdefault("sl_tp_unevaluable_symbols", []).append(symbol)
+                unevaluable.append(symbol)
                 continue
             if qty <= 0:
                 continue
@@ -100,7 +105,7 @@ def _check_sl_tp_exits(
                     "[exec] %s: 現在値か買値が取れず SL/TP を評価できない（%d株）", symbol, qty
                 )
                 # 売らずに飛ばすが、完了の知らせで分かるように数と銘柄を残す（#1296）
-                stats.setdefault("sl_tp_unevaluable_symbols", []).append(symbol)
+                unevaluable.append(symbol)
                 continue
 
             risk = _sl_tp_risk(broker, market, symbol, stats)

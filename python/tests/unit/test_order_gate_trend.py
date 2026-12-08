@@ -153,6 +153,24 @@ def test_null_counts_stay_apart_from_zero(orders_dir):
     assert csv_lines[3].split(",")[column] == "null"
 
 
+def test_null_sl_tp_unevaluable_is_missing_not_zero(tmp_path):
+    """SL/TP を走査しなかった朝の null は欠けにし、全部評価できた朝の 0 と分ける（#2846）"""
+    _write(tmp_path / "2026-11-12.json", _morning("2026-11-12"))
+    _write(
+        tmp_path / "2026-11-13.json",
+        _morning(
+            "2026-11-13",
+            token_error="BrokerError('x')",
+            sl_tp_unevaluable_symbols=None,
+            sl_tp_unevaluable_count=None,
+        ),
+    )
+    df = load_order_gate_trend(str(tmp_path))
+    assert _at(df, "2026-11-12", ROUTE_MORNING)["sl_tp_unevaluable_count"] == 0
+    assert pd.isna(_at(df, "2026-11-13", ROUTE_MORNING)["sl_tp_unevaluable_count"])
+    assert "null" in format_order_gate_markdown(df)
+
+
 def test_flags_and_error_presence(orders_dir):
     df = load_order_gate_trend(str(orders_dir))
     morning12 = _at(df, "2026-11-12", ROUTE_MORNING)
