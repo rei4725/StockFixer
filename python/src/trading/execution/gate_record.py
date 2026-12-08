@@ -25,6 +25,7 @@ from typing import Any, Optional, Protocol
 
 import pandas as pd
 
+from src.trading.types import CorrelationGateResult, TradingGateStatus
 from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import now_jst
@@ -90,6 +91,34 @@ def held_without_prediction(predictions: pd.DataFrame, held_symbols: Collection[
             missing,
         )
     return missing
+
+
+def note_gate_values(
+    stats: OrderExecutionStats,
+    gate_status: TradingGateStatus,
+    corr_gate: CorrelationGateResult,
+    predictions: pd.DataFrame,
+    held_symbols: Collection[str],
+) -> None:
+    """ゲートの値を記録のために stats に写す（#2859 で runner から移した）。判定には使わない。"""
+    stats.update(
+        {
+            "daily_loss": gate_status.daily_loss,
+            "daily_loss_limit": gate_status.daily_loss_limit,
+            "n_held_symbols": len(held_symbols),
+            "held_symbols_list": sorted(held_symbols),
+            "held_without_prediction_symbols": held_without_prediction(predictions, held_symbols),
+            "correlation_blocked": not corr_gate.is_allowed,
+            "enc": corr_gate.enc,
+            "avg_correlation": corr_gate.avg_correlation,
+            "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）
+            # 記録に写すだけ（#2594）。評価しなかった朝は None（#2835）
+            "correlation_symbols": (
+                list(corr_gate.symbols) if corr_gate.symbols is not None else None
+            ),
+            "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
+        }
+    )
 
 
 def save_order_gate_record(
