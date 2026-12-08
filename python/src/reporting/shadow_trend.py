@@ -27,6 +27,7 @@ from src.reporting.json_reports import (
     read_json_reports,
     text_or_none,
 )
+from src.reporting.markdown_table import format_markdown_table
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -205,13 +206,4 @@ def _cell(value: Any) -> str:
 
 def format_shadow_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df, _cell)

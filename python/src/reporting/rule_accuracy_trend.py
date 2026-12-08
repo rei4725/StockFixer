@@ -21,6 +21,7 @@ from typing import Any, Callable
 import pandas as pd
 
 from src.reporting.json_reports import finite_number
+from src.reporting.markdown_table import format_markdown_table
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -189,13 +190,4 @@ def _cell(value: Any) -> str:
 
 def format_rule_trend_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。null は空で出す。"""
-    if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(v) for v in values) + " |")
-    return "\n".join(lines)
+    return format_markdown_table(df, _cell)
