@@ -19,8 +19,9 @@ class CorrelationGateResult:
     enc: Optional[float]
     enc_threshold: float
     avg_correlation: Optional[float]
-    n_symbols: int
-    symbols: list[str] = field(default_factory=list)
+    # 評価しなかった・評価が落ちた朝の銘柄の数と一覧は None（#2835）
+    n_symbols: Optional[int]
+    symbols: Optional[list[str]] = field(default_factory=list)
     reason: Optional[str] = None
 
 

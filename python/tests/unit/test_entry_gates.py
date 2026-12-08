@@ -232,8 +232,8 @@ class TestBlockEntries(unittest.TestCase):
         self.assertIsNone(corr.enc)  # 測っていない値は補わない（#2820）
         self.assertEqual(corr.enc_threshold, CORRELATION_ENC_THRESHOLD)
         self.assertIsNone(corr.avg_correlation)
-        self.assertEqual(corr.n_symbols, 0)
-        self.assertEqual(corr.symbols, [])
+        self.assertIsNone(corr.n_symbols)  # 数えていない値も補わない（#2835）
+        self.assertIsNone(corr.symbols)
         self.assertEqual(corr.reason, _GATE_ERROR_REASON)
 
 
