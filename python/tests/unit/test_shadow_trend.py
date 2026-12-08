@@ -4,6 +4,7 @@ import json
 import logging
 import math
 
+import pandas as pd
 import pytest
 
 from src.reporting import shadow_trend
@@ -110,11 +111,13 @@ def test_diff_column_is_challenger_minus_production(shadow_dir):
 
 def test_streaks_count_consecutive_weeks(shadow_dir):
     df = load_shadow_trend(str(shadow_dir))
-    assert list(df[NOT_WIN_STREAK]) == [0, 0, 1, 2, 3]
-    assert list(df[CONSTANT_STREAK]) == [0, 0, 0, 1, 2]
+    # W42 は欄の無い古い週で、続いた数は欠け（#2822）
+    assert _streak_values(df, NOT_WIN_STREAK) == [None, 0, 1, 2, 3]
+    assert _streak_values(df, CONSTANT_STREAK) == [None, 0, 0, 1, 2]
 
 
-def test_missing_fields_are_empty_and_reset_streaks():
+def test_missing_fields_are_empty_and_carry_streaks():
+    # 欄の無い週は比べていない週として続いた数を欠けにし、次の週へ持ち越す（#2822）
     records = [
         _full("2026-W44", 0.4, 0.3, False, True),
         {"week": "2026-W45"},
@@ -125,8 +128,53 @@ def test_missing_fields_are_empty_and_reset_streaks():
     assert old["challenger_wins"] is None
     assert old["gate_skipped_reason"] is None
     assert math.isnan(old["production_hit_rate"])
-    assert list(df[NOT_WIN_STREAK]) == [1, 0, 1]
-    assert list(df[CONSTANT_STREAK]) == [1, 0, 1]
+    assert _streak_values(df, NOT_WIN_STREAK) == [1, None, 2]
+    assert _streak_values(df, CONSTANT_STREAK) == [1, None, 2]
+
+
+def _streak_values(df, column):
+    return [None if pd.isna(v) else int(v) for v in df[column]]
+
+
+def test_shadow_failed_week_carries_not_win_streak():
+    # 影の比べが落ちた週（challenger_wins は None のまま）で 0 に戻さない（#2822）
+    failed = {
+        "week": "2026-W45",
+        "shadow_evaluated": False,
+        "shadow_failed": True,
+        "challenger_constant": True,
+    }
+    records = [
+        _full("2026-W44", 0.4, 0.3, False, True),
+        failed,
+        _full("2026-W46", 0.4, 0.3, False, True),
+    ]
+    df = build_shadow_trend(records)
+    assert _streak_values(df, NOT_WIN_STREAK) == [1, None, 2]
+    assert _streak_values(df, CONSTANT_STREAK) == [1, None, 2]
+
+
+def test_zero_window_week_carries_not_win_streak():
+    # 窓が0日の週は challenger_wins が false でも負けに数えない（#2822）
+    empty = dict(_full("2026-W45", 0.4, 0.3, False, True), window_days=0)
+    records = [
+        _full("2026-W44", 0.4, 0.3, False, True),
+        empty,
+        _full("2026-W46", 0.4, 0.3, False, True),
+    ]
+    df = build_shadow_trend(records)
+    assert _streak_values(df, NOT_WIN_STREAK) == [1, None, 2]
+    assert _streak_values(df, CONSTANT_STREAK) == [1, None, 2]
+
+
+def test_markdown_leaves_carried_streak_blank():
+    records = [_full("2026-W44", 0.4, 0.3, False, False), {"week": "2026-W45"}]
+    lines = format_shadow_markdown(build_shadow_trend(records)).splitlines()
+    header = [c.strip() for c in lines[0].split("|")[1:-1]]
+    first = [c.strip() for c in lines[2].split("|")[1:-1]]
+    second = [c.strip() for c in lines[3].split("|")[1:-1]]
+    assert first[header.index(NOT_WIN_STREAK)] == "1"
+    assert second[header.index(NOT_WIN_STREAK)] == ""
 
 
 def test_wrong_types_are_empty():
