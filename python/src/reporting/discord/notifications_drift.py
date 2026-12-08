@@ -254,18 +254,18 @@ def send_hit_rate_drift_alert(result) -> bool:
 
 
 def send_correlation_alert(
-    enc: float,
+    enc: float | None,
     enc_threshold: float,
-    avg_correlation: float,
+    avg_correlation: float | None,
     n_symbols: int,
     symbols: list[str],
 ) -> bool:
     """相関リスク上昇による新規エントリーブロックを Discord に通知する。
 
     Args:
-        enc: 実効分散度（ENC）の現在値
+        enc: 実効分散度（ENC）の現在値。測れなかった朝は None（#2820）
         enc_threshold: ENC の閾値
-        avg_correlation: 保有銘柄間の平均絶対相関係数
+        avg_correlation: 保有銘柄間の平均絶対相関係数。測れなかった朝は None
         n_symbols: 保有銘柄数
         symbols: 保有銘柄コードのリスト
 
@@ -273,12 +273,15 @@ def send_correlation_alert(
         送信成功時 True
     """
     now = format_jst(fmt=DISCORD_MINUTE_FORMAT)
-    lines = [
-        f"**[相関リスク警告] {now}**",
-        f"ENC={enc:.2f} < 閾値={enc_threshold:.2f}（新規エントリーをブロック）",
-        f"平均相関係数: {avg_correlation:.2f}",
-        f"保有銘柄数: {n_symbols}",
-    ]
+    lines = [f"**[相関リスク警告] {now}**"]
+    if enc is None:
+        # 測っていない ENC・平均相関を数として出さない（#2820）
+        lines.append(f"相関を測れず新規を止めた（閾値={enc_threshold:.2f}）")
+    else:
+        lines.append(f"ENC={enc:.2f} < 閾値={enc_threshold:.2f}（新規エントリーをブロック）")
+        if avg_correlation is not None:
+            lines.append(f"平均相関係数: {avg_correlation:.2f}")
+    lines.append(f"保有銘柄数: {n_symbols}")
     if symbols:
         syms = ", ".join(f"`{s}`{symbol_name_suffix(None, s)}" for s in symbols[:10])
         lines.append(f"保有銘柄: {syms}")

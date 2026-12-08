@@ -418,7 +418,9 @@ class TestEvaluateCorrelationGate(unittest.TestCase):
         ):
             result = evaluate_correlation_gate(["A", "C"], "jp", window=20, enc_threshold=2.0)
 
-        self.assertFalse(np.isnan(result.enc))
+        # データ不足の道は、nan も補った値も出さず None にする（#2820）
+        self.assertIsNone(result.enc)
+        self.assertTrue(result.is_allowed)
         self.assertNotIn("nan", result.reason or "")
 
     @patch("src.trading.correlation_risk._load_recent_returns")

@@ -131,6 +131,41 @@ def test_same_day_duplicate_counts_one_day():
     assert (row["n_over"], row["n_under"]) == (1, 1)
 
 
+def _report(day, section):
+    return {"date": day, "models": {"production": {"1d": section}}}
+
+
+def test_different_version_since_splits_rows():
+    # #2819: 同じ銘柄でも版の境（version_since）が違う日は別の行にする
+    old = "2026-11-09T20:45:00Z"
+    new = "2026-11-23T13:35:13Z"
+    reports = [
+        _report("2026-11-10", {"version_since": old, "top_misses": [_miss("6525", 0.1, 0.0, 0.1)]}),
+        _report("2026-11-25", {"version_since": new, "top_misses": [_miss("6525", 0.0, 0.3, 0.3)]}),
+    ]
+    df = build_top_misses_trend(reports)
+
+    assert list(df.columns)[-1] == "version_since"
+    assert len(df) == 2
+    assert list(df["n_days"]) == [1, 1]
+    # 並び順は今までどおり（同じ日数は max_abs_error の大きい順）
+    assert list(df["version_since"]) == [new, old]
+    assert list(df["first_date"]) == ["2026-11-25", "2026-11-10"]
+
+
+def test_missing_or_none_version_since_is_one_empty_group():
+    reports = [
+        _report("2026-11-01", {"top_misses": [_miss("1", 0.1, 0.0, 0.1)]}),
+        _report("2026-11-02", {"version_since": None, "top_misses": [_miss("1", 0.1, 0.0, 0.2)]}),
+    ]
+    df = build_top_misses_trend(reports)
+
+    assert len(df) == 1
+    row = df.iloc[0]
+    assert row["version_since"] == ""
+    assert row["n_days"] == 2
+
+
 def test_no_misses_returns_empty_table():
     reports = [
         {"date": "2026-11-01", "models": {"production": {"1d": {"top_misses": []}}}},
