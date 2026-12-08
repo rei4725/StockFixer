@@ -50,10 +50,10 @@ def job_daily_pipeline():
 
 
 def job_weekly_model_training():
-    """週次実行: 統合モデル再学習 + 予測精度チェック"""
-    from src.orchestration.scheduler import run_weekly_training
+    """週次実行: 統合モデル再学習 + 予測精度チェック（日次の道で済んだ週は何もしない。#2845）"""
+    from src.orchestration.jobs.weekly_training_guarded import run_weekly_training_unless_done
 
-    run_weekly_training()
+    run_weekly_training_unless_done()
 
 
 def job_weekly_report():
@@ -302,15 +302,16 @@ SCHEDULE_CONFIG = {
         "trigger": "cron",
         "period": "weekly",
         "day_of_week": "tue",
-        "hour": 1,
+        # 週の学習は火曜の日次の道の [2/6] の後で回す。この回はそこで学べなかった週の控えで、
+        # 日次の道と 8:50 の発注・9:55 までのやり直しより後に置く（#2845）
+        "hour": 11,
         "minute": 0,
         "recovery_delay_minutes": 15,
         "max_executions_per_period": 2,
         # 間が無いと、1回の失敗が5〜6分なので約30分の障害で2回を使い切り、火曜のうちの補完も無くなる。
-        # 失敗の回の4時間後なら 05:00 台に補完し、07:30 の日次の道の前に終わる。ロックを待ち切って
-        # 落ちた回はもう3時間空いたので間を数えず、補完が 8:50 の発注の近くへずれないようにする（#1682）
+        # 失敗の回の4時間後なら 15:00 台に補完し、火曜のうちに終わる（#1682）
         "recovery_min_gap_minutes": 240,
-        "description": "毎週火曜 01:00 - 統合モデル再学習 + 精度チェック",
+        "description": "毎週火曜 11:00 - 統合モデル再学習 + 精度チェック（日次の道で済んだ週は何もしない）",
     },
     "weekly_report": {
         "func": job_weekly_report,

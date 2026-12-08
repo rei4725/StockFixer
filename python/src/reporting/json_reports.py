@@ -12,6 +12,7 @@ NaN を残し欠けを None にして数として読む float_or_none もここ�
 JSON の値を整数として読む int_or_none もここに置く（#2694）。
 float を切り捨てず int だけを受ける exact_int_or_none もここに置く（#2840）。
 JSON の値を文字列・真偽として読む text_or_none・bool_or_none もここに置く（#2709）。
+欠けを pd.NA にして読む number_or_na・bool_or_na・text_or_na もここに置く（#2860）。
 """
 
 import glob
@@ -21,6 +22,8 @@ import math
 import os
 import re
 from typing import Any
+
+import pandas as pd
 
 
 def finite_number(value: Any) -> float | None:
@@ -85,6 +88,27 @@ def text_or_none(value: Any) -> str | None:
 def bool_or_none(value: Any) -> bool | None:
     """真偽ならそのまま返す。真偽でないもの（1・0・"true" など）は None（#2709）。"""
     return value if isinstance(value, bool) else None
+
+
+def number_or_na(value: Any) -> Any:
+    """数（int・float）なら値のまま返す（int は int のまま）。bool・数でないものは pd.NA（#2860）。
+
+    NaN・inf はそのまま返す（置き換えの前の promotion_gate_trend と backtest_promotion_trend の
+    _number と同じ）。
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return pd.NA
+    return value
+
+
+def bool_or_na(value: Any) -> Any:
+    """真偽ならそのまま返す。真偽でないもの（1・0・"true" など）は pd.NA（#2860）。"""
+    return value if isinstance(value, bool) else pd.NA
+
+
+def text_or_na(value: Any) -> Any:
+    """文字列ならそのまま返す（空の文字列も）。文字列でないものは pd.NA（#2860）。"""
+    return value if isinstance(value, str) else pd.NA
 
 
 def read_json_reports(

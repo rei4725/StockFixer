@@ -1,12 +1,14 @@
 """注文結果の記録と live 約定差分の同期。"""
 
+import uuid
 from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
 
+from config.settings import MIN_CHANGE_RATIO
 from src.domain.jp_market_holidays import is_jp_business_day
-from src.domain.ports import TradeDiffSink
-from src.domain.types import TradeDiffRecord
+from src.domain.ports import OrderRunSink, TradeDiffSink
+from src.domain.types import OrderRunSummary, TradeDiffRecord
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.utils.db import db_connection
 from src.utils.japan_time import now_jst
@@ -203,3 +205,26 @@ def _recorder(record: Callable[..., None], stats: OrderExecutionStats) -> Callab
             note_exception(stats, kwargs["symbol"], step)
 
     return _record_after_send
+
+
+def save_order_run_summary(
+    order_run_sink: OrderRunSink, stats: OrderExecutionStats, *, market: str, mode: str
+) -> None:
+    """発注サマリーを保存する（R-214。#2859 で runner から移した）。落ちても ERROR を出して続ける。"""
+    try:
+        order_run_sink.save(
+            OrderRunSummary(
+                run_id=str(uuid.uuid4())[:12],
+                market=market,
+                mode=mode,
+                buy_orders=stats["buy_orders"],
+                sell_orders=stats["sell_orders"],
+                short_orders=stats["short_orders"],
+                skipped=stats["skipped"],
+                skipped_min_change=stats["skipped_min_change"],
+                total_turnover=stats["total_turnover"],
+                min_change_ratio=MIN_CHANGE_RATIO,
+            )
+        )
+    except Exception:
+        logger.error("[exec] order_run_summary 保存失敗", exc_info=True)
