@@ -3,7 +3,7 @@
 
 16:30 の道（#2262）と同じ鍵 correlation_n_symbols を results/orders/<JST の日付>.json に入れる。
 評価した朝は evaluate_correlation_gate に渡した保有と約定待ちの BUY の数と一致する。
-評価できなかった朝は既定の 0 のまま。ゲートの判定と注文は変えない。
+評価できなかった朝は null（#2835）。ゲートの判定と注文は変えない。
 """
 
 import json
@@ -131,13 +131,13 @@ class TestOrderGateRecordCorrelationNSymbols(unittest.TestCase):
         self.assertEqual(stats["n_held_symbols"], 2)  # 約定待ちを含まない数はそのまま
 
     def test_gate_error_day_keeps_default(self):
-        """約定待ち・相関ゲートの評価が落ちた朝は、既定の 0 のまま記録に入る"""
+        """約定待ち・相関ゲートの評価が落ちた朝は、0 で補わず null が記録に入る（#2835）"""
         broker = _make_broker(["9000", "9001"], [])
         broker.get_pending_buy_symbols = MagicMock(side_effect=RuntimeError("db down"))
         with self.assertRaises(RuntimeError):
             self._run(broker, patch("src.trading.execution.runner.evaluate_correlation_gate"))
         record = self._read()
-        self.assertEqual(record["correlation_n_symbols"], 0)
+        self.assertIsNone(record["correlation_n_symbols"])
 
 
 if __name__ == "__main__":

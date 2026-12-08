@@ -80,13 +80,14 @@ def _block_entries(
 ) -> tuple[TradingGateStatus, CorrelationGateResult]:
     """ゲートの評価が落ちた日の、新規（買い・ショート）を止めるゲートの組を返す。"""
     reason = gate_status.reason or _GATE_ERROR_REASON
-    # 測っていない ENC・平均相関は None にする（#2820）
+    # 測っていない ENC・平均相関（#2820）と、数えていない銘柄の数と一覧（#2835）は None にする
     corr_gate = CorrelationGateResult(
         is_allowed=False,
         enc=None,
         enc_threshold=CORRELATION_ENC_THRESHOLD,
         avg_correlation=None,
-        n_symbols=0,
+        n_symbols=None,
+        symbols=None,
         reason=_GATE_ERROR_REASON,
     )
     return replace(gate_status, is_allowed=False, reason=reason), corr_gate
