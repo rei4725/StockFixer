@@ -10,18 +10,24 @@ top_misses に書くが、同じ銘柄が何日続けて外れたかを読み返
 - 向き: 予想が実際より上（predicted_ratio > actual_ratio）を n_over、下を n_under と数える。
   どちらかが欠け・等しいときはどちらにも数えない
 - 同じ日に同じ銘柄が2回出ても、出た日数は1日と数える（平均と最大と向きには両方を入れる）
+- 欄の版の境（version_since）ごとに分けて束ね、右端の列に写す。入れ替え・学び直しの前の
+  モデルの外れを今のモデルの行に足さない。鍵の無い古い JSON・None は空の文字列の1つの組にする
+  （accuracy_trend._set_version と同じ扱い、#2819）
 """
 
 import pandas as pd
 
-from src.reporting.accuracy_trend import load_accuracy_reports
+from src.reporting.accuracy_trend import VERSION_COLUMN, load_accuracy_reports
 from src.reporting.json_reports import number_or_nan
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 _GROUP_COLUMNS = ["model", "horizon", "market", "symbol"]
-_MISS_COLUMNS = ["date"] + _GROUP_COLUMNS + ["predicted_ratio", "actual_ratio", "abs_error"]
+_KEY_COLUMNS = _GROUP_COLUMNS + [VERSION_COLUMN]
+_MISS_COLUMNS = (
+    ["date"] + _GROUP_COLUMNS + ["predicted_ratio", "actual_ratio", "abs_error", VERSION_COLUMN]
+)
 TREND_COLUMNS: list[str] = _GROUP_COLUMNS + [
     "n_days",
     "first_date",
@@ -30,6 +36,7 @@ TREND_COLUMNS: list[str] = _GROUP_COLUMNS + [
     "max_abs_error",
     "n_over",
     "n_under",
+    VERSION_COLUMN,
 ]
 
 
@@ -49,6 +56,8 @@ def _miss_rows(report: dict) -> list[dict]:
             misses = section.get("top_misses")
             if not isinstance(misses, list):
                 continue
+            since = section.get(VERSION_COLUMN)
+            version = since if isinstance(since, str) else ""
             for miss in misses:
                 if not isinstance(miss, dict) or miss.get("symbol") in (None, ""):
                     continue
@@ -62,6 +71,7 @@ def _miss_rows(report: dict) -> list[dict]:
                         "predicted_ratio": number_or_nan(miss.get("predicted_ratio")),
                         "actual_ratio": number_or_nan(miss.get("actual_ratio")),
                         "abs_error": number_or_nan(miss.get("abs_error")),
+                        VERSION_COLUMN: version,
                     }
                 )
     return rows
@@ -77,13 +87,13 @@ def build_miss_rows(reports: list[dict]) -> pd.DataFrame:
 
 
 def build_top_misses_trend(reports: list[dict]) -> pd.DataFrame:
-    """モデル・ホライズン・market・symbol ごとの1行の表を、出た日数の多い順に返す。"""
+    """モデル・ホライズン・market・symbol・版の境ごとの1行の表を、出た日数の多い順に返す。"""
     misses = build_miss_rows(reports)
     if misses.empty:
         return pd.DataFrame(columns=TREND_COLUMNS)
     misses["over"] = (misses["predicted_ratio"] > misses["actual_ratio"]).astype(int)
     misses["under"] = (misses["predicted_ratio"] < misses["actual_ratio"]).astype(int)
-    grouped = misses.groupby(_GROUP_COLUMNS, sort=True)
+    grouped = misses.groupby(_KEY_COLUMNS, sort=True)
     out = grouped.agg(
         n_days=("date", "nunique"),
         first_date=("date", "min"),
