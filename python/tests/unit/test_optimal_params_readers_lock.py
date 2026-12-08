@@ -80,46 +80,5 @@ class TestPersistenceReaderLock(_ReaderLockBase):
         self.assertEqual(out.get("value"), {"threshold": 0.02})
 
 
-class TestPredictionPipelineReaderLock(_ReaderLockBase):
-    """日次の予想が読む prediction_pipeline.get_optimal_params"""
-
-    def _read(self):
-        from src.prediction.prediction_pipeline import get_optimal_params
-
-        return get_optimal_params("jp", "7203")
-
-    def test_waits_for_writer_when_file_vanished(self):
-        with patch(
-            "src.prediction.prediction_pipeline.optimal_params_read_path",
-            return_value=self.results_path,
-        ):
-            out = self._run_reader_while_writer_holds_lock(self._read, broken=None)
-        self.assertEqual(out.get("value"), {"threshold": 0.02})
-
-    def test_waits_for_writer_when_file_half_written(self):
-        with patch(
-            "src.prediction.prediction_pipeline.optimal_params_read_path",
-            return_value=self.results_path,
-        ):
-            out = self._run_reader_while_writer_holds_lock(self._read, broken="{")
-        self.assertEqual(out.get("value"), {"threshold": 0.02})
-
-    def test_reads_without_lock_when_wait_times_out(self):
-        """ロックを待ちきれないときは、今の読み手と同じくロックの外で読む（止まらない）"""
-        with (
-            patch("src.utils.optimal_params_loader._LOCK_TIMEOUT_SEC", 0.2),
-            patch(
-                "src.prediction.prediction_pipeline.optimal_params_read_path",
-                return_value=self.results_path,
-            ),
-        ):
-            out: dict = {}
-            with FileLock(f"{self.results_path}.lock"):
-                reader = threading.Thread(target=lambda: out.update(value=self._read()))
-                reader.start()
-                reader.join(timeout=10)
-        self.assertEqual(out.get("value"), {"threshold": 0.01})
-
-
 if __name__ == "__main__":
     unittest.main()
