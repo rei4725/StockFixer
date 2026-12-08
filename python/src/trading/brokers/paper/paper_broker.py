@@ -19,6 +19,7 @@ import pandas as pd
 from config.settings import PAPER_INITIAL_BALANCE
 from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
+from src.trading.brokers.paper import settle_outcome as so
 from src.trading.brokers.paper import split_adjust as sa
 from src.trading.brokers.paper.bar_timing import bar_closed as _bar_closed
 from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
@@ -36,6 +37,7 @@ from src.trading.brokers.paper.order_queries import (
 )
 from src.trading.brokers.paper.pending_short import read_pending_shorts
 from src.trading.brokers.paper.position_rows import long_position_row, short_position_row
+from src.trading.brokers.paper.settle_outcome import SettleOutcome
 from src.trading.brokers.paper.short_registration import (
     register_short,
 )
@@ -94,6 +96,8 @@ class PaperBroker(BrokerBase):
         self.last_settle_errors = 0
         # 直前の settle_pending_orders で、場中の足で指値未達のため引け待ちに据え置いた件数（#2307）
         self.last_settle_held_limit = 0
+        # 直前の settle_pending_orders の、注文ごとの行き先と理由（#2876）
+        self.last_settle_outcomes: list[SettleOutcome] = []
 
     def get_token(self) -> str:
         """ペーパートレードはトークン不要。ダミー文字列を返す"""
@@ -209,6 +213,11 @@ class PaperBroker(BrokerBase):
         settled = []
         errors = 0  # 例外で約定できず pending に残した件数
         held_limit = 0  # 場中の足で指値未達のため引け待ちに据え置いた件数（#2307）
+        outcomes: list[SettleOutcome] = []  # 注文ごとの行き先と理由（#2876）
+
+        def note(outcome: str, reason: str) -> None:
+            outcomes.append(SettleOutcome(str(order_id), str(symbol), int(side), outcome, reason))
+
         for (
             order_id,
             market,
@@ -226,6 +235,7 @@ class PaperBroker(BrokerBase):
                 hist = self._market_data.get_ohlcv(ticker, "2d")
                 if hist.empty:
                     logger.warning(f"[paper] {symbol}: 株価取得失敗、スキップ")
+                    note(so.PRICE_UNAVAILABLE, "株価取得失敗")
                     continue
 
                 # 9:05 時点で当日の行がまだ無いと、最後の行はシグナルを作った日以前の行になる。
@@ -251,6 +261,10 @@ class PaperBroker(BrokerBase):
                         f"[paper] {symbol}: 当日の行が未取得（最後の行={bar_date} "
                         f"シグナル日={signal_date}）のため約定スキップ（pending 据え置き）"
                     )
+                    note(
+                        so.HELD_NO_BAR,
+                        f"当日の行が未取得（最後の行={bar_date} シグナル日={signal_date}）",
+                    )
                     continue
                 # predicted_at を持たない注文（SL/TP・ルール・期限の手じまい）と、何日か据え置かれた
                 # 注文も、今日（JST）の行でだけ約定させる。東証の休みの日は最後の行が前の営業日になる（#805）
@@ -259,6 +273,7 @@ class PaperBroker(BrokerBase):
                         f"[paper] {symbol}: 今日の行が未取得（最後の行={bar_date} "
                         f"今日={today}）のため約定スキップ（pending 据え置き）"
                     )
+                    note(so.HELD_NO_BAR, f"今日の行が未取得（最後の行={bar_date} 今日={today}）")
                     continue
                 # 引けの後に出た注文（遅れた 9:05 の約定が 16:30 のルールの発注の後に走ったときなど）を、
                 # 注文より前の始値で約定させない。翌営業日の足で約定させる。us は東証の引けで区切らない
@@ -267,6 +282,7 @@ class PaperBroker(BrokerBase):
                         f"[paper] {symbol}: 注文が足の日の引けの後（created_at={created_at}、"
                         f"足={bar_date}）のため約定スキップ（pending 据え置き）"
                     )
+                    note(so.HELD_AFTER_CLOSE, f"注文が足の日の引けの後（足={bar_date}）")
                     continue
 
                 today_row = hist.iloc[-1 if held_pos is None else held_pos]
@@ -281,11 +297,13 @@ class PaperBroker(BrokerBase):
                     logger.warning(
                         f"[paper] {symbol}: OHLC が NaN のため約定スキップ（pending 据え置き）"
                     )
+                    note(so.HELD_NAN, f"OHLC が NaN（足={bar_date}）")
                     continue
 
                 order = (side, qty, limit_price, signal_price, created_at)
                 adjusted = sa.adjust_order_for_splits(self._market_data, symbol, order, open_price)
                 if adjusted is None:
+                    note(so.HELD_SPLIT, "分割の比の食い違いで直せない")
                     continue
                 qty, limit_price, signal_price = adjusted
 
@@ -304,11 +322,13 @@ class PaperBroker(BrokerBase):
                             "引けた足で判定するため pending 据え置き"
                         )
                         held_limit += 1
+                        note(so.HELD_LIMIT, f"指値 {limit_price} 未達（場中の足={bar_date}）")
                         continue
                     else:
                         logger.info(f"[paper] {symbol}: 指値未達、失効")
                         with _db_connection() as con, con.transaction():
                             if not _claim_pending(con, order_id, symbol):
+                                note(so.CLAIMED_ELSEWHERE, "別の約定の回が先に取った")
                                 continue
                             con.execute(
                                 "UPDATE paper_orders SET status='expired' WHERE order_id=%s",
@@ -318,6 +338,7 @@ class PaperBroker(BrokerBase):
                                 # cancel_order と同じく仮登録を戻す。行も分割で直してあるので、
                                 # 分割の直しの後の株数と指値で引く（#1219）
                                 _undo_short_registration(con, symbol, qty, limit_price)
+                        note(so.EXPIRED, f"指値 {limit_price} 未達（足={bar_date}）")
                         continue
 
                 # Phase 2: 約定処理（接続を再取得）。接続は自動確定のため、1件分を囲み、
@@ -325,6 +346,7 @@ class PaperBroker(BrokerBase):
                 with _db_connection() as con, con.transaction():
                     # 読んだ後に別の約定の回が約定させた注文は飛ばす（#1419）
                     if not _claim_pending(con, order_id, symbol):
+                        note(so.CLAIMED_ELSEWHERE, "別の約定の回が先に取った")
                         continue
                     if side == int(OrderSide.BUY):
                         cash = float(
@@ -340,6 +362,8 @@ class PaperBroker(BrokerBase):
                                 "UPDATE paper_orders SET status='rejected' WHERE order_id=%s",
                                 [order_id],
                             )
+                            need = f"要 {qty * fill_price:.0f} / 残 {cash:.0f}"
+                            note(so.REJECTED_CASH, f"現金不足（{need}）")
                             continue
                     qty = apply_fill(con, order_id, symbol, side, qty, fill_price)
                     if qty <= 0:
@@ -348,6 +372,7 @@ class PaperBroker(BrokerBase):
                             "UPDATE paper_orders SET status='rejected' WHERE order_id=%s",
                             [order_id],
                         )
+                        note(so.REJECTED_NO_POSITION, "保有の無い決済")
                         continue
                     con.execute(
                         "UPDATE paper_orders SET status='filled', qty=%s, "
@@ -368,13 +393,16 @@ class PaperBroker(BrokerBase):
                         "qty": qty,
                     }
                 )
+                note(so.FILLED, f"約定 {qty}株 @ {fill_price:.1f}")
 
             except Exception as e:
                 errors += 1
                 logger.error(f"[paper] 約定処理エラー ({symbol}): {e}", exc_info=True)
+                note(so.ERROR, f"約定処理エラー: {e}")
 
         self.last_settle_errors = errors
         self.last_settle_held_limit = held_limit
+        self.last_settle_outcomes = outcomes
         if errors:
             logger.error(
                 f"[paper] 約定処理の例外で pending に据え置いた注文: {errors} 件"
