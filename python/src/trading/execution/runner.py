@@ -173,7 +173,10 @@ def run_order_steps(
             "enc": corr_gate.enc,
             "avg_correlation": corr_gate.avg_correlation,
             "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）
-            "correlation_symbols": list(corr_gate.symbols),  # 記録に写すだけ（#2594）
+            # 記録に写すだけ（#2594）。評価しなかった朝は None（#2835）
+            "correlation_symbols": (
+                list(corr_gate.symbols) if corr_gate.symbols is not None else None
+            ),
             "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
         }
     )
