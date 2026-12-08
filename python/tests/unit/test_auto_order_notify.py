@@ -10,7 +10,7 @@ from src.orchestration.jobs.auto_order_notify import (
     order_failure_count,
 )
 from src.reporting.discord.discord_utils import send_daily_order_completion
-from src.trading.execution.stats import SL_TP_PARAMS_DEFAULT_STEP
+from src.trading.execution.stats import SL_TP_PARAMS_DEFAULT_STEP, _new_stats
 
 _COMPLETION = "src.reporting.discord.discord_utils.send_daily_order_completion"
 _CORRELATION = "src.reporting.discord.discord_utils.send_correlation_alert"
@@ -67,6 +67,18 @@ class TestNotifyAutoOrderCompletion:
         assert kwargs["daily_loss_limit"] == 200.0
         assert kwargs["errors"] == 4
         assert kwargs["sl_tp_unevaluable_symbols"] == ["7203"]
+
+    def test_unscanned_sl_tp_none_shows_no_field(self):
+        """SL/TP を走査しなかった朝の None でも落ちず、評価できずの欄を出さない（#2846）"""
+        stats = _new_stats()
+        assert stats["sl_tp_unevaluable_symbols"] is None
+        with (
+            patch("src.reporting.discord.discord_utils.send_status_fields") as sf,
+            patch(_TRADE_LINES, return_value=[]),
+        ):
+            notify_auto_order_completion(stats, "paper")
+        names = [f["name"] for f in sf.call_args.args[1]]
+        assert "⚠️ SL/TP 評価できず" not in names
 
     def test_send_failure_does_not_raise(self):
         stats = {"buy_orders": 1, "sell_orders": 0}

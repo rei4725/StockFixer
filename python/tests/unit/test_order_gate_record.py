@@ -19,7 +19,7 @@ from src.infrastructure.in_memory import (
     InMemoryPredictionRepository,
     InMemoryTradeDiffSink,
 )
-from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
+from src.trading.brokers.base import BrokerBase, BrokerError, OrderSide, OrderType
 from src.trading.execution import run_daily_orders
 from src.trading.types import CorrelationGateResult, TradingGateStatus
 from src.utils.data_path_utils import get_results_dir
@@ -225,6 +225,29 @@ class TestOrderGateRecord(unittest.TestCase):
                 record = self._read()
                 self.assertEqual(record["sl_tp_unevaluable_symbols"], [])
                 self.assertEqual(record["sl_tp_unevaluable_count"], 0)
+
+    def test_token_error_morning_records_null_unevaluable(self):
+        """トークンの不備で SL/TP を走査しなかった朝は、一覧と数を null にする（#2846）"""
+        broker = _make_broker()
+        broker.get_token.side_effect = BrokerError("token down")
+        self._run(_ALLOWED, _CORR_OK, broker=broker)
+        record = self._read()
+        self.assertIn("token down", record["token_error"])
+        self.assertIsNone(record["sl_tp_unevaluable_symbols"])
+        self.assertIsNone(record["sl_tp_unevaluable_count"])
+
+    def test_positions_read_failure_records_null_unevaluable(self):
+        """保有の一覧を読めずに SL/TP の走査が落ちた朝も、一覧と数を null にする（#2846）"""
+        for predictions in (None, pd.DataFrame()):
+            with self.subTest(exits_only=predictions is not None):
+                broker = _make_broker()
+                broker.get_positions.side_effect = RuntimeError("positions down")
+                with self.assertRaises(RuntimeError):
+                    self._run(_ALLOWED, _CORR_OK, broker=broker, predictions=predictions)
+                record = self._read()
+                self.assertIn("positions down", record["entry_error"])
+                self.assertIsNone(record["sl_tp_unevaluable_symbols"])
+                self.assertIsNone(record["sl_tp_unevaluable_count"])
 
     def test_write_failure_keeps_orders_and_stats(self):
         """書き込みが落ちても、戻り値と注文は書けた日と同じ"""

@@ -270,7 +270,7 @@ class TestSlTpOnRowFailure:
         triggered, stats = self._run(_broker())
         assert triggered == set()
         assert self._ordered(OrderSide.SHORT_COVER) == set()
-        assert "sl_tp_unevaluable_symbols" not in stats
+        assert stats["sl_tp_unevaluable_symbols"] == []  # 走査した朝は空の一覧（#2846）
 
     def test_pending_only_short_without_price_is_not_unevaluable(self):
         """現在値が NaN でも、行の処理が通った約定待ちだけの空売りは載せない（#1601）"""
@@ -281,4 +281,4 @@ class TestSlTpOnRowFailure:
         triggered, stats = self._run(broker)
         assert triggered == set()
         assert self._ordered(OrderSide.SHORT_COVER) == set()
-        assert "sl_tp_unevaluable_symbols" not in stats
+        assert stats["sl_tp_unevaluable_symbols"] == []  # 走査した朝は空の一覧（#2846）
