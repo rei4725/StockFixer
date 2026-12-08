@@ -198,17 +198,22 @@ class RiskManager:
         positions = self._broker.get_positions()
         n_positions = len(positions) + count_short_positions(self._broker)
         daily_loss_limit = self._resolve_daily_loss_limit(balance)
-        daily_loss: Optional[float] = 0.0
+        # 上限が無い朝は数えないので None のまま（#2825）
+        daily_loss: Optional[float] = None
 
         if daily_loss_limit is not None:
             daily_loss = self._get_daily_realized_loss()
-        if daily_loss is None:  # 数える元が無い・読めない（#995）
-            return source_unavailable_status(
-                DAILY_LOSS_SOURCE_UNAVAILABLE, 0.0, daily_loss_limit, 0, n_positions
-            )
+            if daily_loss is None:  # 数える元が無い・読めない（#995）
+                return source_unavailable_status(
+                    DAILY_LOSS_SOURCE_UNAVAILABLE, None, daily_loss_limit, None, n_positions
+                )
 
         # ルール 1: 当日損失上限
-        if daily_loss_limit is not None and daily_loss >= daily_loss_limit:
+        if (
+            daily_loss_limit is not None
+            and daily_loss is not None
+            and daily_loss >= daily_loss_limit
+        ):
             reason = (
                 f"日次損失上限に到達: 損失={daily_loss:.0f}円 / " f"上限={daily_loss_limit:.0f}円"
             )
@@ -220,7 +225,7 @@ class RiskManager:
                 reason=reason,
                 daily_loss=daily_loss,
                 daily_loss_limit=daily_loss_limit,
-                consecutive_losses=0,
+                consecutive_losses=None,  # 数える前に止めた（#2825）
                 consecutive_loss_limit=MAX_CONSECUTIVE_LOSSES,
                 position_count=n_positions,
                 max_positions=MAX_POSITIONS,
@@ -230,7 +235,7 @@ class RiskManager:
         consecutive = self._get_consecutive_losses()
         if consecutive is None:
             return source_unavailable_status(
-                CONSECUTIVE_LOSS_SOURCE_UNAVAILABLE, daily_loss, daily_loss_limit, 0, n_positions
+                CONSECUTIVE_LOSS_SOURCE_UNAVAILABLE, daily_loss, daily_loss_limit, None, n_positions
             )
         if consecutive >= MAX_CONSECUTIVE_LOSSES:
             reason = f"連続損失 {consecutive} 回 >= {MAX_CONSECUTIVE_LOSSES} 回"

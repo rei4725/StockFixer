@@ -200,6 +200,31 @@ class TestOrderGateRecordConsecutiveLosses(unittest.TestCase):
         self.assertIsNone(record["consecutive_losses"])
         self.assertIsNone(record["consecutive_loss_limit"])
 
+    def test_gate_error_day_records_null_daily_loss(self):
+        """ゲートの評価が落ちた朝は、日次損失も 0 で補わず null にする（#2825）"""
+        with self.assertRaises(RuntimeError):
+            self._run(RuntimeError("gate down"))
+        record = self._read()
+        self.assertIn("daily_loss", record)
+        self.assertIsNone(record["daily_loss"])
+
+    def test_token_failure_day_records_null_daily_loss(self):
+        """トークンを取れず手前で終えた朝は、日次損失も null になる（#2825）"""
+        broker = _make_broker()
+        broker.get_token.side_effect = BrokerError("token error")
+        with self.assertLogs(level="ERROR"):
+            self._run(_CONSECUTIVE_STOP, broker=broker)
+        record = self._read()
+        self.assertIn("daily_loss", record)
+        self.assertIsNone(record["daily_loss"])
+
+    def test_measured_day_records_daily_loss_number(self):
+        """ゲートを評価して数えた朝は、日次損失が数のまま入る（#2825）"""
+        self._run(_ALLOWED)
+        record = self._read()
+        self.assertEqual(record["daily_loss"], 1_000.0)
+        self.assertEqual(record["consecutive_losses"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

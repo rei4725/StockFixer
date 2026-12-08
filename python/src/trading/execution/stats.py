@@ -31,7 +31,7 @@ class OrderExecutionStats(TypedDict):
     trading_stopped: bool
     stop_reason: str | None
     reason_code: str | None
-    daily_loss: float
+    daily_loss: float | None
     daily_loss_limit: float | None
     total_turnover: float
     correlation_blocked: bool
@@ -76,7 +76,7 @@ def _new_stats() -> OrderExecutionStats:
         "trading_stopped": False,
         "stop_reason": None,
         "reason_code": None,
-        "daily_loss": 0.0,
+        "daily_loss": None,  # ゲートを評価できなかった朝は None（#2825）
         "daily_loss_limit": None,
         "total_turnover": 0.0,
         "correlation_blocked": False,
