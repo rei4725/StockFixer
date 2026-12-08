@@ -240,17 +240,22 @@ def execute_rule_paper_trades(
             if signal == 1 and symbol not in held_or_pending:
                 if not buys_allowed:
                     skip_reasons[_stopped_buy_reason(record)] += 1
+                    record.add_stopped_buy(str(symbol), _stopped_buy_reason(record))
                     skipped += 1
                     continue
                 if str(symbol).replace(".T", "") in short_codes:
                     logger.info("[rule] %s: 空売り中のため新規買いスキップ", symbol)
                     skip_reasons["short_held"] += 1
+                    record.add_stopped_buy(str(symbol), "short_held")
                     skipped += 1
                     continue
                 if symbol not in sector_allowed:
                     logger.info("[rule] %s: 相関ゲートか同一業種の上限で新規買いスキップ", symbol)
                     corr_blocked = record.correlation_gate_allowed is False
                     skip_reasons["correlation_gate" if corr_blocked else "sector_cap"] += 1
+                    record.add_stopped_buy(
+                        str(symbol), "correlation_gate" if corr_blocked else "sector_cap"
+                    )
                     skipped += 1
                     continue
                 if position_count >= MAX_POSITIONS:
@@ -258,6 +263,7 @@ def execute_rule_paper_trades(
                         "[rule] %s: 保有上限 %d 到達のため新規買いスキップ", symbol, MAX_POSITIONS
                     )
                     skip_reasons["max_positions"] += 1
+                    record.add_stopped_buy(str(symbol), "max_positions")
                     skipped += 1
                     continue
                 if buy_orders_this_run >= MAX_ORDERS_PER_RUN:
@@ -267,6 +273,7 @@ def execute_rule_paper_trades(
                         MAX_ORDERS_PER_RUN,
                     )
                     skip_reasons["max_orders_per_run"] += 1
+                    record.add_stopped_buy(str(symbol), "max_orders_per_run")
                     skipped += 1
                     continue
 
