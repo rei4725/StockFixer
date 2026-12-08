@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from src.domain.split_steps import pending_split_steps
+from src.prediction.accuracy_rescore_record import write_accuracy_rescore_record
 from src.prediction.base_bar_date import _actual_ratio_and_match, _base_bar_date
 from src.prediction.db import load_prediction_accuracy, save_prediction_accuracy
 from src.utils.db.market_data import load_raw_closes
@@ -44,10 +45,30 @@ def _load_close_bars(market: str, oldest_base: datetime) -> dict[str, pd.DataFra
     return {str(symbol): bars.set_index("ts")[["Close"]] for symbol, bars in df.groupby("symbol")}
 
 
+def _mismatch_row(
+    market: str, row: dict, current_price: float, bars: pd.DataFrame, pos: int
+) -> dict:
+    """基準の足が合わない行の記録（#2869）。"""
+    return {
+        "market": market,
+        "symbol": str(row["symbol"]),
+        "model_name": str(row["model_name"]),
+        "predicted_at": str(row["predicted_at"]),
+        "current_price": float(current_price),
+        "base_bar_date": pd.Timestamp(bars.index[pos - 1]).strftime("%Y-%m-%d"),
+        "base_close": float(bars["Close"].iloc[pos - 1]),
+    }
+
+
 def _rescore_market(
-    market: str, rows: pd.DataFrame, horizon: int, counts: dict[str, int]
+    market: str,
+    rows: pd.DataFrame,
+    horizon: int,
+    counts: dict[str, int],
+    mismatches: list[dict],
 ) -> list[dict]:
-    """1つの市場の採点の行のうち、付け直した行を返す。付け直さない理由は counts に数える。"""
+    """1つの市場の採点の行のうち、付け直した行を返す。付け直さない理由は counts に数え、
+    基準の足が合わない行は mismatches に足す。"""
     bars_by_symbol = _load_close_bars(market, rows["base_day"].min())
     fixed: list[dict] = []
     for row in rows.to_dict("records"):
@@ -62,6 +83,7 @@ def _rescore_market(
         current_price = predicted_price / (1 + predicted_ratio)
         if not _is_close(current_price, float(bars["Close"].iloc[pos - 1]), _BASE_CLOSE_TOLERANCE):
             counts["基準の足が合わない"] += 1
+            mismatches.append(_mismatch_row(market, row, current_price, bars, pos))
             continue
 
         actual_pos = pos + horizon - 1
@@ -117,13 +139,14 @@ def rescore_fixed_bars(model_name: str, horizon: int = 1, days: int = RESCORE_DA
 
     counts = {"足なし": 0, "基準の足が合わない": 0, "記録待ちの分割の段差": 0}
     fixed: list[dict] = []
+    mismatches: list[dict] = []
     if not rows.empty:
         rows["base_day"] = [
             _base_bar_date(str(predicted_at), str(market))
             for predicted_at, market in zip(rows["predicted_at"], rows["market"])
         ]
         for market, market_rows in rows.groupby("market"):
-            fixed.extend(_rescore_market(str(market), market_rows, horizon, counts))
+            fixed.extend(_rescore_market(str(market), market_rows, horizon, counts, mismatches))
 
     if fixed:
         save_prediction_accuracy(fixed)
@@ -134,5 +157,14 @@ def rescore_fixed_bars(model_name: str, horizon: int = 1, days: int = RESCORE_DA
         n_read,
         len(rows),
         ", ".join(f"{reason}={count}件" for reason, count in counts.items()),
+    )
+    write_accuracy_rescore_record(
+        model_name,
+        horizon,
+        loaded=n_read,
+        seen=len(rows),
+        fixed=len(fixed),
+        skipped=counts,
+        base_mismatch_rows=mismatches,
     )
     return len(fixed)
