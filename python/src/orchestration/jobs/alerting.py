@@ -21,6 +21,7 @@ from src.utils.logger import get_logger
 if TYPE_CHECKING:
     from src.prediction.output_invariants import PredictionRunStats
     from src.prediction.types import PredictionResult
+    from src.utils.alert_types import AlertDispatch, AlertResult
 
 logger = get_logger(__name__)
 
@@ -166,6 +167,16 @@ def _record_invariants(
         logger.error("出力 invariant の日次の記録を呼べず: %s", e, exc_info=True)
 
 
+def _record_ops_alerts(alert_results: list["AlertResult"], dispatch: "AlertDispatch") -> None:
+    """その日の評価と送りを results/ops_alerts に残す（#2830。失敗しても例外を出さない）。"""
+    try:
+        from src.orchestration.jobs.alert_record import write_ops_alerts_record
+
+        write_ops_alerts_record(alert_results, dispatch)
+    except Exception as e:
+        logger.error("運用アラートの日次の記録を呼べず: %s", e, exc_info=True)
+
+
 def evaluate_and_notify_alerts(
     prediction_violation_ids: Optional[list[str]], prediction_details: Optional[dict]
 ) -> None:
@@ -189,6 +200,7 @@ def evaluate_and_notify_alerts(
     dispatch = run_conditional_notification(
         results=alert_results, notifier=send_webhook_notification
     )
+    _record_ops_alerts(alert_results, dispatch)
     if dispatch is AlertDispatch.FAILED:
         rule_ids = ", ".join(r.rule_id for r in alert_results if r.triggered)
         raise RuntimeError(f"運用アラートを送れなかった: {rule_ids}")
