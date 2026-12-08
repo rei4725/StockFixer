@@ -404,6 +404,8 @@ def _stub_scoring_stages(monkeypatch):
                 "log_rule_signal_versions_stage",
                 # 決算日の取り直し（yfinance と DB を触る。段は test_earnings_calendar_refresh.py）
                 "refresh_earnings_calendar_stage",
+                # 火曜の週の学習（ロックと学習を触る。段は test_weekly_training_in_daily_step2.py）
+                "weekly_training_stage_in_daily_run",
             ),
         ),
         ("weekly", ("weekly_rule_scoring_stage",)),

@@ -1,7 +1,7 @@
 """日次の道から週の学習を試みる入口（#2844、親 #2834 の段1）。
 
-週の学習を日次の道の採点の後・予想の前に回すための呼び口である。まだどこからも呼ばない。
-8:50 の発注の予想を遅らせず、学習の失敗で日次の予想を止めないように、次の4つでは
+週の学習を日次の道の採点の後・予想の前に回すための呼び口である。火曜の日次の道が
+weekly_training_stage_in_daily_run から呼ぶ（#2845）。8:50 の発注の予想を遅らせず、学習の失敗で日次の予想を止めないように、次の4つでは
 学習せずに戻る。
 
 1. その週の学習がもう済んでいる
@@ -24,6 +24,10 @@ logger = get_logger(__name__)
 # この時刻（JST）を過ぎていれば学習しない。学習は約20.5分かかり、8:50 の発注の前に
 # 予想を終える余裕を残す（#2844）
 WEEKLY_TRAINING_DEADLINE_JST = time(8, 10)
+
+# 日次の道で週の学習を試みる曜日（JST の火曜。datetime.weekday の値）。火曜に学べば、
+# 次の火曜の [2/6] の後の比べが火〜月の5回の予想を見る（#2845）
+WEEKLY_TRAINING_WEEKDAY_JST = 1
 
 
 def _weekly_training_done_this_week() -> bool:
@@ -98,3 +102,37 @@ def try_weekly_training_in_daily_run(
         lock.release()
     logger.info("日次の道の週の学習: 学習した")
     return GuardedWeeklyTrainingResult(GuardedWeeklyTrainingOutcome.TRAINED)
+
+
+def weekly_training_stage_in_daily_run(
+    now: Optional[datetime] = None,
+) -> Optional[GuardedWeeklyTrainingResult]:
+    """日次の道の [2/6] の後・[3/6] の前の段。JST の火曜だけ週の学習を試みる（#2845）。
+
+    曜日は JST で見る。月曜 07:30 JST は UTC では前の週の日曜なので、UTC で見ると
+    済んだかの判定（UTC の ISO 週）と食い違う。火曜でなければ何もせず None を返す。
+    例外は外に投げず error で記し、日次の予想へ進める。
+    """
+    current = now if now is not None else now_jst()
+    if to_jst(current).weekday() != WEEKLY_TRAINING_WEEKDAY_JST:
+        return None
+    try:
+        return try_weekly_training_in_daily_run(now=current)
+    except Exception:
+        logger.error("日次の道の週の学習の段が落ちた。日次の予想は続ける", exc_info=True)
+        return None
+
+
+def run_weekly_training_unless_done() -> bool:
+    """cron の weekly_model_training の入口（#2845）。学んだら True を返す。
+
+    その週の学習が日次の道で済んでいれば何もしない。済んでいなければ今までどおり
+    run_weekly_training で学ぶ（ロックを待ち、取れなければ失敗にして補完に乗せる）。
+    """
+    from src.orchestration.jobs import weekly_training
+
+    if _weekly_training_done_this_week():
+        logger.info("cron の週の学習: 今週は日次の道で済んでいるので学習しない")
+        return False
+    weekly_training.run_weekly_training()
+    return True

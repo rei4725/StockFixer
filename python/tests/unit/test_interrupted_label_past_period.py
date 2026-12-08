@@ -112,7 +112,8 @@ def test_training_counted_after_tuesday_says_not_recovered(tmp_path, caplog):
 
 def test_training_counted_on_tuesday_still_says_recovered(tmp_path, caplog):
     events = [_lost_run(_TRAINING, "2026-W46", 0, "2026-11-09T16:00:03+00:00")]
-    tuesday = datetime(2026, 11, 10, 1, 20, tzinfo=_JST)
+    # 火曜の定時（11:00。#2845）と補完の待ちの後
+    tuesday = datetime(2026, 11, 10, 11, 20, tzinfo=_JST)
     manager = _manager(tmp_path, _TRAINING, events, tuesday)
 
     with caplog.at_level(logging.WARNING, logger="scheduler"):

@@ -21,11 +21,12 @@ _TRAINING = "weekly_model_training"
 _WALK_FORWARD = "weekly_walk_forward_report"
 
 # 本番の W43 の学習（火曜）と W45 のレポート（木曜）の消え方に、回の時刻を合わせる
-_TRAINING_NOW = datetime(2026, 10, 20, 2, 0, tzinfo=_JST)
+# 学習の定時は火曜 11:00 JST（#2845）なので、W43 の回の時刻もそれに合わせる
+_TRAINING_NOW = datetime(2026, 10, 20, 12, 0, tzinfo=_JST)
 _WALK_FORWARD_NOW = datetime(2026, 11, 5, 3, 0, tzinfo=_JST)
 _WEEK_STARTED_AT = {
     "2026-W36": "2026-09-01T16:00:00+00:00",
-    "2026-W43": "2026-10-19T16:00:00+00:00",
+    "2026-W43": "2026-10-20T02:00:00+00:00",
     "2026-W45": "2026-11-04T16:00:00+00:00",
 }
 _WEEKS = [
