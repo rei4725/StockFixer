@@ -11,6 +11,7 @@ from src.orchestration.jobs.optimize_run_record import (
     finish_optimize_run_record,
     get_optimize_run_dir,
     start_optimize_run_record,
+    summarize_results,
 )
 
 _BACKLOG = "src.backtest.optimizer.batch.count_optimization_backlog"
@@ -121,6 +122,54 @@ def test_finish_appends_counts_to_same_file(tmp_path):
             "error": 1,
             "error_symbols": ["VYLR"],
         },
+    }
+
+
+def test_summarize_results_edges_keep_current_counts():
+    """市場の無い行は unknown、success と skipped の他は失敗、reason の無い skipped は
+    最適化済みに数え、totals の和が行数に等しいこと（#2853。今の数え方を固定する）"""
+    results = [
+        {"symbol": "1001", "status": "success"},
+        {"market": "", "symbol": "1002", "status": "skipped"},
+        {"market": "jp", "symbol": "7203"},
+        {"market": "jp", "symbol": "6758", "status": "failed"},
+        {"market": "us", "symbol": "AAPL", "status": "skipped", "reason": "no_features"},
+    ]
+
+    summary = summarize_results(results)
+
+    assert summary["totals"] == {"success": 1, "skipped": 2, "failed": 2}
+    assert sum(summary["totals"].values()) == len(results)
+    assert summary["by_market"] == {
+        "unknown": {
+            "success": 1,
+            "skipped_recent": 1,
+            "skipped_no_features": 0,
+            "error": 0,
+            "error_symbols": [],
+        },
+        "jp": {
+            "success": 0,
+            "skipped_recent": 0,
+            "skipped_no_features": 0,
+            "error": 2,
+            "error_symbols": ["7203", "6758"],
+        },
+        "us": {
+            "success": 0,
+            "skipped_recent": 0,
+            "skipped_no_features": 1,
+            "error": 0,
+            "error_symbols": [],
+        },
+    }
+
+
+def test_summarize_results_empty():
+    """空の結果は totals が全部 0、by_market が空であること（#2853）"""
+    assert summarize_results([]) == {
+        "totals": {"success": 0, "skipped": 0, "failed": 0},
+        "by_market": {},
     }
 
 
