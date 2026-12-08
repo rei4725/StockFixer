@@ -178,7 +178,8 @@ class RuleGateRecord:
     zero_qty_scaled は縮小（confidence・dd・vix）で単元を割ったもの。理由が分からないものは zero_qty。
     zero_qty_symbols は株数0で飛ばした新規買いの銘柄ごとの行（symbol・reason は skip_reasons の鍵・
     price・lot_cost は price×lot・sized_qty は calc_position_size の株数・budget は
-    initial_budget_per_trade）で、記録の zero_qty_count はその数（#1997）。
+    initial_budget_per_trade）で、記録の zero_qty_count はその数（#1997）。株数の計算に入らなかった
+    日（新規買いを止めた・保有を読めない・判定の手順が落ちた）は両方 None で書く（#2858）。
     stopped_buy_symbols は株数を決める前に止めた新規買いの銘柄ごとの行（symbol・reason は
     skip_reasons の鍵）で、記録の stopped_buy_count はその数（#2829）。株数0の分は入れない。
     """
@@ -207,7 +208,8 @@ class RuleGateRecord:
     sell_orders: int = 0
     skipped: int = 0
     errors: int = 0
-    zero_qty_symbols: list[dict[str, Any]] = field(default_factory=list)
+    # 株数の計算に入らなかった日（ゲート・保有を読めない・手順の失敗）は None（#2858）
+    zero_qty_symbols: Optional[list[dict[str, Any]]] = None
     # errors に数えた注文の銘柄（#2514）。行は symbol・side・kind（rejected か exception）
     failed_symbols: list[dict[str, Optional[str]]] = field(default_factory=list)
     # 株数を決める前に止めた新規買いの銘柄（#2829）。行は symbol・reason（skip_reasons の鍵）
@@ -225,6 +227,8 @@ class RuleGateRecord:
         self, symbol: str, reason: str, *, price: float, lot: int, sized_qty: int, budget: float
     ) -> None:
         """株数0で飛ばした新規買いを1行足す（#1997）。判定と数には使わない。"""
+        if self.zero_qty_symbols is None:
+            self.zero_qty_symbols = []
         self.zero_qty_symbols.append(
             {
                 "symbol": symbol,
@@ -269,7 +273,8 @@ def save_rule_gate_record(
         day = now.date().isoformat()
         dest = Path(get_results_dir()) / "orders" / "rule" / f"{day}.json"
         payload: dict[str, Any] = {"date": day, "written_at": now.isoformat(), **asdict(record)}
-        payload["zero_qty_count"] = len(record.zero_qty_symbols)
+        zero_qty = record.zero_qty_symbols
+        payload["zero_qty_count"] = None if zero_qty is None else len(zero_qty)
         payload["failed_count"] = len(record.failed_symbols)
         payload["stopped_buy_count"] = len(record.stopped_buy_symbols)
         rows = [
