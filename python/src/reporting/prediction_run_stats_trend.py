@@ -17,7 +17,7 @@ from typing import Any, Optional
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv
-from src.reporting.json_reports import read_named_json_files
+from src.reporting.json_reports import exact_int_or_none, read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -61,12 +61,6 @@ def read_run_stats_files(record_dir: str) -> list[tuple[str, str, dict]]:
     return records
 
 
-def _int_or_none(value: Any) -> Optional[int]:
-    if isinstance(value, bool) or not isinstance(value, int):
-        return None
-    return value
-
-
 def clip_share(total: Optional[int], upper: Optional[int], lower: Optional[int]) -> Optional[float]:
     """(upper + lower) / total。total が 0 か欠け、または upper・lower が欠けなら None。"""
     if not total or upper is None or lower is None:
@@ -81,7 +75,7 @@ def top_filled_feature(filled_features: Any) -> Optional[str]:
     counts = [
         (str(name), count)
         for name, count in filled_features.items()
-        if _int_or_none(count) is not None and count > 0
+        if exact_int_or_none(count) is not None and count > 0
     ]
     if not counts:
         return None
@@ -91,7 +85,7 @@ def top_filled_feature(filled_features: Any) -> Optional[str]:
 def _group_row(date: str, label: str, group: dict) -> dict:
     row: dict[str, Any] = {"date": date, "label": label, "market": group.get("market")}
     for column in _COUNT_COLUMNS:
-        row[column] = _int_or_none(group.get(column))
+        row[column] = exact_int_or_none(group.get(column))
     row["clip_share"] = clip_share(row["total"], row["clipped_upper"], row["clipped_lower"])
     row["top_filled_feature"] = top_filled_feature(group.get("filled_features"))
     return row
