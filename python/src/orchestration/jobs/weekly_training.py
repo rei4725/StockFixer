@@ -128,6 +128,17 @@ def _record_no_comparison(record: dict, result: dict) -> None:
         )
 
 
+def _short_window_reason(result: dict, min_days: int) -> Optional[str]:
+    """影の比べの窓が下限より短ければ、昇格の判定を飛ばす理由を返す（#2929）。
+
+    窓の日数が無い結果（challenger のラベルでない比べ）は確かめない。
+    """
+    window_days = result.get("window_days")
+    if window_days is None or window_days >= min_days:
+        return None
+    return f"window_too_short: window_days={window_days} < min_window_days={min_days}"
+
+
 def _parse_utc(value) -> Optional[datetime]:
     """ISO 形式の時刻を UTC の datetime にする。読めなければ None を返す。"""
     if not isinstance(value, str):
@@ -248,6 +259,7 @@ def _run_weekly_training_locked():
         _UNIFIED_CHALLENGER_NAMES,
         _UNIFIED_PRODUCTION_NAMES,
         DEFAULT_EVALUATION_DAYS,
+        MIN_SHADOW_WINDOW_DAYS,
         evaluate_shadow_models,
         promote_unified_challenger,
     )
@@ -297,6 +309,11 @@ def _run_weekly_training_locked():
     keep_unreadable_record = False
     fresh_challengers = _challengers_trained_this_week(list(_UNIFIED_CHALLENGER_NAMES))
     record["fresh_challengers"] = fresh_challengers
+    short_window = (
+        _short_window_reason(shadow_results[0][2], MIN_SHADOW_WINDOW_DAYS)
+        if shadow_results
+        else None
+    )
     if shadow_results and shadow_results[0][2]["challenger_wins"] and fresh_challengers:
         logger.warning(
             "[2/4] 昇格を飛ばす: challenger が今週学習し直されており影の比べを経ていない"
@@ -304,6 +321,10 @@ def _run_weekly_training_locked():
             fresh_challengers,
         )
         record["gate_skipped_reason"] = "challenger_trained_this_week"
+    elif shadow_results and shadow_results[0][2]["challenger_wins"] and short_window:
+        # 休場の週や入れ替えの直後の短い窓の勝ちは偶然でありうるので、据え置く（#2929）
+        logger.warning("[2/4] 昇格ゲートを飛ばす: 影の比べの窓が短い %s", short_window)
+        record["gate_skipped_reason"] = short_window
     elif shadow_results and shadow_results[0][2]["challenger_wins"]:
         logger.info("[2/4] 昇格ゲート評価開始")
         record["gate_evaluated"] = True

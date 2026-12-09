@@ -16,6 +16,7 @@ from typing import Any, Optional
 import numpy as np
 import pandas as pd
 
+from src.domain.market_codes import MARKET_CODES
 from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import isoformat_utc, now_jst
 from src.utils.logger import get_logger
@@ -93,7 +94,7 @@ def _rank_corr(val_pred: Any, val_actual: Any) -> Optional[float]:
     return _spearman(pd.Series(pred), pd.Series(actual))
 
 
-_MARKET_NAMES = {0: "us", 1: "jp"}
+_MARKET_NAMES = {code: name for name, code in MARKET_CODES.items()}
 
 
 def _market_name(code: float) -> str:

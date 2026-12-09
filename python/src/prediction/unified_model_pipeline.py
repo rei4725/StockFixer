@@ -15,6 +15,7 @@ from config.settings import (
     EARNINGS_MASK_WINDOW_DAYS,
     SENTIMENT_LOOKBACK_DAYS,
 )
+from src.domain.market_codes import MARKET_CODES
 from src.domain.sentiment_sources import any_sentiment_source_configured, is_sentiment_feature
 from src.prediction.constant_prediction import check_unified_training
 from src.prediction.db import load_excluded_features
@@ -252,8 +253,7 @@ def prepare_unified_features(
     """
     # market_encoded列がない場合のみ作成（後方互換性）
     if "market_encoded" not in df.columns and "market" in df.columns:
-        market_codes = {"us": 0, "jp": 1}
-        df["market_encoded"] = df["market"].map(market_codes).fillna(-1).astype(int)
+        df["market_encoded"] = df["market"].map(MARKET_CODES).fillna(-1).astype(int)
 
     # y列があるか確認
     if "y" in df.columns:
@@ -435,9 +435,8 @@ def _load_all_ohlcv_for_unified(horizon: int) -> Tuple[pd.DataFrame, pd.Series]:
             X_sym, y_sym = _mds.create_basic_lag_features(df_feat, target_horizon=horizon)
 
             # 銘柄を識別する特徴量を追加
-            market_codes = {"us": 0, "jp": 1}
             X_sym = X_sym.copy()
-            X_sym["market_encoded"] = market_codes.get(market, -1)
+            X_sym["market_encoded"] = MARKET_CODES.get(market, -1)
 
             def _norm(c):
                 return re.sub(r"[^0-9a-zA-Z_]", "_", str(c))
