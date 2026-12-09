@@ -50,6 +50,8 @@ class ChallengerWindow:
     keys: Optional[frozenset[tuple[str, str, str]]] = None
     # production が最後に変わった時刻。None なら変わり目で絞らない（#1559）
     production_changed_at: Optional[datetime] = None
+    # 発注する市場 jp の基準の日。None なら market の列が無く分からない（#2942）
+    days_jp: Optional[list[str]] = None
 
     def as_dict(self) -> dict:
         return {
@@ -62,6 +64,7 @@ class ChallengerWindow:
                 else None
             ),
             "window_days": len(self.days),
+            "window_days_jp": len(self.days_jp) if self.days_jp is not None else None,
             "window_n_challenger": self.n_challenger,
             "window_n_production": self.n_production,
         }
@@ -181,6 +184,14 @@ def _rows_after(df: pd.DataFrame, since: datetime) -> pd.DataFrame:
     return df[times.map(lambda t: t is not None and t > since).astype(bool)]
 
 
+def _jp_days(df: pd.DataFrame) -> Optional[list[str]]:
+    """jp の行の基準の日（#2942）。market の列が無ければ None。"""
+    if "market" not in df.columns:
+        return None
+    jp = df[df["market"].astype(str) == "jp"]
+    return sorted(set(_day_series(jp))) if not jp.empty else []
+
+
 def _filter_challenger(
     df_chal: pd.DataFrame, production_changed_at: Optional[datetime]
 ) -> tuple[pd.DataFrame, ChallengerWindow]:
@@ -194,6 +205,7 @@ def _filter_challenger(
         kept = _rows_after(df_chal, since)
     days = sorted(set(_day_series(kept))) if not kept.empty else []
     window = ChallengerWindow(
+        days_jp=_jp_days(kept),
         trained_at=trained_at,
         days=days,
         n_challenger=len(kept),
