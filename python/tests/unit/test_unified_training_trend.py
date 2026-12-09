@@ -131,8 +131,54 @@ def test_broken_and_foreign_files_are_skipped_with_warning(tmp_path):
         df = load_unified_training_trend(str(tmp_path))
 
     assert list(df["date"]) == ["2026-11-24"]
-    warned = [str(call.args[1]) for call in warning.call_args_list]
+    messages = [call.args[0] % call.args[1:] for call in warning.call_args_list]
+    warned = [
+        str(tmp_path / name)
+        for message in messages
+        for name in bad
+        if str(tmp_path / name) in message
+    ]
     assert sorted(warned) == sorted(str(tmp_path / name) for name in bad)
+
+
+def test_skip_warnings_compose_the_same_text(tmp_path):
+    """飛ばすときの警告を組み上げた文が、置き場ごとに決まった文になる（#2879 の前後で変えない）。"""
+    _write(tmp_path, "2026-11-24", XGB)
+    bad = {
+        "notes.json": b"{}",
+        "2026-11-24.json": b"{}",
+        "2026-11-25_Broken.json": b"{not json",
+        "2026-11-25_Bytes.json": b"\xff\xfe",
+        "2026-11-25_List.json": b"[1, 2]",
+    }
+    for name, content in bad.items():
+        (tmp_path / name).write_bytes(content)
+
+    with patch.object(trend.logger, "warning") as warning:
+        df = load_unified_training_trend(str(tmp_path))
+
+    assert list(df["date"]) == ["2026-11-24"]
+    assert list(df["model_name"]) == [XGB]
+    messages = [call.args[0] % call.args[1:] for call in warning.call_args_list]
+    assert (
+        messages[0]
+        == f"統合モデルの学習の記録の名前の形が違うため飛ばす: {tmp_path / '2026-11-24.json'}"
+    )
+    assert messages[1].startswith(
+        f"統合モデルの学習の記録を読めず飛ばす: {tmp_path / '2026-11-25_Broken.json'} ("
+    )
+    assert messages[2].startswith(
+        f"統合モデルの学習の記録を読めず飛ばす: {tmp_path / '2026-11-25_Bytes.json'} ("
+    )
+    assert (
+        messages[3]
+        == f"統合モデルの学習の記録の形が違うため飛ばす: {tmp_path / '2026-11-25_List.json'}"
+    )
+    assert (
+        messages[4]
+        == f"統合モデルの学習の記録の名前の形が違うため飛ばす: {tmp_path / 'notes.json'}"
+    )
+    assert len(messages) == 5
 
 
 def test_empty_or_missing_dir_gives_no_data(tmp_path):

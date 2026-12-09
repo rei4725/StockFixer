@@ -220,10 +220,11 @@ class TestRuleGateRecord(unittest.TestCase):
         self.assertIn("positions down", record["new_buy_step_error"])
         self.assertIsNone(record["risk_gate_allowed"])
         self.assertIsNone(record["correlation_gate_allowed"])
-        self.assertEqual(record["skip_reasons"], {})
+        # シグナルを走査していないので飛ばしの欄は null（#2894）
+        self.assertIsNone(record["skip_reasons"])
         self.assertEqual(record["buy_orders"], 0)
         self.assertEqual(record["sell_orders"], 0)
-        self.assertEqual(record["skipped"], 0)
+        self.assertIsNone(record["skipped"])
         self.assertEqual(record["errors"], 0)
 
     def test_positions_read_failure_day_records_null_for_held_lists(self):
