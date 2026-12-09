@@ -13,7 +13,7 @@ import math
 from datetime import date
 from typing import Any, Optional
 
-from src.reporting.monthly_format import _pct, _pt
+from src.reporting.monthly_format import _pct, _pt, _value
 from src.reporting.shadow_trend import load_shadow_trend
 
 SHADOW_WEEKS_SECTION = "## 影の比べの週"
@@ -31,13 +31,6 @@ def _week_monday(week: str) -> Optional[date]:
         return date.fromisocalendar(int(year), int(number), 1)
     except ValueError:
         return None
-
-
-def _value(value: Any) -> Optional[float]:
-    if value is None:
-        return None
-    number = float(value)
-    return None if math.isnan(number) else number
 
 
 def _corr(value: Any) -> str:
