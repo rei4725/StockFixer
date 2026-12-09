@@ -173,16 +173,19 @@ def send_weekly_report(
     lines.extend(_market_accuracy_lines(accuracy_df))
     lines.extend(_market_baseline_lines(accuracy_reports))
 
-    # 前週比較（週次スナップショットが 2 週分以上あれば）
+    # 前週比較（週次スナップショットが 2 週分以上あれば）。
+    # 週の記録どうし（weeks[1] → weeks[0]）を比べ、物差しの違う accuracy_df は使わない（#2871）
     if not snapshots_df.empty:
         weeks = sorted(snapshots_df["week_start"].unique(), reverse=True)
         if len(weeks) >= 2:
             prev_week = weeks[1]
-            prev_df = snapshots_df[snapshots_df["week_start"] == prev_week][
-                ["market", "symbol", "direction_accuracy"]
-            ].rename(columns={"direction_accuracy": "prev_accuracy"})
+            cols = ["market", "symbol", "direction_accuracy"]
+            latest_df = snapshots_df[snapshots_df["week_start"] == weeks[0]][cols]
+            prev_df = snapshots_df[snapshots_df["week_start"] == prev_week][cols].rename(
+                columns={"direction_accuracy": "prev_accuracy"}
+            )
 
-            merged = accuracy_df.merge(prev_df, on=["market", "symbol"], how="inner")
+            merged = latest_df.merge(prev_df, on=["market", "symbol"], how="inner")
             if not merged.empty:
                 merged["delta"] = merged["direction_accuracy"] - merged["prev_accuracy"]
 
