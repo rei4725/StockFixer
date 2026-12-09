@@ -65,11 +65,6 @@ def _today_jst() -> date:
     return datetime.now(ZoneInfo("Asia/Tokyo")).date()
 
 
-def _previous_business_day(today: date) -> date:
-    """today の前の東証の営業日（土日と表の休場日を飛ばす）。"""
-    return previous_jp_business_day(today)
-
-
 def _run_date(predicted_at: str) -> date | None:
     """予想の回の時刻（20261021_073000 か ISO 形式）から日付を読む。読めなければ None。"""
     try:
@@ -146,7 +141,7 @@ def evaluate_pre_close(
 
     # 朝の予想が止まった日に、前の日より古い回を今日の予想として使わない
     run_date = _run_date(ts)
-    previous_day = _previous_business_day(_today_jst())
+    previous_day = previous_jp_business_day(_today_jst())
     if run_date is not None and run_date < previous_day:
         logger.warning(
             "production の予想の回 %s が前の営業日 %s より古い — 引け前アラートをスキップ",
