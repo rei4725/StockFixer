@@ -118,5 +118,45 @@ class TestNoticeFailureDoesNotChangeOrders(unittest.TestCase):
             self.assertTrue(_check(HOLIDAY))
 
 
+def test_held_lock_skips_without_send_or_marker(tmp_path):
+    """もう一方の回が錠を持つ間は送らず印も書かず、外した後の回が送る（59 行の return）。"""
+    from src.orchestration.jobs import jp_holiday_table_notice as notice
+
+    with (
+        patch.object(notice, "get_results_dir", return_value=str(tmp_path)),
+        patch(ADAPTER) as adapter,
+    ):
+        adapter.return_value.send_alert.return_value = True
+        assert notice._notice_lock.acquire()
+        try:
+            notice.notify_jp_holiday_table_if_needed(START)
+        finally:
+            notice._notice_lock.release()
+        adapter.return_value.send_alert.assert_not_called()
+        assert not (tmp_path / notice._MARKER_NAME).exists()
+
+        notice.notify_jp_holiday_table_if_needed(START)
+        adapter.return_value.send_alert.assert_called_once()
+        assert (tmp_path / notice._MARKER_NAME).read_text(encoding="utf-8") == "2027-10-01"
+
+
+def test_unreadable_marker_logs_once_and_releases_lock(tmp_path):
+    """印の置き場を読めないときは送らず、logger.error を1回残し、錠を外す。"""
+    from src.orchestration.jobs import jp_holiday_table_notice as notice
+
+    unreadable = tmp_path / notice._MARKER_NAME
+    unreadable.mkdir()
+    with (
+        patch.object(notice, "get_results_dir", return_value=str(tmp_path)),
+        patch(ADAPTER) as adapter,
+        patch.object(notice.logger, "error") as log_error,
+    ):
+        notice.notify_jp_holiday_table_if_needed(START)
+    adapter.return_value.send_alert.assert_not_called()
+    log_error.assert_called_once()
+    assert notice._notice_lock.acquire(blocking=False)
+    notice._notice_lock.release()
+
+
 if __name__ == "__main__":
     unittest.main()
