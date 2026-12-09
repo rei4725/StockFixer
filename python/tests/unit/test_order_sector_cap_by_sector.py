@@ -109,6 +109,7 @@ class TestSectorCapBySector(unittest.TestCase):
         stats["skipped"] = 3
         stats["skip_reasons"] = {"sector_cap": 3}
         stats["sector_cap_by_sector"] = {"A": 1, "B": 1, "UNKNOWN": 1}
+        stats["held_without_prediction_symbols"] = []  # 走査に入った朝の目印（#2908）
         now = datetime(2026, 11, 17, 8, 50, tzinfo=ZoneInfo("Asia/Tokyo"))
         with TemporaryDirectory() as tmp:
             with (
