@@ -8,6 +8,7 @@ DuckDB にキャッシュして API 呼び出しを最小化する。
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass, field
 from typing import Any, Optional, Union
 
 import pandas as pd
@@ -178,12 +179,43 @@ def _add_dates(values: Iterable[Any], dates: set[pd.Timestamp]) -> None:
             dates.add(_to_naive_day(ts))
 
 
+@dataclass(frozen=True)
+class EarningsRefreshResult:
+    """決算日の取り直しの1回の内訳（#2863）。"""
+
+    targets: int
+    saved: int
+    empty: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+
+
+# 直前の refresh_event_calendars の内訳。段が返り値の int を変えずに内訳を読むための置き場（#2863）
+_LAST_RESULT: list[EarningsRefreshResult] = []
+
+
+def pop_last_refresh_result() -> Optional[EarningsRefreshResult]:
+    """直前の refresh_event_calendars の内訳を返して消す。無ければ None。"""
+    if not _LAST_RESULT:
+        return None
+    return _LAST_RESULT.pop()
+
+
 def refresh_event_calendars(tasks: Iterable[Any], markets: tuple[str, ...] = ("jp",)) -> int:
     """tasks の銘柄の決算日を yfinance から取り直し、earnings_calendar に書く（#2201）。
 
     キャッシュの TTL を見ずに毎回取り直す。取れなかった銘柄・書けなかった銘柄は
-    warning を出して飛ばす。書けた銘柄の数を返す。
+    warning を出して飛ばす。書けた銘柄の数を返す。内訳は pop_last_refresh_result で読める。
     """
+    _LAST_RESULT.clear()
+    result = refresh_event_calendars_detail(tasks, markets)
+    _LAST_RESULT.append(result)
+    return result.saved
+
+
+def refresh_event_calendars_detail(
+    tasks: Iterable[Any], markets: tuple[str, ...] = ("jp",)
+) -> EarningsRefreshResult:
+    """refresh_event_calendars の中身。書けた数に加え、対象の数と取れなかった・落ちた銘柄を返す。"""
     seen: set[tuple[str, str]] = set()
     saved = 0
     empty: list[str] = []
@@ -211,7 +243,7 @@ def refresh_event_calendars(tasks: Iterable[Any], markets: tuple[str, ...] = ("j
     if failed:
         logger.warning("決算日を取れず落ちた・書けなかった銘柄 %d 件: %s", len(failed), failed[:20])
     logger.info("earnings_calendar 更新: 書けた %d / 対象 %d 銘柄", saved, len(seen))
-    return saved
+    return EarningsRefreshResult(targets=len(seen), saved=saved, empty=empty, failed=failed)
 
 
 def _save_event_dates(market: str, symbol: str, dates: pd.DatetimeIndex) -> bool:
