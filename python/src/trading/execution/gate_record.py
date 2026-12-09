@@ -6,6 +6,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 8:50 の記録には SL/TP を評価できなかった保有の銘柄と数も写す（#1516）。
 断られた SL/TP の決済と予想の注文の銘柄と数も写し、16:30 は errors に数えた注文の銘柄を写す（#2514）。
 8:50 の記録には例外で落ちた SL/TP と予想の注文の銘柄も step つきで写す（#2526）。
+8:50 の記録には約定待ちの決済のため飛ばした決済の銘柄も step つきで写す（#2888）。
 売りの判定に使える予想が無かった保有の銘柄と数も写し、判定をしなかった日は null にする（#1530）。
 16:30 の記録にはシグナルを出せなかった銘柄と、そのうち保有中の銘柄の一覧と数も写す（#1520）。
 その日のルールの判定の対象に入らなかった保有の一覧と数も写す（#1527）。
@@ -172,6 +173,15 @@ def save_order_gate_record(
             list(unevaluable) if unevaluable is not None else None
         )
         payload["sl_tp_unevaluable_count"] = None if unevaluable is None else len(unevaluable)
+        # 約定待ちの決済のため飛ばした SL/TP・売り・SHORT_COVER を step つきで（#2888）。
+        # どの道の走査にも入らなかった朝は null（#2846 と同じ形）
+        pending_skips = stats.get("pending_exit_skipped_symbols")
+        payload["pending_exit_skipped_symbols"] = (
+            None if pending_skips is None else [dict(row) for row in pending_skips]
+        )
+        payload["pending_exit_skipped_count"] = (
+            None if pending_skips is None else len(pending_skips)
+        )
         # 断られた SL/TP の決済と予想の注文の銘柄（#2514）。stats を写すだけ
         sl_tp_rejected = list(stats.get("sl_tp_rejected_symbols") or [])
         payload["sl_tp_rejected_symbols"] = sl_tp_rejected
