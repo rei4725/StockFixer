@@ -49,6 +49,11 @@ logger = get_logger(__name__)
 # デフォルト評価期間（営業日数）
 DEFAULT_EVALUATION_DAYS = 20
 
+# 影の比べの窓（今の challenger と今の production の予想がそろう日数）の下限。
+# これより短い週は数日の偶然の当たりで勝ちうるので、昇格の判定をせず据え置く（#2929）。
+# ふつうの週の窓は5営業日で、祝日が2日ある週までは判定に入れる
+MIN_SHADOW_WINDOW_DAYS = 3
+
 # 勝ちの条件の版。週の記録に書き、物差しを変えた前後の週を見分ける（#1985）。
 # 前の版 "hit_rate_and_sharpe_better" は、Hit Rate と Sharpe の両方で上回れば勝ちだった。
 # 次の版 "daily_rank_corr_better_hit_sharpe_not_worse" は、順位相関を市場と取引日でなく
