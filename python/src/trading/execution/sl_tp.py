@@ -19,7 +19,14 @@ from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 from .pending import _load_pending_exits, note_pending_skips
 from .recording import _record_order, _recorder
 from .rejection import _is_rejected
-from .stats import SL_TP_PARAMS_DEFAULT_STEP, OrderExecutionStats, note_exception, note_order
+from .stats import (
+    SL_TP_PARAMS_DEFAULT_STEP,
+    OrderExecutionStats,
+    note_exception,
+    note_order,
+    note_zero_qty_exit,
+    start_zero_qty_exits,
+)
 
 logger = get_logger(__name__)
 
@@ -82,6 +89,7 @@ def _check_sl_tp_exits(
     if unevaluable is None:
         unevaluable = []
         stats["sl_tp_unevaluable_symbols"] = unevaluable
+    start_zero_qty_exits(stats)  # 保有を読めた朝だけ [] にする（#2901）
     pending = _load_pending_exits(broker)
     pending_skipped: list[str] = []
     for pos, is_short in exits:
@@ -98,6 +106,8 @@ def _check_sl_tp_exits(
                 unevaluable.append(symbol)
                 continue
             if qty <= 0:
+                # 全株が注文で拘束された保有を記録に残す（#2901）
+                note_zero_qty_exit(stats, symbol, "sl_tp", pos, is_short=is_short)
                 continue
             if not all(math.isfinite(p) and p > 0 for p in (avg_price, current_price)):
                 # 現在値か買値が取れない保有を損益0として素通りさせない（#844・#1380）
