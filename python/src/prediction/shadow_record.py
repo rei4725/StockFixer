@@ -19,6 +19,8 @@ _SHADOW_KEYS = (
     "challenger_trained_at",
     "production_changed_at",
     "window_days",
+    # 発注する市場 jp の日の数。窓の下限はこの数で判定する（#2942）
+    "window_days_jp",
     "production_hit_rate",
     "production_sharpe",
     "challenger_hit_rate",
@@ -43,6 +45,9 @@ _RANK_KEYS = (
     "challenger_daily_rank_corr_t",
     "challenger_daily_rank_corr_n_days",
     "challenger_daily_rank_corr_by_market",
+    # 値の元になった別々の取引日の数（#2941）。判定には使わない
+    "production_daily_rank_corr_n_trading_days",
+    "challenger_daily_rank_corr_n_trading_days",
 )
 
 

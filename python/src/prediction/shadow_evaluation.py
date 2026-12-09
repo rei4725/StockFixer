@@ -113,6 +113,7 @@ def evaluate_shadow_models(
             challenger_trained_at: str | None  # 今の challenger のファイルの更新時刻
             production_changed_at: str | None  # production が最後に変わった時刻（#1559）
             window_days: int  # 今の challenger と今の production の予想がそろう日数
+            window_days_jp: int | None  # そのうち jp の基準の日の数（#2942）
 
     challenger のラベルの行は、今の challenger のファイルの更新時刻と production が最後に変わった
     時刻の遅い方より後の predicted_at に絞り、production もその後の同じ日だけで比べる。
@@ -157,6 +158,7 @@ def evaluate_shadow_models(
             "challenger_trained_at": window.as_dict()["challenger_trained_at"],
             "production_changed_at": window.as_dict()["production_changed_at"],
             "window_days": len(window.days),
+            "window_days_jp": window.as_dict()["window_days_jp"],
         }
 
     prod_hit = _compute_hit_rate(df_prod)

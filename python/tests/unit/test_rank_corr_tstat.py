@@ -75,12 +75,20 @@ def test_daily_rank_corr_tstat_orders_days_for_lag():
 def test_daily_rank_corr_tstat_none_with_one_day():
     rows = pd.DataFrame(_rows("us", "20261019", [0.01, 0.02], [0.01, 0.02]))
     result = daily_rank_corr_tstat(rows, horizon=1)
-    assert result == {"daily_rank_corr_t": None, "daily_rank_corr_n_days": 1}
+    assert result == {
+        "daily_rank_corr_t": None,
+        "daily_rank_corr_n_days": 1,
+        "daily_rank_corr_n_trading_days": 1,
+    }
 
 
 def test_daily_rank_corr_tstat_empty_rows():
     result = daily_rank_corr_tstat(pd.DataFrame(), horizon=1)
-    assert result == {"daily_rank_corr_t": None, "daily_rank_corr_n_days": 0}
+    assert result == {
+        "daily_rank_corr_t": None,
+        "daily_rank_corr_n_days": 0,
+        "daily_rank_corr_n_trading_days": 0,
+    }
 
 
 def test_mean_matches_baseline_daily_rank_corr():
@@ -141,7 +149,11 @@ def test_accuracy_report_four_week_t_and_days():
     jp = tstat["by_market"]["jp"]
     assert jp["daily_rank_corr_n_days"] == 3
     assert jp["daily_rank_corr_t"] == pytest.approx(math.sqrt(54.0 / 13.0) / 6.0)
-    assert tstat["by_market"]["us"] == {"daily_rank_corr_t": None, "daily_rank_corr_n_days": 1}
+    assert tstat["by_market"]["us"] == {
+        "daily_rank_corr_t": None,
+        "daily_rank_corr_n_days": 1,
+        "daily_rank_corr_n_trading_days": 1,
+    }
 
 
 def test_accuracy_report_four_week_t_empty():
@@ -211,6 +223,7 @@ def test_shadow_fields_empty():
     assert _rank_corr_t_fields("production", pd.DataFrame(), 1) == {
         "production_daily_rank_corr_t": None,
         "production_daily_rank_corr_n_days": 0,
+        "production_daily_rank_corr_n_trading_days": 0,
         "production_daily_rank_corr_by_market": {},
     }
 
@@ -235,3 +248,136 @@ def test_shadow_record_copies_t_fields():
     assert record["challenger_daily_rank_corr_n_days"] == 1
     # 結果に無い欄は写さない（前のとおり）
     assert "challenger_daily_rank_corr_by_market" not in record
+
+
+def _one_trading_day_two_markets() -> pd.DataFrame:
+    # 12-09 の採点（results/accuracy/2026-12-09.json:514-528）の形: 取引日1日に jp と us の値
+    preds = [0.01, 0.02, 0.03]
+    rows = _rows("jp", "20261208", preds, [0.01, 0.02, 0.03]) + _rows(  # 順位相関 1
+        "us", "20261208", preds, [0.01, 0.03, 0.02]
+    )  # 0.5
+    return pd.DataFrame(rows)
+
+
+def test_t_none_with_one_trading_day_two_markets():
+    # 市場と取引日の組は2つでも、別々の取引日は1日なので t は出さない（#2941）
+    result = daily_rank_corr_tstat(_one_trading_day_two_markets(), horizon=1)
+    assert result["daily_rank_corr_t"] is None
+    assert result["daily_rank_corr_n_days"] == 2
+    assert result["daily_rank_corr_n_trading_days"] == 1
+
+
+def test_n_trading_days_counts_distinct_days():
+    result = daily_rank_corr_tstat(_three_day_rows(), horizon=1)
+    assert result["daily_rank_corr_n_trading_days"] == 3
+    assert result["daily_rank_corr_t"] == pytest.approx(math.sqrt(54.0 / 13.0) / 6.0)
+
+
+def test_n_trading_days_without_market_prefix():
+    preds = [0.01, 0.02, 0.03]
+    rows = [
+        {"date": day, "predicted_ratio": p, "actual_ratio": a}
+        for day, acts in (("20261019", [0.01, 0.02, 0.03]), ("20261020", [0.01, 0.03, 0.02]))
+        for p, a in zip(preds, acts)
+    ]
+    result = daily_rank_corr_tstat(pd.DataFrame(rows), horizon=1)
+    assert result["daily_rank_corr_n_trading_days"] == 2
+    assert result["daily_rank_corr_t"] is not None
+
+
+def test_two_trading_days_two_markets_keeps_t():
+    # jp・us に取引日2日（組は4つ）のときは、今のとおり4つの値から t を出す
+    preds = [0.01, 0.02, 0.03]
+    rows = []
+    for market in ("jp", "us"):
+        rows += _rows(market, "20261208", preds, [0.01, 0.02, 0.03])  # 1
+        rows += _rows(market, "20261209", preds, [0.01, 0.03, 0.02])  # 0.5
+    result = daily_rank_corr_tstat(pd.DataFrame(rows), horizon=1)
+    assert result["daily_rank_corr_n_days"] == 4
+    assert result["daily_rank_corr_n_trading_days"] == 2
+    # 値 [1, 1, 0.5, 0.5]: 平均 0.75、gamma_0 = 0.0625、t = 0.75 / sqrt(0.0625 / 4) = 6
+    assert result["daily_rank_corr_t"] == pytest.approx(6.0)
+
+
+def _acc_one_trading_day() -> pd.DataFrame:
+    # jp・us とも 10-19 の取引日だけ（22:30 UTC は jp の引けの前・us の引けの後で、どちらも 10-19）
+    rows = _acc_rows()
+    rows = rows[rows["predicted_at"] == "20261019_223000"].copy()
+    rows["actual_ratio"] = [0.01, 0.03, 0.02, 0.01, 0.02]  # jp 0.5、us 1
+    return rows
+
+
+def test_accuracy_report_t_none_with_one_trading_day():
+    from src.prediction.accuracy_report import four_week_rank_corr_tstat
+
+    tstat = four_week_rank_corr_tstat(_acc_one_trading_day(), 1)
+    assert tstat["daily_rank_corr_n_days"] == 2
+    assert tstat["daily_rank_corr_n_trading_days"] == 1
+    assert tstat["daily_rank_corr_t"] is None
+    assert tstat["by_market"]["jp"]["daily_rank_corr_n_trading_days"] == 1
+    assert tstat["by_market"]["us"]["daily_rank_corr_n_trading_days"] == 1
+
+
+def test_shadow_fields_t_none_with_one_trading_day():
+    from src.prediction.shadow_evaluation import _rank_corr_t_fields
+
+    fields = _rank_corr_t_fields("challenger", _acc_one_trading_day(), 1)
+    assert fields["challenger_daily_rank_corr_n_days"] == 2
+    assert fields["challenger_daily_rank_corr_n_trading_days"] == 1
+    assert fields["challenger_daily_rank_corr_t"] is None
+    jp = fields["challenger_daily_rank_corr_by_market"]["jp"]
+    assert jp["daily_rank_corr_n_trading_days"] == 1
+
+
+def test_shadow_record_copies_n_trading_days():
+    from src.prediction.shadow_record import apply_shadow_result, new_weekly_shadow_record
+
+    record = new_weekly_shadow_record(20)
+    result = {
+        "production_daily_rank_corr_n_trading_days": 9,
+        "challenger_daily_rank_corr_n_trading_days": 1,
+    }
+    apply_shadow_result(record, result)
+    assert record["production_daily_rank_corr_n_trading_days"] == 9
+    assert record["challenger_daily_rank_corr_n_trading_days"] == 1
+
+
+def test_accuracy_trend_reads_json_with_n_trading_days():
+    from src.reporting.accuracy_trend import build_rank_corr_t_trend
+
+    tstat = {
+        "window": "four_week",
+        "lag": 0,
+        "daily_rank_corr_t": None,
+        "daily_rank_corr_n_days": 2,
+        "daily_rank_corr_n_trading_days": 1,
+        "by_market": {
+            "jp": {
+                "daily_rank_corr_t": None,
+                "daily_rank_corr_n_days": 1,
+                "daily_rank_corr_n_trading_days": 1,
+            }
+        },
+    }
+    report = {
+        "date": "2026-12-09",
+        "models": {"production": {"1": {"daily_rank_corr_tstat": tstat}}},
+    }
+    df = build_rank_corr_t_trend([report])
+    assert list(df["market"]) == ["ALL", "jp"]
+    assert list(df["daily_rank_corr_n_days"]) == [2.0, 1.0]
+    assert df["daily_rank_corr_t"].isna().all()
+
+
+def test_shadow_trend_reads_record_with_n_trading_days():
+    from src.prediction.shadow_record import new_weekly_shadow_record
+    from src.reporting.shadow_trend import build_shadow_trend
+
+    record = new_weekly_shadow_record(20)
+    record["week"] = "2026-W50"
+    record["production_daily_rank_corr_n_days"] = 2
+    record["production_daily_rank_corr_n_trading_days"] = 1
+    record["challenger_daily_rank_corr_n_trading_days"] = 1
+    df = build_shadow_trend([record])
+    assert len(df) == 1
+    assert df["production_daily_rank_corr_n_days"].iloc[0] == 2.0
