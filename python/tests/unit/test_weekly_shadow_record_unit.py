@@ -278,6 +278,46 @@ def test_record_when_challenger_wins_and_passes_gate(models_dir):
     assert record["promoted"] is True
 
 
+def test_short_window_skips_gate_and_keeps_production(models_dir):
+    """窓の日数が下限より少ない週は、勝っても昇格の判定をせず据え置く（#2929）。"""
+    from src.prediction.shadow_evaluation import MIN_SHADOW_WINDOW_DAYS
+
+    short = MIN_SHADOW_WINDOW_DAYS - 1
+    mock_promote = MagicMock()
+    with ExitStack() as stack:
+        _run(
+            stack,
+            models_dir,
+            {**_shadow(wins=True), "window_days": short},
+            mock_promote=mock_promote,
+        )
+
+    mock_promote.assert_not_called()
+    record = _read_record()
+    assert record["challenger_wins"] is True
+    assert record["window_days"] == short
+    assert record["gate_evaluated"] is False
+    assert record["promoted"] is False
+    assert record["eligible"] is None
+    assert record["gate_skipped_reason"] == (
+        f"window_too_short: window_days={short} < min_window_days={MIN_SHADOW_WINDOW_DAYS}"
+    )
+
+
+def test_window_at_min_days_goes_to_gate(models_dir):
+    """窓の日数が下限ちょうどの週は、今までどおり昇格の判定に進む（#2929）。"""
+    from src.prediction.shadow_evaluation import MIN_SHADOW_WINDOW_DAYS
+
+    shadow = {**_shadow(wins=True), "window_days": MIN_SHADOW_WINDOW_DAYS}
+    with ExitStack() as stack:
+        _run(stack, models_dir, shadow)
+
+    record = _read_record()
+    assert record["gate_evaluated"] is True
+    assert record["gate_skipped_reason"] is None
+    assert record["promoted"] is True
+
+
 def test_record_when_challenger_wins_but_trained_this_week(models_dir):
     now = time.time()
     for name in _CHALLENGERS:
