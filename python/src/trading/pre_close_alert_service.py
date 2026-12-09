@@ -260,6 +260,10 @@ def get_pre_close_alerts(
         trade_diff_sink=trade_diff_sink,
         prediction_repo=prediction_repo,
     )
+    # 日ごとに読み返せるよう結果を残す（#2896。書けなくても文と分け方は変えない）
+    from src.trading import pre_close_record
+
+    pre_close_record.write_pre_close_record(evaluation)
     alerts = evaluation.alerts
 
     if not alerts:

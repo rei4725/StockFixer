@@ -108,6 +108,7 @@ def start_optimize_run_record(
             "finished_at": None,
             "totals": None,
             "by_market": None,
+            "memory_peak": None,
         }
         record = OptimizeRunRecord(path=path, payload=payload)
         _write(record)
@@ -115,6 +116,18 @@ def start_optimize_run_record(
     except Exception as e:
         logger.error("週の最適化の回の始まりの記録を組めず: %s", e, exc_info=True)
         return None
+
+
+def write_memory_peak(record: OptimizeRunRecord | None, peak: dict[str, Any]) -> bool:
+    """走る間のメモリの最大と時刻（#2893）を memory_peak に入れて書き直す。例外は出さない。"""
+    if record is None:
+        return False
+    try:
+        record.payload["memory_peak"] = dict(peak)
+    except Exception as e:
+        logger.error("週の最適化のメモリの最大を記録に入れられず: %s", e, exc_info=True)
+        return False
+    return _write(record)
 
 
 def _empty_counts() -> dict[str, Any]:
