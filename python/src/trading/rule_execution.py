@@ -371,6 +371,8 @@ def execute_rule_paper_trades(
             record.add_failed(str(symbol), _SIGNAL_SIDES.get(signal), "exception")
 
     _log_pending_skips("ルールの売りシグナル", pending_skipped)
+    # 約定待ちのため飛ばした売りを記録に写す（#2900）。判定と数には使わない
+    record.pending_exit_skipped_symbols = [str(s) for s in pending_skipped]
     logger.info(
         f"ペーパートレード実行: BUY={buy_orders}  SELL={sell_orders}  "
         f"スキップ={skipped}  失敗={errors}"
