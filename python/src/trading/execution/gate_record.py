@@ -6,6 +6,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 8:50 の記録には SL/TP を評価できなかった保有の銘柄と数も写す（#1516）。
 断られた SL/TP の決済と予想の注文の銘柄と数も写し、16:30 は errors に数えた注文の銘柄を写す（#2514）。
 8:50 の記録には例外で落ちた SL/TP と予想の注文の銘柄も step つきで写す（#2526）。
+売れる・返せる株数が0で飛ばした SL/TP・予想の売り・SHORT_COVER も step と株数つきで写す（#2901）。
 8:50 の記録には約定待ちの決済のため飛ばした決済の銘柄も step つきで写す（#2888）。
 売りの判定に使える予想が無かった保有の銘柄と数も写し、判定をしなかった日は null にする（#1530）。
 16:30 の記録にはシグナルを出せなかった銘柄と、そのうち保有中の銘柄の一覧と数も写す（#1520）。
@@ -179,6 +180,12 @@ def save_order_gate_record(
             list(unevaluable) if unevaluable is not None else None
         )
         payload["sl_tp_unevaluable_count"] = None if unevaluable is None else len(unevaluable)
+        # 売れる・返せる株数が0で飛ばした決済を step と株数つきで（#2901）。stats を写すだけ。
+        # どの決済の走査にも入らなかった朝は null にし、飛ばしの無かった朝の [] と 0 と分ける
+        zero_exit_rows = stats.get("zero_qty_exit_skipped_symbols")
+        zero_exits = [dict(row) for row in zero_exit_rows] if zero_exit_rows is not None else None
+        payload["zero_qty_exit_skipped_symbols"] = zero_exits
+        payload["zero_qty_exit_skipped_count"] = None if zero_exits is None else len(zero_exits)
         # 約定待ちの決済のため飛ばした SL/TP・売り・SHORT_COVER を step つきで（#2888）。
         # どの道の走査にも入らなかった朝は null（#2846 と同じ形）
         pending_skips = stats.get("pending_exit_skipped_symbols")

@@ -48,6 +48,9 @@ class OrderExecutionStats(TypedDict):
     held_symbols_list: list[str]
     # SL/TP を評価できなかった保有。走査に入らなかった朝は None（#2846）
     sl_tp_unevaluable_symbols: list[str] | None
+    # 売れる・返せる株数が0で飛ばした決済。行は symbol・step（sl_tp・sell・short_cover）・qty と
+    # hold_qty か pending_qty。どの決済の走査にも入らなかった朝は None（#2901）
+    zero_qty_exit_skipped_symbols: list[dict[str, Any]] | None
     # 約定待ちの決済のため飛ばした決済。行は symbol と step（sl_tp・sell・short_cover）。
     # どの道の走査にも入らなかった朝は None（#2888）
     pending_exit_skipped_symbols: list[dict[str, str]] | None
@@ -93,6 +96,7 @@ def _new_stats() -> OrderExecutionStats:
         "n_held_symbols": 0,
         "held_symbols_list": [],
         "sl_tp_unevaluable_symbols": None,
+        "zero_qty_exit_skipped_symbols": None,  # 決済の走査に入った朝だけ [] から足す（#2901）
         "pending_exit_skipped_symbols": None,
         "sl_tp_rejected_symbols": [],
         "order_rejected_symbols": [],
@@ -188,6 +192,36 @@ def note_zero_qty(
             "reason": reason,
             "price": float(price),
             "lot_cost": float(price * lot),
+        }
+    )
+
+
+def start_zero_qty_exits(stats: OrderExecutionStats) -> list[dict[str, Any]]:
+    """決済の走査に入る朝に zero_qty_exit_skipped_symbols を [] で始め、その一覧を返す（#2901）。
+
+    入らなかった朝（保有を読めずに落ちた朝）は None のまま残し、記録で null にする。
+    """
+    rows = stats.get("zero_qty_exit_skipped_symbols")
+    if rows is None:
+        rows = []
+        stats["zero_qty_exit_skipped_symbols"] = rows
+    return rows
+
+
+def note_zero_qty_exit(
+    stats: OrderExecutionStats, symbol: str, step: str, pos: Mapping[str, Any], *, is_short: bool
+) -> None:
+    """売れる・返せる株数が0で飛ばした決済を1行足す（#2901）。判定と数には使わない。
+
+    買い持ちは返済の注文で拘束された hold_qty、空売りは約定待ちの pending_qty を写す。
+    """
+    locked_key = "pending_qty" if is_short else "hold_qty"
+    start_zero_qty_exits(stats).append(
+        {
+            "symbol": str(symbol),
+            "step": step,
+            "qty": int(pos.get("qty") or 0),
+            locked_key: int(pos.get(locked_key) or 0),
         }
     )
 
