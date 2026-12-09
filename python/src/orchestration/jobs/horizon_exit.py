@@ -51,7 +51,7 @@ def exit_expired_positions() -> list[str]:
     from src.trading.brokers.base import OrderSide
     from src.trading.execution.pending import _log_pending_skips, _read_pending_exits
     from src.trading.execution.rejection import _is_rejected
-    from src.trading.position_valuation import coverable_short_qty
+    from src.trading.position_valuation import coverable_short_qty, sellable_long_qty
     from src.utils.db._connection import _db_connection
 
     today_str = today_jst_iso()  # target_exit_date は保有の最後の JST の日 (#949)
@@ -116,8 +116,9 @@ def exit_expired_positions() -> list[str]:
         if pos is None:
             no_position.append(symbol)
             continue
-        # 空売りは約定待ちの SHORT の分を返さない (#1252)
-        qty = coverable_short_qty(pos) if side == OrderSide.SHORT_COVER else pos.get("qty", 0)
+        # 空売りは約定待ちの SHORT の分を返さない (#1252)。
+        # 買い持ちは返済の注文で拘束された hold_qty を引く (#2949)
+        qty = coverable_short_qty(pos) if side == OrderSide.SHORT_COVER else sellable_long_qty(pos)
         if qty <= 0:
             zero_qty.append(symbol)
             continue
