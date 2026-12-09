@@ -36,7 +36,6 @@ from src.reporting.discord.notifications_drift import (  # noqa: F401  # re-expo
 )
 from src.reporting.discord.notifications_features import (  # noqa: F401  # re-export（#1932）
     send_feature_suggestion_notification,
-    send_shap_batch_summary,
     send_shap_notification,
 )
 from src.reporting.discord.notifications_model import (  # noqa: F401  # re-export（#497 第4弾）

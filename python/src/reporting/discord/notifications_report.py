@@ -15,7 +15,7 @@ from src.reporting.discord.discord_notification_specs import (
     WEEKLY_TRAINING_COMPLETION,
     get_walk_forward_report_spec,
 )
-from src.reporting.discord.discord_text import DISCORD_DATE_FORMAT, DISCORD_DATETIME_FORMAT
+from src.reporting.discord.discord_text import DISCORD_DATE_FORMAT, jst_time_field
 from src.reporting.discord.webhook_sender import (
     send_status_fields,
     send_text_file_chunked,
@@ -308,7 +308,7 @@ def send_weekly_training_completion(
     """
     models_str = "\n".join(f"• {m}" for m in models) or "なし"
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "📦 学習モデル数", "value": f"{len(models):,} 件", "inline": True},
         {"name": "🏷 学習済みモデル", "value": models_str, "inline": False},
     ]
@@ -352,7 +352,7 @@ def send_walk_forward_report_completion(result: dict) -> bool:
 
     spec = get_walk_forward_report_spec(failed_count=failed_count, total_count=total_count)
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "✅ 成功", "value": f"{success_count:,} 銘柄", "inline": True},
         {"name": "❌ 失敗", "value": f"{failed_count:,} 銘柄", "inline": True},
         {"name": "📊 合計", "value": f"{total_count:,} 銘柄", "inline": True},
@@ -403,7 +403,7 @@ def send_walk_forward_report_failure(error: str) -> bool:
         成功時 True、失敗時 False
     """
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "❌ エラー", "value": error[:1000] or "不明", "inline": False},
         {
             "name": "📄 比較レポート",
@@ -450,7 +450,7 @@ def send_monthly_report_notification(
 
     fields: list[dict] = [
         {"name": "📅 対象月", "value": target_month, "inline": True},
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "💹 Net Return", "value": _fmt(net_return, pct=True), "inline": True},
         {"name": "📉 Max Drawdown", "value": _fmt(max_drawdown, pct=True), "inline": True},
         {"name": "📈 Sharpe Ratio", "value": _fmt(sharpe_ratio), "inline": True},
