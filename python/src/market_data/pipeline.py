@@ -16,6 +16,7 @@ import pandas as pd
 from config.data import MAX_DATA_WORKERS
 from config.settings import SENTIMENT_LOOKBACK_DAYS, STALE_BARS_MAX_WEEKDAYS
 from src.domain.business_days import count_business_days_behind
+from src.domain.market_codes import MARKET_CODES
 from src.domain.ports import NotificationPort
 from src.market_data.adapters.wikipedia_pageviews import resolve_article
 from src.market_data.bar_close import drop_unclosed_bars
@@ -371,8 +372,7 @@ def fetch_stock_data_with_features(
     data["market"] = market
     data["symbol"] = symbol
     # market をエンコード（数値化）
-    market_codes = {"us": 0, "jp": 1}
-    data["market_encoded"] = market_codes.get(market, -1)
+    data["market_encoded"] = MARKET_CODES.get(market, -1)
 
     data["y"] = y
 

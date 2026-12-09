@@ -9,6 +9,7 @@ from typing import Any, Callable, List, Optional, Tuple
 import pandas as pd
 
 from config.settings import PREDICTION_ATR_CLIP_MULTIPLIER
+from src.domain.market_codes import MARKET_CODES
 from src.prediction.db import load_model_weights
 from src.prediction.range_clipping import atr_clip_max_ratio, clip_diff_ratio_to_atr_range
 from src.prediction.types import EnsembleOutcome
@@ -252,6 +253,5 @@ def feature_row(df: pd.DataFrame, position: int, market: str) -> pd.DataFrame:
 
     # market_encoded列がない場合のみ追加（後方互換性）
     if "market_encoded" not in row.columns:
-        market_codes = {"us": 0, "jp": 1}
-        row["market_encoded"] = market_codes.get(market, 0)
+        row["market_encoded"] = MARKET_CODES.get(market, 0)
     return row
