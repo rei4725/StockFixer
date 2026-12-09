@@ -51,6 +51,9 @@ class OrderExecutionStats(TypedDict):
     # 売れる・返せる株数が0で飛ばした決済。行は symbol・step（sl_tp・sell・short_cover）・qty と
     # hold_qty か pending_qty。どの決済の走査にも入らなかった朝は None（#2901）
     zero_qty_exit_skipped_symbols: list[dict[str, Any]] | None
+    # 約定待ちの決済のため飛ばした決済。行は symbol と step（sl_tp・sell・short_cover）。
+    # どの道の走査にも入らなかった朝は None（#2888）
+    pending_exit_skipped_symbols: list[dict[str, str]] | None
     sl_tp_rejected_symbols: list[str]  # SL/TP の決済を送ったが断られた銘柄（#2279）
     order_rejected_symbols: list[str]  # 予想の売り・新規・SHORT_COVER を送ったが断られた（#2297）
     # 例外で落ちた注文の銘柄。行は symbol と step（sl_tp_check・sell・buy など。#2526）
@@ -94,6 +97,7 @@ def _new_stats() -> OrderExecutionStats:
         "held_symbols_list": [],
         "sl_tp_unevaluable_symbols": None,
         "zero_qty_exit_skipped_symbols": None,  # 決済の走査に入った朝だけ [] から足す（#2901）
+        "pending_exit_skipped_symbols": None,
         "sl_tp_rejected_symbols": [],
         "order_rejected_symbols": [],
         "order_exception_symbols": [],

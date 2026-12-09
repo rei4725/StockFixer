@@ -16,7 +16,7 @@ from src.trading.types import TradingGateStatus
 from src.utils.logger import get_logger
 from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 
-from .pending import _load_pending_exits, _log_pending_skips
+from .pending import _load_pending_exits, note_pending_skips
 from .recording import _record_order, _recorder
 from .rejection import _is_rejected
 from .stats import (
@@ -191,7 +191,7 @@ def _check_sl_tp_exits(
             stats["errors"] += 1
             note_exception(stats, symbol, "sl_tp_order")
 
-    _log_pending_skips("SL/TP", pending_skipped)
+    note_pending_skips(stats, "SL/TP", "sl_tp", pending_skipped)
     if short_read_error is not None:
         raise short_read_error
     return triggered

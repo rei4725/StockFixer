@@ -50,7 +50,7 @@ from .params import (
     _calc_split_ratio,
     _choose_order_params,
 )
-from .pending import _load_pending_exits, _log_pending_skips
+from .pending import _load_pending_exits, note_pending_skips
 from .recording import (
     _record_order,
     _recorder,
@@ -262,7 +262,7 @@ def run_order_steps(
             logger.error(f"[exec] 売り注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1
             note_exception(stats, symbol, "sell")
-    _log_pending_skips("売りシグナル", pending_skipped)
+    note_pending_skips(stats, "売りシグナル", "sell", pending_skipped)
     if sl_tp_error is not None:
         raise sl_tp_error  # 新規（買い・ショート）は出さない（#1281・#1548 と同じ形）
 
@@ -439,7 +439,7 @@ def run_order_steps(
                 logger.error(f"[exec] SHORT_COVER注文エラー ({symbol}): {e}", exc_info=True)
                 stats["errors"] += 1
                 note_exception(stats, symbol, "short_cover")
-        _log_pending_skips("SHORT_COVER", cover_skipped)
+        note_pending_skips(stats, "SHORT_COVER", "short_cover", cover_skipped)
 
         # 非保有（約定待ちの BUY を含む、#1333）かつ売りシグナルの銘柄に新規ショート（ゲート不合格は 0 件、下げの見込みの大きい順、#1383）
         short_entry_candidates = predictions[

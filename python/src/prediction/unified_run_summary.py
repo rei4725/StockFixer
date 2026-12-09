@@ -11,12 +11,15 @@ results/prediction_coverage/<JST の日付>.json の label ごとの節に残す
 
 import json
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any, Sequence
 
 from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import isoformat_utc, now_jst
 from src.utils.logger import get_logger
+
+if TYPE_CHECKING:
+    from src.prediction.predict_unified import BasePriceSkip
 
 # 完了の行は prediction_pipeline から切り出したもの。本番のログで同じ名前のまま追えるようにする
 logger = get_logger("src.prediction.prediction_pipeline")
@@ -38,12 +41,15 @@ def log_unified_prediction_summary(
     label: str = "統合モデル",
     all_keys: list[tuple[str, str]] | None = None,
     predicted_keys: list[tuple[str, str]] | None = None,
+    base_price_skips: "Sequence[BasePriceSkip] | None" = None,
 ) -> None:
     """予想を出した数と、出せなかった数を理由ごとに分けてログへ出し、日次の記録に残す。
 
     label は完了の行の括弧に入れるモデルの呼び名（challenger の影の予想で分ける #1139）。
     all_keys と predicted_keys が両方渡されたときだけ、予想した・古い・例外の銘柄を
     all_keys から引いた残りを other_symbols として節に書く（#2550）。ログの行は変えない。
+    base_price_skips が渡されたときだけ、基準の値段で飛ばした理由と足の日・特徴量の日を
+    base_price_skips として節に書く（#2895）。
     """
     n_other = n_total - n_rows - len(stale_keys) - len(error_keys)
     logger.info(
@@ -65,11 +71,26 @@ def log_unified_prediction_summary(
     if all_keys is not None and predicted_keys is not None:
         accounted = set(predicted_keys) | set(stale_keys) | set(error_keys)
         other_keys = [key for key in all_keys if key not in accounted]
-    _write_prediction_coverage(n_rows, n_total, stale_keys, error_keys, n_other, label, other_keys)
+    _write_prediction_coverage(
+        n_rows, n_total, stale_keys, error_keys, n_other, label, other_keys, base_price_skips
+    )
 
 
 def _symbols(keys: list[tuple[str, str]]) -> list[dict[str, str]]:
     return [{"market": str(m), "symbol": str(s)} for m, s in sorted(keys)]
+
+
+def _skips(skips: "Sequence[BasePriceSkip]") -> list[dict[str, str]]:
+    return [
+        {
+            "market": str(skip.market),
+            "symbol": str(skip.symbol),
+            "reason": str(skip.reason),
+            "bar_day": str(skip.bar_day),
+            "feature_day": str(skip.feature_day),
+        }
+        for skip in sorted(skips, key=lambda skip: (skip.market, skip.symbol))
+    ]
 
 
 def _read_existing(path: str) -> dict[str, Any]:
@@ -92,6 +113,7 @@ def _write_prediction_coverage(
     n_other: int,
     label: str,
     other_keys: list[tuple[str, str]] | None = None,
+    base_price_skips: "Sequence[BasePriceSkip] | None" = None,
 ) -> None:
     """その回の数と抜けた銘柄を label の節に書く（失敗しても例外は出さない）。"""
     try:
@@ -112,6 +134,8 @@ def _write_prediction_coverage(
         }
         if other_keys is not None:
             section["other_symbols"] = _symbols(other_keys)
+        if base_price_skips is not None:
+            section["base_price_skips"] = _skips(base_price_skips)
         payload[_SECTION_BY_LABEL.get(label, label)] = section
         write_json_atomic(path, payload)
     except Exception as e:
