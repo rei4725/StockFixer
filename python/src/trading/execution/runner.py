@@ -73,7 +73,9 @@ from .stats import (
     count_skip,
     note_exception,
     note_order,
+    note_zero_qty_exit,
     start_zero_qty,
+    start_zero_qty_exits,
 )
 
 logger = get_logger(__name__)
@@ -210,10 +212,13 @@ def run_order_steps(
             # 保有全数を成行売り。保有の一覧は銘柄によらず同じなので1回だけ読む（#1095）
             if sell_positions is None:
                 sell_positions = broker.get_positions()
+                start_zero_qty_exits(stats)  # 保有を読めた朝だけ [] にする（#2901）
             pos = next((p for p in sell_positions if p["symbol"].replace(".T", "") == symbol), None)
             # 返済の注文で拘束された分は売らない（#1764）
             qty = sellable_long_qty(pos) if pos is not None else 0
             if qty <= 0:
+                if pos is not None:  # 全株が拘束された保有を記録に残す（#2901）
+                    note_zero_qty_exit(stats, symbol, "sell", pos, is_short=False)
                 continue
             order_type, order_price, order_reason, order_session = _choose_order_params(
                 market=str(row["market"]),
@@ -389,6 +394,8 @@ def run_order_steps(
                 pos = next((p for p in short_positions if p["symbol"] == symbol), None)
                 qty = coverable_short_qty(pos) if pos is not None else 0  # 約定待ちを除く
                 if qty <= 0:
+                    if pos is not None:  # 全株が約定待ちの空売りを記録に残す（#2901）
+                        note_zero_qty_exit(stats, symbol, "short_cover", pos, is_short=True)
                     continue
                 current_price = float(row.get("current_price") or 0.0)
                 order_type, order_price, order_reason, order_session = _choose_order_params(
