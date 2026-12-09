@@ -214,24 +214,24 @@ class TestOrderZeroQtySymbolsRecord(unittest.TestCase):
         self.assertEqual(record["zero_qty_count"], 0)
         self.assertEqual(record["zero_qty_count"], _zero_sum(record))
 
-    def test_stopped_morning_has_empty_list_and_zero(self):
-        """新規を止めた朝は株数の判定まで来ないので空の一覧と 0"""
+    def test_stopped_morning_has_null_list_and_count(self):
+        """新規を止めた朝は株数の判定まで来ないので一覧と数は null（#2870）"""
         frame = pd.DataFrame([_row("1002", 0.18), _row("1003", 0.17)])
         _, record, sent = self._run(frame, gate=_STOPPED)
         self.assertTrue(record["trading_stopped"])
-        self.assertEqual(record["zero_qty_symbols"], [])
-        self.assertEqual(record["zero_qty_count"], 0)
+        self.assertIsNone(record["zero_qty_symbols"])
+        self.assertIsNone(record["zero_qty_count"])
         self.assertEqual(sent, [])
 
-    def test_failed_run_has_empty_list_and_zero(self):
-        """例外で落ちた朝（record_failed_run）は空の一覧と 0"""
+    def test_failed_run_has_null_list_and_count(self):
+        """走査より前に例外で落ちた朝（record_failed_run）は一覧と数は null（#2870）"""
         with patch("src.trading.execution.gate_record.now_jst", return_value=_NOW):
             record_failed_run(_new_stats(), RuntimeError("boom"), market="jp", mode="paper")
         with open(_record_path(), encoding="utf-8") as f:
             record = json.load(f)
         self.assertEqual(record["entry_error"], "RuntimeError('boom')")
-        self.assertEqual(record["zero_qty_symbols"], [])
-        self.assertEqual(record["zero_qty_count"], 0)
+        self.assertIsNone(record["zero_qty_symbols"])
+        self.assertIsNone(record["zero_qty_count"])
 
 
 @patch(

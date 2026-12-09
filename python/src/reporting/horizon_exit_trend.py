@@ -10,7 +10,7 @@
 - 同じ日の2回（8:50 と 9:00）は別の行にする。対象なしの日（件数が全部0）も1行で出す
 - counts の鍵が無い・数でない値は、0 でなく欠け（null）にする
 - targets_long・targets_short は対象の銘柄の数（リストでなければ欠け）
-- failed・no_position の銘柄名は ; でつなぐ（空のリストは空の文字列、リストでなければ欠け）
+- failed・no_position・exited・zero_qty・pending の銘柄名は ; でつなぐ（空のリストは空の文字列、リストでなければ欠け）
 """
 
 import re
@@ -30,7 +30,8 @@ COUNT_KEYS: list[str] = ["exited", "no_position", "zero_qty", "pending", "failed
 
 _TARGET_COLUMNS: list[str] = ["targets_long", "targets_short"]
 
-_SYMBOL_KEYS: list[str] = ["failed", "no_position"]
+# 前からの2列の後に、exited・zero_qty・pending を足す（#2878）。既存の列の並びは変えない
+_SYMBOL_KEYS: list[str] = ["failed", "no_position", "exited", "zero_qty", "pending"]
 
 SYMBOL_COLUMNS: list[str] = [f"{key}_symbols" for key in _SYMBOL_KEYS]
 
