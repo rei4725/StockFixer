@@ -54,18 +54,26 @@ def run_weekly_optimization():
             logger.info("最適化エンジン: グリッドサーチ")
             # 回ごとの始まりと残りの数を残す。消えた回は終わりの欄が空のまま残る（#2479）
             run_record = start_optimize_run_record(tasks, OPTIMIZATION_SKIP_DAYS)
-            # 全銘柄で丸1日以上かかり、デプロイの起き直しで消えた回は補完で始め直す。
-            # その週に済んだ銘柄を飛ばし、続きから進める（#1081）
-            results = run_optimize_batch(
-                tasks,
-                model_type="XGBoostModel",
-                ensemble=False,
-                source="file",
-                n_splits=5,
-                max_workers=3,
-                sort_by="sharpe_ratio",
-                skip_days=OPTIMIZATION_SKIP_DAYS,
-            )
+            # 走る間のメモリを測り、最大と時刻を記録に残す。消える原因が OOM かを確かめる（#2893）
+            from src.orchestration.jobs.optimize_memory_trace import OptimizeMemoryTracer
+
+            memory_tracer = OptimizeMemoryTracer(run_record)
+            memory_tracer.start()
+            try:
+                # 全銘柄で丸1日以上かかり、デプロイの起き直しで消えた回は補完で始め直す。
+                # その週に済んだ銘柄を飛ばし、続きから進める（#1081）
+                results = run_optimize_batch(
+                    tasks,
+                    model_type="XGBoostModel",
+                    ensemble=False,
+                    source="file",
+                    n_splits=5,
+                    max_workers=3,
+                    sort_by="sharpe_ratio",
+                    skip_days=OPTIMIZATION_SKIP_DAYS,
+                )
+            finally:
+                memory_tracer.stop()
             finish_optimize_run_record(run_record, results)
     except Exception as e:
         # 全体が落ちた回は失敗と知らせたうえで投げ直し、run_job に error と記録させる（#973）

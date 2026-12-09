@@ -28,10 +28,10 @@ def test_read_failure_raises(mock_streak, mock_read_sql, mock_con):
 @patch(f"{_ACC}.pd.read_sql", return_value=pd.DataFrame())
 @patch("src.orchestration.jobs.drift_check.record_drift_warn_streak")
 def test_no_rows_skips(mock_streak, mock_read_sql, mock_con):
-    """採点の行が1件も無い日は今までどおり例外にならずスキップする。"""
+    """採点の行が1件も無い日は例外にならずスキップし、連続回数を据え置く（#2882）。"""
     assert run_daily_drift_check() is None
 
-    mock_streak.assert_not_called()
+    mock_streak.assert_called_once_with(False, not_evaluated=True)
 
 
 @patch(f"{_ACC}._db_connection", return_value=nullcontext(MagicMock()))

@@ -24,9 +24,11 @@ class OrderExecutionStats(TypedDict):
     skipped_min_change: int
     skip_reasons: dict[str, int]  # skipped の理由ごとの数。和は skipped と一致する（#1765）
     # 業種の上限で落とした新規買いの候補の業種ごとの数。和は skip_reasons の sector_cap（#1908）
-    sector_cap_by_sector: dict[str, int]
+    # 業種の上限を当てなかった朝は None（#2870）
+    sector_cap_by_sector: dict[str, int] | None
     # 株数0で飛ばした新規の候補。行は symbol・side（buy か short）・reason・price・lot_cost（#2610）
-    zero_qty_symbols: list[dict[str, Any]]
+    # 新規の候補の走査に入らなかった朝は None（#2870）
+    zero_qty_symbols: list[dict[str, Any]] | None
     errors: int
     trading_stopped: bool
     stop_reason: str | None
@@ -46,6 +48,9 @@ class OrderExecutionStats(TypedDict):
     held_symbols_list: list[str]
     # SL/TP を評価できなかった保有。走査に入らなかった朝は None（#2846）
     sl_tp_unevaluable_symbols: list[str] | None
+    # 約定待ちの決済のため飛ばした決済。行は symbol と step（sl_tp・sell・short_cover）。
+    # どの道の走査にも入らなかった朝は None（#2888）
+    pending_exit_skipped_symbols: list[dict[str, str]] | None
     sl_tp_rejected_symbols: list[str]  # SL/TP の決済を送ったが断られた銘柄（#2279）
     order_rejected_symbols: list[str]  # 予想の売り・新規・SHORT_COVER を送ったが断られた（#2297）
     # 例外で落ちた注文の銘柄。行は symbol と step（sl_tp_check・sell・buy など。#2526）
@@ -71,8 +76,8 @@ def _new_stats() -> OrderExecutionStats:
         "skipped": 0,
         "skipped_min_change": 0,
         "skip_reasons": {},
-        "sector_cap_by_sector": {},
-        "zero_qty_symbols": [],
+        "sector_cap_by_sector": None,  # 業種の上限を当てた朝だけ {} から数える（#2870）
+        "zero_qty_symbols": None,  # 新規の候補の走査に入った朝だけ [] から足す（#2870）
         "errors": 0,
         "trading_stopped": False,
         "stop_reason": None,
@@ -88,6 +93,7 @@ def _new_stats() -> OrderExecutionStats:
         "n_held_symbols": 0,
         "held_symbols_list": [],
         "sl_tp_unevaluable_symbols": None,
+        "pending_exit_skipped_symbols": None,
         "sl_tp_rejected_symbols": [],
         "order_rejected_symbols": [],
         "order_exception_symbols": [],
@@ -156,6 +162,18 @@ def order_failure_count(stats: Mapping[str, Any]) -> int:
     return errors - count_params_gate(stats) - count_params_default_holdings(stats)
 
 
+def start_zero_qty(stats: OrderExecutionStats) -> list[dict[str, Any]]:
+    """株数の計算に入る朝に zero_qty_symbols を [] で始め、その一覧を返す（#2870）。
+
+    入らなかった朝は None のまま残し、記録で null にして、測って0件だった朝と分ける。
+    """
+    rows = stats.get("zero_qty_symbols")
+    if rows is None:
+        rows = []
+        stats["zero_qty_symbols"] = rows
+    return rows
+
+
 def note_zero_qty(
     stats: OrderExecutionStats, symbol: str, side: str, reason: str, price: float, lot: int
 ) -> None:
@@ -163,7 +181,7 @@ def note_zero_qty(
 
     行の形は 16:30 の RuleGateRecord.zero_qty_symbols（#1997）にそろえ、side（buy か short）を足す。
     """
-    stats.setdefault("zero_qty_symbols", []).append(
+    start_zero_qty(stats).append(
         {
             "symbol": str(symbol),
             "side": side,
