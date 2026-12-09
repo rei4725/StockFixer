@@ -9,6 +9,11 @@ from datetime import datetime
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
+from src.prediction.predict_unified import (
+    BASE_PRICE_DATE_MISMATCH,
+    BASE_PRICE_NO_BARS,
+    BasePriceSkip,
+)
 from src.prediction.unified_run_summary import log_unified_prediction_summary
 from src.utils.data_path_utils import get_results_dir
 
@@ -95,6 +100,65 @@ def test_other_symbols_key_absent_without_predicted_keys() -> None:
     section = _read_record()["production"]
     assert "other_symbols" not in section
     assert section["n_other"] == 1
+
+
+def test_base_price_skips_are_recorded_in_market_symbol_order() -> None:
+    skips = [
+        BasePriceSkip(
+            market="us",
+            symbol="LMT",
+            reason=BASE_PRICE_DATE_MISMATCH,
+            bar_day="2026-12-07",
+            feature_day="2026-12-08",
+        ),
+        BasePriceSkip(market="us", symbol="AES", reason=BASE_PRICE_NO_BARS),
+    ]
+    with patch(NOW_PATH, return_value=FIXED_NOW):
+        log_unified_prediction_summary(
+            n_rows=1,
+            n_total=3,
+            stale_keys=[],
+            error_keys=[],
+            all_keys=[("us", "AES"), ("us", "LMT"), ("us", "AAPL")],
+            predicted_keys=[("us", "AAPL")],
+            base_price_skips=skips,
+        )
+    section = _read_record()["production"]
+    assert section["base_price_skips"] == [
+        {
+            "market": "us",
+            "symbol": "AES",
+            "reason": BASE_PRICE_NO_BARS,
+            "bar_day": "",
+            "feature_day": "",
+        },
+        {
+            "market": "us",
+            "symbol": "LMT",
+            "reason": BASE_PRICE_DATE_MISMATCH,
+            "bar_day": "2026-12-07",
+            "feature_day": "2026-12-08",
+        },
+    ]
+    assert section["other_symbols"] == [
+        {"market": "us", "symbol": "AES"},
+        {"market": "us", "symbol": "LMT"},
+    ]
+
+
+def test_base_price_skips_key_absent_when_not_given() -> None:
+    with patch(NOW_PATH, return_value=FIXED_NOW):
+        log_unified_prediction_summary(
+            n_rows=1,
+            n_total=2,
+            stale_keys=[],
+            error_keys=[],
+            all_keys=[("us", "AES"), ("us", "AAPL")],
+            predicted_keys=[("us", "AAPL")],
+        )
+    section = _read_record()["production"]
+    assert "base_price_skips" not in section
+    assert section["other_symbols"] == [{"market": "us", "symbol": "AES"}]
 
 
 def test_rerun_of_same_section_overwrites() -> None:

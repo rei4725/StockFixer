@@ -6,6 +6,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 8:50 の記録には SL/TP を評価できなかった保有の銘柄と数も写す（#1516）。
 断られた SL/TP の決済と予想の注文の銘柄と数も写し、16:30 は errors に数えた注文の銘柄を写す（#2514）。
 8:50 の記録には例外で落ちた SL/TP と予想の注文の銘柄も step つきで写す（#2526）。
+8:50 の記録には約定待ちの決済のため飛ばした決済の銘柄も step つきで写す（#2888）。
 売りの判定に使える予想が無かった保有の銘柄と数も写し、判定をしなかった日は null にする（#1530）。
 16:30 の記録にはシグナルを出せなかった銘柄と、そのうち保有中の銘柄の一覧と数も写す（#1520）。
 その日のルールの判定の対象に入らなかった保有の一覧と数も写す（#1527）。
@@ -172,6 +173,15 @@ def save_order_gate_record(
             list(unevaluable) if unevaluable is not None else None
         )
         payload["sl_tp_unevaluable_count"] = None if unevaluable is None else len(unevaluable)
+        # 約定待ちの決済のため飛ばした SL/TP・売り・SHORT_COVER を step つきで（#2888）。
+        # どの道の走査にも入らなかった朝は null（#2846 と同じ形）
+        pending_skips = stats.get("pending_exit_skipped_symbols")
+        payload["pending_exit_skipped_symbols"] = (
+            None if pending_skips is None else [dict(row) for row in pending_skips]
+        )
+        payload["pending_exit_skipped_count"] = (
+            None if pending_skips is None else len(pending_skips)
+        )
         # 断られた SL/TP の決済と予想の注文の銘柄（#2514）。stats を写すだけ
         sl_tp_rejected = list(stats.get("sl_tp_rejected_symbols") or [])
         payload["sl_tp_rejected_symbols"] = sl_tp_rejected
@@ -215,6 +225,8 @@ class RuleGateRecord:
     日（新規買いを止めた・保有を読めない・判定の手順が落ちた）は両方 None で書く（#2858）。
     stopped_buy_symbols は株数を決める前に止めた新規買いの銘柄ごとの行（symbol・reason は
     skip_reasons の鍵）で、記録の stopped_buy_count はその数（#2829）。株数0の分は入れない。
+    保有を読めなかった日は、記録の skip_reasons・skipped・stopped_buy_symbols・
+    stopped_buy_count を null で書く（#2894。save_rule_gate_record の held_symbols=None）。
     """
 
     market: str
@@ -299,7 +311,8 @@ def save_rule_gate_record(
     held_symbols のうち signals にも unavailable_symbols にも入らない銘柄は、その日のルールの
     判定の対象に入らなかった保有として、銘柄の順の一覧と数に写す（#1527）。
     held_symbols=None は保有を読めなかった日で、保有で分ける一覧と数を空と 0 でなく null にし、
-    判定した日の「該当なし」と分ける（#1549）。
+    判定した日の「該当なし」と分ける（#1549）。その日はシグナルを走査しないので、
+    skip_reasons・skipped・stopped_buy_symbols・stopped_buy_count も null にする（#2894）。
     """
     try:
         now = now_jst()
@@ -325,6 +338,10 @@ def save_rule_gate_record(
         payload["unavailable_held_count"] = None if held_rows is None else len(held_rows)
         payload["unjudged_held_symbols"] = unjudged
         payload["unjudged_held_count"] = None if unjudged is None else len(unjudged)
+        if held_symbols is None:
+            # シグナルを走査していない日は、止めた買い0件の日と分けて null にする（#2894）
+            for key in ("skip_reasons", "skipped", "stopped_buy_symbols", "stopped_buy_count"):
+                payload[key] = None
         _write_record(dest, payload)
     except Exception:
         logger.error("[rule] 新規を止めた判定の記録に失敗（発注は続ける）", exc_info=True)
