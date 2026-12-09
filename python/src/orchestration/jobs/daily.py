@@ -407,6 +407,7 @@ def run_daily_settle_orders(notify_when_none: bool = True) -> int:
 
     from src.infrastructure.persistence.trade_diff_repository import PostgresTradeDiffSink
     from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
+    from src.orchestration.jobs.settle_record import write_settle_record
     from src.trading.brokers.paper.paper_broker import PaperBroker
 
     logger.info("=== ペーパートレード約定処理開始 ===")
@@ -419,7 +420,9 @@ def run_daily_settle_orders(notify_when_none: bool = True) -> int:
         logger.info("=== 約定処理完了: %s 件 ===", len(settled))
     except Exception as e:
         logger.error("約定処理失敗: %s", e, exc_info=True)
+        write_settle_record(None, error=str(e))  # 回の内訳を results/settle に残す（#2876）
         raise
+    write_settle_record(broker.last_settle_outcomes)
     from src.orchestration.jobs.settle_notify import notify_settle_result, record_held_limit_count
 
     # 締めの回は、引け待ちに数えるのをこの回が場中の足で据え置いた指値だけにする（#2307）

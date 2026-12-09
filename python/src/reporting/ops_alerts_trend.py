@@ -19,6 +19,7 @@ from src.reporting.drift_check_trend import (
     format_drift_check_markdown,
     read_drift_check_files,
 )
+from src.reporting.json_reports import int_or_none, text_or_none
 
 BASE_COLUMNS: list[str] = ["date", "dispatch", "triggered_rule_ids"]
 
@@ -29,16 +30,6 @@ DEFAULT_RULE_IDS: tuple[str, ...] = (
     "NF-303-4",
     "NF-303-5",
 )
-
-
-def _integer(value: Any) -> int | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value)
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
 
 
 def _triggered_rule_ids(data: dict) -> str | None:
@@ -83,7 +74,7 @@ def build_ops_alerts_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
     for date, data in sorted(records, key=lambda r: r[0]):
         row: dict[str, Any] = {
             "date": date,
-            "dispatch": _text(data.get("dispatch")),
+            "dispatch": text_or_none(data.get("dispatch")),
             "triggered_rule_ids": _triggered_rule_ids(data),
         }
         rules = _rules(data)
@@ -91,8 +82,8 @@ def build_ops_alerts_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
             rule = (rules or {}).get(rule_id, {})
             triggered = rule.get("triggered")
             row[f"triggered_{rule_id}"] = triggered if isinstance(triggered, bool) else None
-            row[f"count_{rule_id}"] = _integer(rule.get("consecutive_count"))
-            row[f"threshold_{rule_id}"] = _integer(rule.get("threshold"))
+            row[f"count_{rule_id}"] = int_or_none(rule.get("consecutive_count"))
+            row[f"threshold_{rule_id}"] = int_or_none(rule.get("threshold"))
         rows.append(row)
     df = pd.DataFrame(rows, columns=columns)
     # 空が混じっても 3.0 でなく 3 と出るよう、欠けを持てる整数・真偽の列にする

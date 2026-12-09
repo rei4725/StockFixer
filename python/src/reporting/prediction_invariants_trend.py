@@ -19,6 +19,7 @@ from src.reporting.drift_check_trend import (
     format_drift_check_markdown,
     read_drift_check_files,
 )
+from src.reporting.json_reports import int_or_none
 
 BASE_COLUMNS: list[str] = [
     "date",
@@ -36,11 +37,6 @@ def _number(value: Any) -> float | int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return value
-
-
-def _integer(value: Any) -> int | None:
-    number = _number(value)
-    return int(number) if number is not None else None
 
 
 def _direction_counts(data: dict) -> dict[str, dict] | None:
@@ -66,7 +62,7 @@ def _market_cells(counts: dict | None) -> tuple[int | None, float | None]:
     if total is None:
         return None, None
     share = float(up) / float(total) if up is not None and total > 0 else None
-    return _integer(total), share
+    return int_or_none(total), share
 
 
 def market_columns(markets: list[str]) -> list[str]:
@@ -96,7 +92,7 @@ def build_prediction_invariants_trend(records: list[tuple[str, dict]]) -> pd.Dat
         row: dict[str, Any] = {
             "date": date,
             "violation_ids": _violation_ids(data),
-            "symbol_count": _integer(details.get("symbol_count")),
+            "symbol_count": int_or_none(details.get("symbol_count")),
             "median_model_count": _number(details.get("median_model_count")),
             "diff_ratio_stdev": _number(details.get("diff_ratio_stdev")),
             "compared_with_previous": compared if isinstance(compared, bool) else None,
