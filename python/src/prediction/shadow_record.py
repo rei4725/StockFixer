@@ -45,6 +45,9 @@ _RANK_KEYS = (
     "challenger_daily_rank_corr_t",
     "challenger_daily_rank_corr_n_days",
     "challenger_daily_rank_corr_by_market",
+    # 値の元になった別々の取引日の数（#2941）。判定には使わない
+    "production_daily_rank_corr_n_trading_days",
+    "challenger_daily_rank_corr_n_trading_days",
 )
 
 
