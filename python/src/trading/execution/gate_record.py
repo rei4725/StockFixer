@@ -211,6 +211,8 @@ class RuleGateRecord:
     日（新規買いを止めた・保有を読めない・判定の手順が落ちた）は両方 None で書く（#2858）。
     stopped_buy_symbols は株数を決める前に止めた新規買いの銘柄ごとの行（symbol・reason は
     skip_reasons の鍵）で、記録の stopped_buy_count はその数（#2829）。株数0の分は入れない。
+    保有を読めなかった日は、記録の skip_reasons・skipped・stopped_buy_symbols・
+    stopped_buy_count を null で書く（#2894。save_rule_gate_record の held_symbols=None）。
     """
 
     market: str
@@ -295,7 +297,8 @@ def save_rule_gate_record(
     held_symbols のうち signals にも unavailable_symbols にも入らない銘柄は、その日のルールの
     判定の対象に入らなかった保有として、銘柄の順の一覧と数に写す（#1527）。
     held_symbols=None は保有を読めなかった日で、保有で分ける一覧と数を空と 0 でなく null にし、
-    判定した日の「該当なし」と分ける（#1549）。
+    判定した日の「該当なし」と分ける（#1549）。その日はシグナルを走査しないので、
+    skip_reasons・skipped・stopped_buy_symbols・stopped_buy_count も null にする（#2894）。
     """
     try:
         now = now_jst()
@@ -321,6 +324,10 @@ def save_rule_gate_record(
         payload["unavailable_held_count"] = None if held_rows is None else len(held_rows)
         payload["unjudged_held_symbols"] = unjudged
         payload["unjudged_held_count"] = None if unjudged is None else len(unjudged)
+        if held_symbols is None:
+            # シグナルを走査していない日は、止めた買い0件の日と分けて null にする（#2894）
+            for key in ("skip_reasons", "skipped", "stopped_buy_symbols", "stopped_buy_count"):
+                payload[key] = None
         _write_record(dest, payload)
     except Exception:
         logger.error("[rule] 新規を止めた判定の記録に失敗（発注は続ける）", exc_info=True)
