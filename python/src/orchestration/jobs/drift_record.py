@@ -31,6 +31,11 @@ OVER_CAP = "over_cap"  # 再学習の上限の外
 # 判定した銘柄が0の日の理由（#2784）
 BELOW_MIN_SAMPLES_AFTER_BOUNDARY = "below_min_samples_after_boundary"
 BELOW_MIN_SAMPLES = "below_min_samples"  # production の版の境が分からない日
+# 採点の行が1つも無い日（昇格の翌朝など。#2882）
+NO_ROWS_AFTER_BOUNDARY = "no_rows_after_boundary"
+NO_ROWS = "no_rows"  # production の版の境が分からない日
+# 最後の予想が古い銘柄を外したら何も残らなかった日（#2882）
+NO_CURRENT_SYMBOLS = "no_current_symbols"
 NOT_EVALUATED_KEY = "not_evaluated"
 
 
@@ -93,6 +98,33 @@ class DriftCheckRecord:
     retrain_seconds: float | None = None
     # 判定した銘柄が0の日だけ書く。1以上の日は鍵ごと書かない（#2784）
     not_evaluated: DriftNotEvaluated | None = None
+
+
+def build_skipped_day_record(
+    reason: str,
+    changed_at: datetime | None,
+    min_samples: int,
+    warn_share: float,
+    mae_threshold: float,
+    hit_rate_threshold: float,
+) -> DriftCheckRecord:
+    """判定に入る前に銘柄が残らなかった日の記録を組む（#2882）。線は下限・上限のまま書く。"""
+    return DriftCheckRecord(
+        n_evaluated=0,
+        n_triggered=0,
+        triggered_share=0.0,
+        warn_share=float(warn_share),
+        warn=False,
+        mae_threshold=float(mae_threshold),
+        hit_rate_threshold=float(hit_rate_threshold),
+        triggered_symbols=[],
+        not_evaluated=DriftNotEvaluated(
+            reason,
+            0,
+            int(min_samples),
+            None if changed_at is None else isoformat_utc(changed_at),
+        ),
+    )
 
 
 def _number_or_none(value: Any) -> float | None:

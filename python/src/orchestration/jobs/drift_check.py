@@ -9,14 +9,22 @@ from datetime import datetime, timedelta, timezone
 from src.orchestration.jobs.alert_streaks import record_drift_warn_streak
 from src.orchestration.jobs.common import _drift_check_lock, skip_if_running
 from src.orchestration.jobs.drift_record import (
+    NO_CURRENT_SYMBOLS,
+    NO_ROWS,
+    NO_ROWS_AFTER_BOUNDARY,
     DriftCheckRecord,
     build_not_evaluated,
+    build_skipped_day_record,
     build_triggered_symbols,
     elapsed_seconds,
     read_timer,
     write_drift_check_record,
 )
-from src.reporting.drift_thresholds import load_drift_thresholds, select_drifted_symbols
+from src.reporting.drift_thresholds import (
+    DriftThresholds,
+    load_drift_thresholds,
+    select_drifted_symbols,
+)
 from src.reporting.kpi import drop_stale_symbols
 from src.utils.logger import get_logger
 
@@ -48,6 +56,23 @@ def _is_recently_retrained(market: str, symbol: str) -> bool:
         if mtime < cutoff:
             return False
     return True
+
+
+def _record_skipped_day(
+    reason: str, changed_at: datetime | None, thresholds: DriftThresholds
+) -> None:
+    """判定に入る前に銘柄が残らなかった日に、連続回数を据え置き、日の記録を残す（#2796・#2882）。"""
+    record_drift_warn_streak(False, not_evaluated=True)
+    write_drift_check_record(
+        build_skipped_day_record(
+            reason,
+            changed_at,
+            thresholds.min_samples,
+            thresholds.warn_share,
+            thresholds.mae_threshold,
+            thresholds.hit_rate_threshold,
+        )
+    )
 
 
 @skip_if_running(_drift_check_lock, "日次ドリフトチェック")
@@ -101,6 +126,8 @@ def run_daily_drift_check():
     )
     if summary is None or summary.empty:
         logger.info("ドリフトチェック: 精度データなし（スキップ）")
+        reason = NO_ROWS if changed_at is None else NO_ROWS_AFTER_BOUNDARY
+        _record_skipped_day(reason, changed_at, thresholds)
         return
 
     # ウォッチリストから外れて予想が止まった銘柄の凍った採点を、線の中央値・連続回数・
@@ -114,9 +141,8 @@ def run_daily_drift_check():
         before - len(summary),
     )
     if summary.empty:
-        # 判定した銘柄が0の日なので連続回数は据え置く（#2796）
-        record_drift_warn_streak(False, not_evaluated=True)
         logger.info("ドリフトチェック: 今の銘柄の精度データなし（スキップ）")
+        _record_skipped_day(NO_CURRENT_SYMBOLS, changed_at, thresholds)
         return
 
     # 線を全銘柄の中央値に合わせる判定は月次レポートと共通（#1020・#1045・#1089）
