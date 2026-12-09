@@ -414,8 +414,15 @@ def predict_with_challenger_unified(
                 if result is not None:
                     results.append(result)
 
+    # 飛ばした銘柄を production と突き合わせられるよう other_symbols も書く（#2956）
     log_unified_prediction_summary(
-        len(results), len(all_keys), stale_keys, error_keys, label="challenger 統合モデル"
+        len(results),
+        len(all_keys),
+        stale_keys,
+        error_keys,
+        label="challenger 統合モデル",
+        all_keys=[(m, s) for m, s in all_keys],
+        predicted_keys=[(r.market, r.symbol) for r in results],
     )
     if on_error is not None:
         for market, symbol in error_keys:
