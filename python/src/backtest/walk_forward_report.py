@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import pandas as pd
 
@@ -18,7 +18,9 @@ from src.backtest.pipeline import run_backtest_walk_forward
 from src.backtest.walk_forward_progress import (
     append_partial_row,
     done_keys,
-    load_partial_rows,
+    load_partial_state,
+    mark_done,
+    mark_writing,
     partial_path,
     remove_other_weeks,
     start_partial,
@@ -279,6 +281,16 @@ def _record_row(rows: list[dict[str, Any]], progress_path: Path, row: dict[str, 
         logger.error(f"[WF] 途中のファイルへの書き足し失敗: {progress_path}: {exc}", exc_info=True)
 
 
+def _mark(writer: Callable[[Path, Any], None], progress_path: Path, value: Any) -> None:
+    """途中のファイルに印を書き足す。落ちてもレポートは書き終える（#2950）。"""
+    try:
+        writer(progress_path, value)
+    except Exception as exc:
+        logger.error(
+            f"[WF] 途中のファイルへの印の書き足し失敗: {progress_path}: {exc}", exc_info=True
+        )
+
+
 def run_walk_forward_comparison_report(
     tasks: list,
     model_type: str = "XGBoostModel",
@@ -323,18 +335,27 @@ def run_walk_forward_comparison_report(
     week_key = week_key_at()
     remove_other_weeks(report_dir, week_key)
     progress_path = partial_path(report_dir, week_key)
+    state = load_partial_state(progress_path, run_params)
+    # 同じ週・同じ条件で全部済んでいれば、回し直さず前に書いたファイルの道を返す（#2950）
+    if state.done is not None and Path(str(state.done.get("summary_path"))).exists():
+        logger.info(
+            f"[WF] この週は済んでいるので回さない: {progress_path.name} "
+            f"summary={Path(str(state.done['summary_path'])).name}"
+        )
+        return dict(state.done)
+    # wf_summary を書いた後に消えた回は、同じ名前で書き直して同じ週の分を2つにしない（#2950）
+    if state.writing_ts is not None:
+        ts = state.writing_ts
     target_keys = {(str(t.market), str(t.symbol)) for t in targets}
     rows: list[dict[str, Any]] = [
-        r
-        for r in load_partial_rows(progress_path, run_params)
-        if (str(r.get("market")), str(r.get("symbol"))) in target_keys
+        r for r in state.rows if (str(r.get("market")), str(r.get("symbol"))) in target_keys
     ]
     finished = done_keys(rows)
     resumed = len(rows)
     failed = sum(1 for r in rows if r.get("error") is not None)
     if rows:
         logger.info(f"[WF] 途中のファイルから続ける: {progress_path.name} 済み={len(rows)}")
-    start_partial(progress_path, run_params, rows)
+    start_partial(progress_path, run_params, rows, writing_ts=state.writing_ts)
 
     for task in targets:
         market = task.market
@@ -406,6 +427,8 @@ def run_walk_forward_comparison_report(
         logger.info(f"[WF] 実行完了: {market}/{symbol}")
 
     current_df = pd.DataFrame(rows)
+    if state.writing_ts is None:
+        _mark(mark_writing, progress_path, ts)
     summary_path = report_dir / f"wf_summary_{ts}.csv"
     current_df.to_csv(summary_path, index=False, encoding="utf-8-sig")
 
@@ -426,8 +449,6 @@ def run_walk_forward_comparison_report(
     )
     markdown_path = report_dir / f"wf_comparison_{ts}.md"
     markdown_path.write_text(markdown, encoding="utf-8")
-    # 全部済んだ週の途中のファイルは消す。wf_summary が済んだ記録になる（#1931）
-    progress_path.unlink(missing_ok=True)
 
     err_col = current_df.get("error")
     success = len(current_df[err_col.isna()]) if err_col is not None else len(current_df)
@@ -444,6 +465,8 @@ def run_walk_forward_comparison_report(
         "resumed": int(resumed),
         "failed_symbols": _failed_symbol_lines(rows, _FAILED_RESULT_LIMIT),
     }
+    # 全部済んだ週の途中のファイルは消さず、済んだ印を残す。補完の回はこれを返す（#2950）
+    _mark(mark_done, progress_path, result)
 
     logger.info(
         "Walk-Forward比較レポート完了: "
