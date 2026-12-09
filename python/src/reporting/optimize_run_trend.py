@@ -11,6 +11,9 @@
   その市場の remaining と oldest_optimized は空にする
 - finished は finished_at が入っているか。途中で消えた回は False で、数の列は空になる
 - 市場の列は jp・us を必ず置き、記録に他の市場があれば名前の順に足す
+- memory_peak（#2893）から RSS・cgroup の最大と上限を MiB で、最大と上限の比、測った数、
+  最後の時刻を読む（#2964）。memory_peak が無い・null の回と数でない値は 0 でなく空にする。
+  比は上限が空か 0 なら空にする
 """
 
 import re
@@ -20,7 +23,13 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
-from src.reporting.json_reports import int_or_none, read_named_json_files, text_or_none
+from src.reporting.json_reports import (
+    exact_int_or_none,
+    finite_number,
+    int_or_none,
+    read_named_json_files,
+    text_or_none,
+)
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -35,7 +44,15 @@ BASE_COLUMNS: list[str] = [
     "skipped",
     "failed",
     "n_error_symbols",
+    "rss_peak_mib",
+    "cgroup_peak_mib",
+    "cgroup_max_mib",
+    "cgroup_peak_ratio",
+    "memory_samples",
+    "last_sampled_at",
 ]
+
+_BYTES_PER_MIB = 1024 * 1024
 
 DEFAULT_MARKETS: tuple[str, ...] = ("jp", "us")
 
@@ -87,6 +104,28 @@ def _n_error_symbols(data: dict) -> int | None:
     return total
 
 
+def _mib(value: Any) -> float | None:
+    number = finite_number(value)
+    return None if number is None else number / _BYTES_PER_MIB
+
+
+def _memory_peak(data: dict) -> dict[str, Any]:
+    """memory_peak（#2893）を MiB・比・測った数・最後の時刻の列にする（無ければ空）。"""
+    peak = data.get("memory_peak")
+    peak = peak if isinstance(peak, dict) else {}
+    current = finite_number(peak.get("cgroup_current_bytes"))
+    limit = finite_number(peak.get("cgroup_max_bytes"))
+    ratio = current / limit if current is not None and limit else None
+    return {
+        "rss_peak_mib": _mib(peak.get("rss_bytes")),
+        "cgroup_peak_mib": _mib(current),
+        "cgroup_max_mib": _mib(limit),
+        "cgroup_peak_ratio": ratio,
+        "memory_samples": exact_int_or_none(peak.get("samples")),
+        "last_sampled_at": text_or_none(peak.get("last_sampled_at")),
+    }
+
+
 def market_columns(markets: list[str]) -> list[str]:
     """市場ごとの列の名前（remaining_<market>・oldest_optimized_<market> の順）。"""
     columns: list[str] = []
@@ -123,6 +162,7 @@ def build_optimize_run_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
             "failed": int_or_none(totals.get("failed")),
             "n_error_symbols": _n_error_symbols(data),
         }
+        row.update(_memory_peak(data))
         backlog = _backlog(data)
         for market in markets:
             entry = backlog.get(market)
@@ -133,10 +173,13 @@ def build_optimize_run_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=columns)
     # 空が混じっても 16.0 でなく 16 と出るよう、欠けを持てる整数の列にする
     int_columns = ["n_targets", "success", "skipped", "failed", "n_error_symbols"]
+    int_columns += ["memory_samples"]
     int_columns += [f"remaining_{m}" for m in markets]
     df = df.astype(dict.fromkeys(int_columns, "Int64"))
     df["finished"] = df["finished"].astype("boolean")
-    df["duration_min"] = df["duration_min"].astype("float64")
+    float_columns = ["duration_min", "rss_peak_mib", "cgroup_peak_mib", "cgroup_max_mib"]
+    float_columns += ["cgroup_peak_ratio"]
+    df = df.astype(dict.fromkeys(float_columns, "float64"))
     return df
 
 
