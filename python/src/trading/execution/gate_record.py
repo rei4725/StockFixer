@@ -154,8 +154,13 @@ def save_order_gate_record(
         # 相関ゲートが ENC を数えた銘柄（#2594。16:30 の #2595 と同じ鍵）。評価しなかった朝は null（#2835）
         corr_symbols = stats.get("correlation_symbols")
         payload["correlation_symbols"] = list(corr_symbols) if corr_symbols is not None else None
-        # skipped の理由ごとの数（#1765）。鍵は 16:30 の RuleGateRecord とそろえる
-        payload["skip_reasons"] = dict(stats.get("skip_reasons") or {})
+        # skipped の理由ごとの数（#1765）。鍵は 16:30 の RuleGateRecord とそろえる。
+        # 売りと新規の走査に入らなかった朝は3つを null にし、飛ばし0件の朝と分ける（#2908）
+        unscanned = token_error is not None or stats.get("held_without_prediction_symbols") is None
+        payload["skip_reasons"] = None if unscanned else dict(stats.get("skip_reasons") or {})
+        if unscanned:
+            payload["skipped"] = None
+            payload["skipped_min_change"] = None
         # 業種の上限で落とした候補の業種ごとの数（#1908）。和は skip_reasons の sector_cap。
         # 業種の上限を当てなかった朝は null にし、当てて0件だった朝の {} と分ける（#2870）
         by_sector = stats.get("sector_cap_by_sector")

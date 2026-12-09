@@ -308,6 +308,40 @@ def _today_rows(model_rows: pd.DataFrame, snapshot: pd.DataFrame, model: str) ->
     return model_rows.merge(keys[is_latest], on=_KEY, how="inner")
 
 
+def _previous_version_today(
+    all_rows: pd.DataFrame,
+    kept_rows: pd.DataFrame,
+    snapshot: pd.DataFrame,
+    model: str,
+    version_since: str | None,
+) -> dict | None:
+    """今日の採点の行のうち版の境より前のもの（前の版の予想）の採点を返す（#2907）。
+
+    入れ替え・学び直しの翌朝は、今日採点した予想を前の版が出しているので、今の版の欄は
+    0件になる。その日の採点がどの日の JSON にも残らないよう、別の欄に書く。境より前の行が
+    無ければ None。今の版の欄と4週の窓の数え方は変えない。
+    """
+    if version_since is None:
+        return None
+    today_all = _today_rows(all_rows, snapshot, model)
+    if today_all.empty:
+        return None
+    kept_keys = set(kept_rows[_KEY].astype(str).itertuples(index=False, name=None))
+    is_before = [key not in kept_keys for key in today_all[_KEY].itertuples(index=False, name=None)]
+    before = _with_abs_error(today_all[is_before])
+    if before.empty:
+        return None
+    previous = _summary(before)
+    previous.update(
+        {
+            "by_market": _breakdown(before, before["market"]),
+            "top_misses": _top_misses(before, TOP_MISSES_N),
+            "version_until": version_since,
+        }
+    )
+    return previous
+
+
 def _filter_current_production(model_rows: pd.DataFrame) -> tuple[pd.DataFrame, str | None]:
     """production の行を、production が最後に変わった時刻より後の predicted_at に絞る（#2228）。
 
@@ -445,6 +479,7 @@ def prepare_daily_accuracy_report(
         accuracy = _load_accuracy(horizon)
         for model in models:
             model_rows = accuracy[accuracy["model_name"] == model]
+            all_rows = model_rows
             version_since = None
             if model == CHALLENGER_LABEL:
                 # 学び直す前の版の challenger の採点を混ぜない（#1341）
@@ -460,6 +495,12 @@ def prepare_daily_accuracy_report(
                 section["version_since"] = version_since
                 # 順位相関の平均が偶然のぶれかを見る t。並べるだけで判定には使わない（#2519）
                 section["daily_rank_corr_tstat"] = four_week_rank_corr_tstat(window_rows, horizon)
+                previous = _previous_version_today(
+                    all_rows, model_rows, snapshots[model], model, version_since
+                )
+                if previous is not None:
+                    # 境より前の予想の今日の採点を残す（#2907）
+                    section["previous_version_today"] = previous
             sections[model][str(horizon)] = section
             today_by_key[(model, str(horizon))] = today_rows
 
