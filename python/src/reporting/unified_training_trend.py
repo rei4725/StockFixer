@@ -12,14 +12,12 @@
   dict でない値は行を出さない（#2738）。上の表の列と値は変えない
 """
 
-import glob
-import json
-import os
 import re
 from typing import Any, Iterator, Optional
 
 import pandas as pd
 
+from src.reporting.json_reports import read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -53,7 +51,8 @@ MARKET_TREND_COLUMNS: list[str] = [
     "val_rank_corr",
 ]
 
-_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})_(.+)\.json$")
+# 1つ目の組に「日付_model_name」をまとめて取り、日付（先頭10文字）と model_name に分ける
+_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}_.+)\.json$")
 
 
 def _up_rate_gap(predicted: Any, actual: Any) -> Optional[float]:
@@ -66,21 +65,10 @@ def _up_rate_gap(predicted: Any, actual: Any) -> Optional[float]:
 
 def _iter_records(record_dir: str) -> Iterator[tuple[str, str, dict]]:
     """record_dir の YYYY-MM-DD_<model_name>.json を (日付, モデル名, 中身) で返す（読めないものは飛ばす）。"""
-    for path in sorted(glob.glob(os.path.join(record_dir, "*.json"))):
-        match = _NAME_PATTERN.match(os.path.basename(path))
-        if match is None:
-            logger.warning("統合モデルの学習の記録の名前の形が違うため飛ばす: %s", path)
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            logger.warning("統合モデルの学習の記録を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(data, dict):
-            logger.warning("統合モデルの学習の記録の形が違うため飛ばす: %s", path)
-            continue
-        yield match.group(1), match.group(2), data
+    for stem, data in read_named_json_files(
+        record_dir, _NAME_PATTERN, "統合モデルの学習の記録", logger
+    ):
+        yield stem[:10], stem[11:], data
 
 
 def load_unified_training_records(record_dir: str) -> list[dict]:
