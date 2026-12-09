@@ -140,9 +140,41 @@ def test_missing_count_keys_and_non_values_are_null_not_zero(tmp_path):
 
     csv_lines = format_horizon_exit_csv(df).splitlines()
     assert csv_lines[0] == ",".join(COLUMNS)
-    assert csv_lines[1] == "2026-12-01,null,1,null,0,null,null,null,2,null,null"
+    # date から no_position_symbols までの11列（#2878 で足した列はその後ろ）
+    expected = "2026-12-01,null,1,null,0,null,null,null,2,null,null"
+    assert csv_lines[1].split(",")[:11] == expected.split(",")
     text = format_horizon_exit_markdown(df)
     assert "| 2026-12-01 | null | 1 | null | 0 | null | null | null | 2 | null | null |" in text
+
+
+def test_exited_zero_qty_pending_symbols_are_joined_and_last_columns(tmp_path):
+    _fill_two_days(tmp_path)
+
+    df = load_horizon_exit_trend(str(tmp_path))
+
+    added = ["exited_symbols", "zero_qty_symbols", "pending_symbols"]
+    assert COLUMNS[-3:] == added
+    assert COLUMNS[-5:-3] == ["failed_symbols", "no_position_symbols"]
+    # 12-01 は空のリストで空の文字列、12-02 は名前を ; でつなぐ
+    assert df["exited_symbols"].tolist() == ["", "", "7203.T"]
+    assert df["zero_qty_symbols"].tolist() == ["", "9984.T", ""]
+    assert df["pending_symbols"].tolist() == ["", "7203.T", ""]
+
+    payload = {"counts": {}, "exited": ["7203.T", "6758.T"], "zero_qty": "9984.T", "pending": None}
+    (tmp_path / "2026-12-03_085000_000000.json").write_text(json.dumps(payload), encoding="utf-8")
+    (tmp_path / "2026-12-03_090000_000000.json").write_text(json.dumps({}), encoding="utf-8")
+
+    df = load_horizon_exit_trend(str(tmp_path))
+
+    third, fourth = df.iloc[3], df.iloc[4]
+    assert third["exited_symbols"] == "7203.T;6758.T"
+    # リストでない値は欠け
+    assert pd.isna(third["zero_qty_symbols"]) and pd.isna(third["pending_symbols"])
+    # 鍵の無い記録も欠け
+    assert all(pd.isna(fourth[c]) for c in added)
+    csv_lines = format_horizon_exit_csv(df).splitlines()
+    assert csv_lines[4].endswith(",7203.T;6758.T,null,null")
+    assert csv_lines[5].endswith(",null,null,null")
 
 
 def test_empty_dir_gives_no_data(tmp_path):
