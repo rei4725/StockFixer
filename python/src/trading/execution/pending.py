@@ -10,6 +10,8 @@ from src.trading.brokers.base import BrokerBase, OrderSide
 from src.utils.db import db_connection
 from src.utils.logger import get_logger
 
+from .stats import OrderExecutionStats
+
 logger = get_logger(__name__)
 
 
@@ -60,6 +62,22 @@ def _read_pending_exits() -> PendingExits:
     sells = frozenset(str(s) for s, side in rows if int(side) == int(OrderSide.SELL))
     covers = frozenset(str(s) for s, side in rows if int(side) == int(OrderSide.SHORT_COVER))
     return PendingExits(sells=sells, covers=covers)
+
+
+def note_pending_skips(
+    stats: OrderExecutionStats, label: str, step: str, skipped: list[str]
+) -> None:
+    """8:50 の道で約定待ちのため飛ばした決済をログに出し、step つきで stats に積む（#2888）。
+
+    走査に入った道が呼ぶので、飛ばしが無くても空の一覧を置き、走査に入らなかった朝の
+    None と分ける。判定と数（skipped・errors）には使わない。
+    """
+    _log_pending_skips(label, skipped)
+    rows = stats.get("pending_exit_skipped_symbols")
+    if rows is None:
+        rows = []
+        stats["pending_exit_skipped_symbols"] = rows
+    rows.extend({"symbol": str(symbol), "step": step} for symbol in skipped)
 
 
 def _log_pending_skips(label: str, skipped: list[str]) -> None:
