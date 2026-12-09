@@ -110,6 +110,7 @@ def predict_all_unified(
         list[PredictionResult]: 各銘柄の予測結果
     """
     from src.prediction.predict_unified import (
+        base_price_skips,
         collect_base_price_skips,
         predict_with_unified_model,
         preload_models,
@@ -160,6 +161,7 @@ def predict_all_unified(
         error_keys,
         all_keys=[(m, s) for m, s in all_keys],
         predicted_keys=[(r.market, r.symbol) for r in output_rows],
+        base_price_skips=base_price_skips(),
     )
     if on_error is not None:
         for market, symbol in error_keys:
