@@ -33,7 +33,11 @@ from src.trading.execution.selection import (
     _get_rule_buy_symbols_placed_today,
 )
 from src.trading.position_size_reason import ZERO_QTY_BUDGET_CAP, zero_qty_skip_key
-from src.trading.position_valuation import count_short_positions, short_held_codes
+from src.trading.position_valuation import (
+    count_short_positions,
+    sellable_long_qty,
+    short_held_codes,
+)
 from src.trading.risk_manager import RiskManager
 from src.utils.data_path_utils import get_ticker
 from src.utils.logger import get_logger
@@ -337,7 +341,13 @@ def execute_rule_paper_trades(
                     skipped += 1
                     continue
                 pos = next((p for p in positions if p["symbol"] == symbol), None)
-                qty = pos.get("qty", 1) if pos else 1
+                # 返済の注文で拘束された分は売らない（#2935。ほかの売りの道の #1764 と同じ）
+                qty = sellable_long_qty(pos) if pos is not None else 0
+                if qty <= 0:
+                    logger.info("[rule] %s: 売れる株数 0 → 売りスキップ", symbol)
+                    skip_reasons["sell_zero_qty"] += 1
+                    skipped += 1
+                    continue
                 ticker = get_ticker(market, symbol)
                 result = broker.send_order(
                     symbol=ticker,

@@ -7,6 +7,7 @@ import pandas as pd
 import yfinance as yf
 
 from config.settings import PREDICTION_ATR_CLIP_MULTIPLIER, STALE_BARS_MAX_WEEKDAYS
+from src.domain.market_codes import MARKET_CODES
 from src.prediction.db import load_model_weights
 from src.prediction.manager import ModelManager
 from src.prediction.ports import get_market_data_port
@@ -249,8 +250,7 @@ def _run_single_model_prediction(
     # 学習パイプラインと同じ特徴量名正規化・market_encoded 付与
     X = X.copy()
     X.columns = [normalize_col(c) for c in X.columns]
-    market_codes = {"us": 0, "jp": 1}
-    X["market_encoded"] = market_codes.get(market, -1)
+    X["market_encoded"] = MARKET_CODES.get(market, -1)
     latest_X = X.iloc[[-1]]
     mm = ModelManager()
     model_name = os.path.splitext(os.path.basename(model_path))[0]
