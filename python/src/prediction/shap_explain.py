@@ -9,6 +9,7 @@ import os
 
 import pandas as pd
 
+from src.domain.market_codes import MARKET_CODES
 from src.prediction.manager import ModelManager
 from src.prediction.ports import get_market_data_port
 from src.prediction.predict_single import _is_stale_bars
@@ -81,8 +82,7 @@ def explain_prediction_shap(
         # 学習パイプラインと同じ特徴量名正規化・market_encoded 付与
         X = X.copy()
         X.columns = [normalize_col(c) for c in X.columns]
-        market_codes = {"us": 0, "jp": 1}
-        X["market_encoded"] = market_codes.get(market, -1)
+        X["market_encoded"] = MARKET_CODES.get(market, -1)
         latest_X = X.iloc[[-1]]
 
         mm = ModelManager()

@@ -9,6 +9,8 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from src.trading import pre_close_alert_service
 from src.trading.pre_close_alert_service import (
     AlertType,
@@ -90,6 +92,40 @@ def test_skip_day_records_reason_and_empty_positions() -> None:
     assert record["positions"] == []
     assert record["n_positions"] == 0
     assert record["predicted_at"] is None
+
+
+@pytest.mark.parametrize(
+    "reason,predicted_at",
+    [
+        (SkipReason.MODE_UNSUPPORTED, None),
+        (SkipReason.NO_PREDICTION_RUN, None),
+        (SkipReason.STALE_PREDICTION_RUN, "20261201_073000"),
+    ],
+)
+def test_unevaluated_day_records_null_counts(reason: SkipReason, predicted_at: str | None) -> None:
+    """評価しなかった日は n_positions・counts・positions を null にし、保有0件の日と分ける。"""
+    evaluation = PreCloseEvaluation(alerts=[], skip_reason=reason, predicted_at=predicted_at)
+    with patch(NOW_PATH, return_value=FIXED_NOW):
+        write_pre_close_record(evaluation)
+    record = _read_record()
+    assert record["skip_reason"] == reason.name.lower()
+    assert record["predicted_at"] == predicted_at
+    assert record["n_positions"] is None
+    assert record["counts"] is None
+    assert record["positions"] is None
+
+
+def test_no_positions_day_keeps_zero_counts() -> None:
+    with patch(NOW_PATH, return_value=FIXED_NOW):
+        write_pre_close_record(PreCloseEvaluation(alerts=[], skip_reason=SkipReason.NO_POSITIONS))
+    record = _read_record()
+    assert record["n_positions"] == 0
+    assert record["counts"] == {
+        "take_profit": 0,
+        "stop_loss": 0,
+        "hold": 0,
+        "no_prediction": 0,
+    }
 
 
 def test_same_day_rerun_overwrites() -> None:
