@@ -11,6 +11,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 16:30 の記録にはシグナルを出せなかった銘柄と、そのうち保有中の銘柄の一覧と数も写す（#1520）。
 その日のルールの判定の対象に入らなかった保有の一覧と数も写す（#1527）。
 16:30 に保有を読めなかった日は、保有で分ける一覧と数を null にする（#1549）。
+16:30 の記録には約定待ちの SELL のため飛ばした保有の売りの銘柄と数も写す（#2900）。
 8:50 にトークンを取れなかった朝は、その失敗を token_error に写す（#1533）。
 手順が例外で途中で落ちた朝は、その例外を entry_error に写す（#1548）。
 8:50 の errors は注文の失敗に、params が読めず新規を止めた門の1件（#2191）と SL/TP を既定の
@@ -264,6 +265,9 @@ class RuleGateRecord:
     failed_symbols: list[dict[str, Optional[str]]] = field(default_factory=list)
     # 株数を決める前に止めた新規買いの銘柄（#2829）。行は symbol・reason（skip_reasons の鍵）
     stopped_buy_symbols: list[dict[str, str]] = field(default_factory=list)
+    # 約定待ちの SELL のため飛ばした保有の売りの銘柄（#2900。8:50 の #2888 と同じ鍵）。
+    # 売りの走査に入らなかった日（保有を読めない）は None
+    pending_exit_skipped_symbols: Optional[list[str]] = None
 
     def add_stopped_buy(self, symbol: str, reason: str) -> None:
         """株数を決める前に止めた新規買いを1行足す（#2829）。判定と数には使わない。"""
@@ -343,6 +347,12 @@ def save_rule_gate_record(
         payload["unavailable_held_count"] = None if held_rows is None else len(held_rows)
         payload["unjudged_held_symbols"] = unjudged
         payload["unjudged_held_count"] = None if unjudged is None else len(unjudged)
+        # 約定待ちのため飛ばした売り（#2900）。保有を読めなかった日は null
+        pending_skips = None if held_symbols is None else record.pending_exit_skipped_symbols
+        payload["pending_exit_skipped_symbols"] = pending_skips
+        payload["pending_exit_skipped_count"] = (
+            None if pending_skips is None else len(pending_skips)
+        )
         if held_symbols is None:
             # シグナルを走査していない日は、止めた買い0件の日と分けて null にする（#2894）
             for key in ("skip_reasons", "skipped", "stopped_buy_symbols", "stopped_buy_count"):
