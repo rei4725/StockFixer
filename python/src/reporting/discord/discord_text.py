@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from src.utils.japan_time import format_jst
+
 DISCORD_TEXT_LIMIT = 1900
 DISCORD_WIDE_TEXT_LIMIT = 3800
 
@@ -19,6 +23,11 @@ DISCORD_EMBED_TOTAL_LIMIT = 6000
 DISCORD_DATETIME_FORMAT = "%Y-%m-%d %H:%M:%S JST"
 DISCORD_MINUTE_FORMAT = "%Y-%m-%d %H:%M JST"
 DISCORD_DATE_FORMAT = "%Y/%m/%d"
+
+
+def jst_time_field() -> dict[str, Any]:
+    """今の JST の時刻を入れた Discord embed の「🕐 時刻」の欄を返す。"""
+    return {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True}
 
 
 def split_text_chunks(
