@@ -24,7 +24,7 @@ from src.reporting.discord.discord_notification_specs import (
     NotificationSpec,
     get_optimization_spec,
 )
-from src.reporting.discord.discord_text import DISCORD_DATETIME_FORMAT
+from src.reporting.discord.discord_text import DISCORD_DATETIME_FORMAT, jst_time_field
 from src.reporting.discord.webhook_sender import (
     send_status_fields,
     send_webhook_text_chunked,
@@ -86,7 +86,7 @@ def send_optimization_completion(success: int, failed: int, skipped: int = 0) ->
     spec = get_optimization_spec(failed=failed)
     status_icon = "⚠️" if failed > 0 else "✅"
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "✅ 成功", "value": f"{success:,} 銘柄", "inline": True},
         {"name": f"{status_icon} 失敗", "value": f"{failed:,} 銘柄", "inline": True},
     ]
@@ -116,7 +116,7 @@ def send_optimization_failure(error: str) -> bool:
         成功時 True、失敗時 False
     """
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "❌ エラー", "value": error[:1000] or "不明", "inline": False},
         {
             "name": "💾 最適パラメータ",
@@ -160,7 +160,7 @@ def send_factory_completion(
     )
     passed_value = "\n".join(f"`{h}.json`" for h in report_hashes) if report_hashes else "なし"
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "🧪 評価仮説", "value": f"{evaluated} 本", "inline": True},
         {"name": "✅ ゲート合格", "value": f"{passed} 本", "inline": True},
         {"name": "👑 チャンピオン Sharpe", "value": f"{champion_sharpe:.3f}", "inline": True},
@@ -189,7 +189,7 @@ def send_factory_failure(market: str, error: str) -> bool:
         成功時 True、失敗時 False
     """
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "🌐 市場", "value": market, "inline": True},
         {"name": "❌ エラー", "value": error[:1000] or "不明", "inline": False},
         {
@@ -230,7 +230,7 @@ def send_shadow_evaluation_notification(result: dict) -> bool:
         f" (n={result.get('n_challenger', 0):,})"
     )
     fields: list[dict] = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "🏭 Production", "value": prod_value, "inline": False},
         {"name": "🧪 Challenger", "value": chal_value, "inline": False},
     ]
@@ -288,7 +288,7 @@ def send_allocation_rebalance_report(
 
     action_label = "初期建玉作成" if action == "initial" else "リバランス"
     fields = [
-        {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True},
+        jst_time_field(),
         {"name": "📌 種別", "value": action_label, "inline": True},
         {
             "name": "TQQQ",
