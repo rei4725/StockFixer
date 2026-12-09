@@ -13,6 +13,7 @@ n・hit_rate・baseline_rate・edge・mean_signed_return を1行にした表を�
 
 import glob
 import json
+import logging
 import math
 import os
 import re
@@ -39,25 +40,42 @@ _COLUMNS = _KEY_COLUMNS + ["n"] + list(RULE_METRICS)
 _DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
 
 
-def load_rule_accuracy_reports(accuracy_dir: str) -> list[dict]:
-    """accuracy_dir の直下の YYYY-MM-DD.json を日付の順に読む（読めないものは飛ばす）。"""
+def read_named_rule_reports(
+    report_dir: str,
+    name_pattern: re.Pattern[str],
+    label: str,
+    name_key: str,
+    log: logging.Logger,
+) -> list[dict]:
+    """report_dir の直下の名前の形に合う *.json を名前の順に読む（#2880）。
+
+    形に合わない名前は警告を出さずに飛ばす。読めないもの・dict でないものは log に
+    label を頭にした警告を出して飛ばす。拡張子を除いた名前を name_key に入れる（既にあっても上書きする）。
+    """
     reports: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(accuracy_dir, "*.json"))):
+    for path in sorted(glob.glob(os.path.join(report_dir, "*.json"))):
         name = os.path.basename(path)
-        if not _DAY_FILE.match(name):
+        if not name_pattern.match(name):
             continue
         try:
             with open(path, encoding="utf-8") as f:
                 report = json.load(f)
         except (OSError, ValueError) as e:
-            logger.warning("ルールの採点の JSON を読めず飛ばす: %s (%s)", path, e)
+            log.warning("%s を読めず飛ばす: %s (%s)", label, path, e)
             continue
         if not isinstance(report, dict):
-            logger.warning("ルールの採点の JSON の形が違うため飛ばす: %s", path)
+            log.warning("%s の形が違うため飛ばす: %s", label, path)
             continue
-        report["_file_date"] = os.path.splitext(name)[0]
+        report[name_key] = os.path.splitext(name)[0]
         reports.append(report)
     return reports
+
+
+def load_rule_accuracy_reports(accuracy_dir: str) -> list[dict]:
+    """accuracy_dir の直下の YYYY-MM-DD.json を日付の順に読む（読めないものは飛ばす）。"""
+    return read_named_rule_reports(
+        accuracy_dir, _DAY_FILE, "ルールの採点の JSON", "_file_date", logger
+    )
 
 
 def _rule_rows(base: dict[str, Any], rule: str, by_direction: Any) -> list[dict]:

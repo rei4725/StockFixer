@@ -14,17 +14,14 @@
 - 読めないファイル・形の違う JSON は警告を出して飛ばす。market は列で分ける
 """
 
-import glob
-import json
 import math
-import os
 import re
 from typing import Any
 
 import pandas as pd
 
 from src.reporting.json_reports import finite_number, text_or_none
-from src.reporting.rule_accuracy_trend import RULE_METRICS
+from src.reporting.rule_accuracy_trend import RULE_METRICS, read_named_rule_reports
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -48,23 +45,9 @@ _WEEK_FILE = re.compile(r"^\d{4}-W\d{2}\.json$")
 
 def load_weekly_reports(weekly_dir: str) -> list[dict]:
     """weekly_dir の直下の YYYY-Www.json を週の順に読む（読めないものは警告を出して飛ばす）。"""
-    reports: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(weekly_dir, "*.json"))):
-        name = os.path.basename(path)
-        if not _WEEK_FILE.match(name):
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                report = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("週のルールの採点の JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(report, dict):
-            logger.warning("週のルールの採点の JSON の形が違うため飛ばす: %s", path)
-            continue
-        report["_file_week"] = os.path.splitext(name)[0]
-        reports.append(report)
-    return reports
+    return read_named_rule_reports(
+        weekly_dir, _WEEK_FILE, "週のルールの採点の JSON", "_file_week", logger
+    )
 
 
 def _report_market(report: dict, market: str | None) -> str | None:
