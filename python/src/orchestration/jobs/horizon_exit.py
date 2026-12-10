@@ -38,7 +38,8 @@ def exit_expired_positions() -> list[str]:
     自然に除外される（SL/TP 優先）。
     買い持ちは銘柄ごとに最後の filled BUY、空売りは最後の filled SHORT の
     target_exit_date だけを見る。約定前の SELL がある銘柄の買い持ちと、
-    約定前の SHORT_COVER がある銘柄の空売りは飛ばす。
+    約定前の SHORT_COVER がある銘柄の空売りは飛ばす。ただし紙の買い持ちで約定前の
+    SELL が指値だけなら、取り消してから成行で売る (#2980)。
 
     Returns:
         決済の注文に失敗した銘柄コードのリスト。
@@ -51,6 +52,7 @@ def exit_expired_positions() -> list[str]:
     from src.trading.brokers.base import OrderSide
     from src.trading.execution.pending import _log_pending_skips, _read_pending_exits
     from src.trading.execution.rejection import _is_rejected
+    from src.trading.execution.sl_tp import _cancel_pending_limit_sells
     from src.trading.position_valuation import coverable_short_qty, sellable_long_qty
     from src.utils.db._connection import _db_connection
 
@@ -94,7 +96,10 @@ def exit_expired_positions() -> list[str]:
     skipped: list[str] = []
     failed: list[str] = []
     for symbol in long_symbols:
-        if pending.has(symbol, OrderSide.SELL):
+        # 前の朝の指値の SELL だけなら、紙で取り消して今日の成行で売る。9:05 に失効すると1日残る (#2980)
+        if pending.has(symbol, OrderSide.SELL) and not _cancel_pending_limit_sells(
+            broker, symbol, pending
+        ):
             skipped.append(symbol)
             continue
         exits.append((symbol, OrderSide.SELL, _find_position(positions, symbol)))

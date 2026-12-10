@@ -67,7 +67,7 @@ from .selection import (
     _load_exit_model,
     _select_buy_signals,
 )
-from .sl_tp import _check_sl_tp_exits, _sl_tp_exits_only
+from .sl_tp import _cancel_pending_limit_sells, _check_sl_tp_exits, _sl_tp_exits_only
 from .stats import (
     OrderExecutionStats,
     count_skip,
@@ -203,7 +203,10 @@ def run_order_steps(
     pending_skipped: list[str] = []
     for _, row in sell_signals.iterrows():
         symbol = row["symbol"]
-        if pending.has(symbol, OrderSide.SELL):
+        # 前の朝の指値だけが残る保有は、紙なら取り消して今日の売りを出す（#2981）
+        if pending.has(symbol, OrderSide.SELL) and not _cancel_pending_limit_sells(
+            broker, symbol, pending, "予想の売り"
+        ):
             pending_skipped.append(symbol)
             continue
         if _skip_small_change(row, symbol, stats, "sell_min_change", "スキップ"):
