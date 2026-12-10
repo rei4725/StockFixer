@@ -132,8 +132,18 @@ def _short_window_reason(result: dict, min_days: int) -> Optional[str]:
     """影の比べの窓が下限より短ければ、昇格の判定を飛ばす理由を返す（#2929）。
 
     窓の日数が無い結果（challenger のラベルでない比べ）は確かめない。
+    発注する市場 jp の日の数が在ればそれで判定する。us だけが開く日で和集合の日数が
+    下限に届いても、jp の採点の日が足りない窓では入れ替えない（#2942）。
     """
     window_days = result.get("window_days")
+    window_days_jp = result.get("window_days_jp")
+    if window_days_jp is not None:
+        if window_days_jp >= min_days:
+            return None
+        return (
+            f"window_too_short: window_days_jp={window_days_jp} < min_window_days={min_days}"
+            f" window_days={window_days}"
+        )
     if window_days is None or window_days >= min_days:
         return None
     return f"window_too_short: window_days={window_days} < min_window_days={min_days}"

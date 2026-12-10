@@ -62,5 +62,41 @@ class TestFilterToDaysTradingDay(unittest.TestCase):
         self.assertEqual(window.as_dict()["window_days"], 1)
 
 
+class TestWindowDaysJp(unittest.TestCase):
+    """window_days は jp と us の日の和集合、window_days_jp は jp の日だけを数える（#2942）。"""
+
+    def setUp(self):
+        trained = patch(
+            "src.prediction.challenger_window.current_challenger_trained_at",
+            return_value=_TRAINED_AT,
+        )
+        trained.start()
+        self.addCleanup(trained.stop)
+
+    def test_counts_jp_days_apart_from_union(self):
+        from src.prediction.challenger_window import filter_current_challenger
+
+        # JST 朝の回（jp の基準の日は前の営業日）。jp は2回、us は4回
+        jp_ats = ["20261028_224340", "20261029_224340"]
+        us_ats = ["20261027_224340", "20261028_224340", "20261029_224340", "20261030_224340"]
+        jp = pd.DataFrame({"model_name": "challenger", "predicted_at": jp_ats, "market": "jp"})
+        us = pd.DataFrame({"model_name": "challenger", "predicted_at": us_ats, "market": "us"})
+        jp["symbol"] = "7203"
+        us["symbol"] = "AAPL"
+
+        _, window = filter_current_challenger(pd.concat([jp, us], ignore_index=True))
+
+        info = window.as_dict()
+        self.assertEqual(info["window_days_jp"], 2)
+        self.assertGreaterEqual(info["window_days"], 4)
+
+    def test_no_market_column_gives_none(self):
+        from src.prediction.challenger_window import filter_current_challenger
+
+        _, window = filter_current_challenger(_rows("challenger", _MORNING, with_keys=False))
+
+        self.assertIsNone(window.as_dict()["window_days_jp"])
+
+
 if __name__ == "__main__":
     unittest.main()

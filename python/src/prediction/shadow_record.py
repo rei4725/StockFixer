@@ -19,6 +19,8 @@ _SHADOW_KEYS = (
     "challenger_trained_at",
     "production_changed_at",
     "window_days",
+    # 発注する市場 jp の日の数。窓の下限はこの数で判定する（#2942）
+    "window_days_jp",
     "production_hit_rate",
     "production_sharpe",
     "challenger_hit_rate",
