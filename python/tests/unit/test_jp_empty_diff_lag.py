@@ -99,14 +99,62 @@ def test_lag_over_line_is_still_skipped_without_record():
     assert lags == []
 
 
-def test_us_is_not_recorded():
-    """us の扱いは変えない"""
-    result, lags, _ = _run(
-        "us", "2026-10-19", "2026-10-22", datetime(2026, 10, 22, 21, 0, tzinfo=timezone.utc)
-    )
+# 2026-12-08（火）の米国の引けの後 17:35 ET と、場中 10:00 ET
+_US_CLOSED = datetime(2026, 12, 8, 22, 35, tzinfo=timezone.utc)
+_US_OPEN = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)
 
-    assert result is not None
-    assert lags == []
+
+def test_us_one_day_lag_is_recorded_and_carried_to_fetch_record():
+    """us で米国の営業日が1日遅れ（引けの後）なら、控えに残り build_fetch_record に載る（#3027）"""
+    from src.orchestration.jobs.fetch_record import StaleBarSymbol, build_fetch_record
+
+    result, lags, warnings = _run("us", "2026-12-07", "2026-12-08", _US_CLOSED)
+
+    assert result is not None and result[2] is not None  # 特徴量は今までどおり作る
+    assert lags == [StaleBarLag("us", "7203", "2026-12-07", 1)]
+    assert len(warnings) == 1
+    assert "us/7203" in warnings[0]
+    assert "米国" in warnings[0]
+
+    record = build_fetch_record(1, BatchResult(succeeded=[], stale_bar_lags=lags))
+
+    assert record.stale_bar_symbols == [
+        StaleBarSymbol(market="us", symbol="7203", last_bar="2026-12-07", days=1)
+    ]
+    assert [(c.market, c.stale_bar_lags) for c in record.markets] == [("us", 1)]
+
+
+def test_us_holiday_only_gap_and_unclosed_today_are_not_recorded():
+    """米国の休場日（2026-11-26 感謝祭）だけの空きと、まだ引けていない当日は控えに入らない"""
+    thanksgiving_evening = datetime(2026, 11, 26, 23, 0, tzinfo=timezone.utc)  # 18:00 ET
+
+    _, lags_holiday, warnings_holiday = _run("us", "2026-11-25", "2026-11-26", thanksgiving_evening)
+    _, lags_open, warnings_open = _run("us", "2026-12-07", "2026-12-08", _US_OPEN)
+
+    assert lags_holiday == []
+    assert warnings_holiday == []
+    assert lags_open == []
+    assert warnings_open == []
+
+
+def test_notify_stale_bar_lags_is_jp_only():
+    """us だけの控えは知らせず、jp と us が混ざっても知らせは jp の分だけ1通にする（#3027）"""
+    from src.orchestration.jobs import unavailable_gates
+
+    us_lag = StaleBarLag("us", "ORCL", "2026-12-07", 1)
+    jp_lag = StaleBarLag("jp", "7203", "2026-12-07", 1)
+
+    with patch.object(unavailable_gates, "_notify_stage_failure") as notify:
+        unavailable_gates._notify_stale_bar_lags(10, BatchResult(stale_bar_lags=[us_lag]))
+    notify.assert_not_called()
+
+    with patch.object(unavailable_gates, "_notify_stage_failure") as notify:
+        unavailable_gates._notify_stale_bar_lags(10, BatchResult(stale_bar_lags=[us_lag, jp_lag]))
+    notify.assert_called_once()
+    message = str(notify.call_args.args[1])
+    assert "1 件" in message
+    assert "jp_7203" in message
+    assert "ORCL" not in message
 
 
 def test_batch_result_carries_lags_through_db_write():
