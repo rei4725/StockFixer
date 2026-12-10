@@ -21,6 +21,7 @@ from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper import settle_outcome as so
 from src.trading.brokers.paper import split_adjust as sa
+from src.trading.brokers.paper.bar_timing import bar_close_utc as _bar_close_utc
 from src.trading.brokers.paper.bar_timing import bar_closed as _bar_closed
 from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
 from src.trading.brokers.paper.bar_timing import created_after_bar_close as _created_after_bar_close
@@ -393,11 +394,19 @@ class PaperBroker(BrokerBase):
                         )
                         note(so.REJECTED_NO_POSITION, "保有の無い決済")
                         continue
-                    con.execute(
-                        "UPDATE paper_orders SET status='filled', qty=%s, "
-                        "fill_price=%s, filled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
-                        [qty, fill_price, order_id],
-                    )
+                    if held_pos is None:
+                        con.execute(
+                            "UPDATE paper_orders SET status='filled', qty=%s, "
+                            "fill_price=%s, filled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
+                            [qty, fill_price, order_id],
+                        )
+                    else:
+                        # 前の日の引けた足で約定させた据え置きの指値は、足の日の引けで書く（#2999）
+                        con.execute(
+                            "UPDATE paper_orders SET status='filled', qty=%s, "
+                            "fill_price=%s, filled_at=%s WHERE order_id=%s",
+                            [qty, fill_price, _bar_close_utc(bar_date), order_id],
+                        )
                 diff_key = (market, symbol, predicted_at, side, signal_price, order_id)
                 record_trade_diff(self._trade_diff_sink, diff_key, fill_price)
                 logger.info(
