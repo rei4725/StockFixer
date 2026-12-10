@@ -384,8 +384,10 @@ def run_walk_forward_comparison_report(
                 symbol=symbol,
                 model_name=model_type,
                 trained_at=ts,
-                directional_accuracy=summary.get("win_rate"),
+                # 勝率は方向正解率ではないので directional_accuracy に書かず params に残す（#2948）
                 params={
+                    "record_kind": "walk_forward",
+                    "win_rate": summary.get("win_rate"),
                     "n_splits": n_splits,
                     "threshold": threshold,
                     "initial_cash": initial_cash,

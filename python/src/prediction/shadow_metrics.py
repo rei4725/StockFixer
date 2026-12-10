@@ -17,6 +17,7 @@ from src.prediction.baseline_metrics import baseline_metrics
 from src.prediction.challenger_window import _day_series
 from src.prediction.rank_corr_tstat import (
     DAILY_RANK_CORR_N_DAYS_KEY,
+    DAILY_RANK_CORR_N_TRADING_DAYS_KEY,
     DAILY_RANK_CORR_T_KEY,
     daily_rank_corr_tstat,
 )
@@ -102,8 +103,9 @@ def _with_market_day(df: pd.DataFrame) -> pd.DataFrame:
 def _rank_corr_t_fields(role: str, df: pd.DataFrame, horizon: int) -> dict:
     """role の日ごとの順位相関の t と日数を、全体と市場ごとの欄にして返す（#2519）。
 
-    鍵: <role>_daily_rank_corr_t・<role>_daily_rank_corr_n_days（全体）と
-    <role>_daily_rank_corr_by_market（市場 → 順位相関の平均・t・日数）。
+    鍵: <role>_daily_rank_corr_t・<role>_daily_rank_corr_n_days・
+    <role>_daily_rank_corr_n_trading_days（全体、取引日の数は #2941）と
+    <role>_daily_rank_corr_by_market（市場 → 順位相関の平均・t・日数・取引日の数）。
     """
     rows = _with_market_day(df)
     overall = daily_rank_corr_tstat(rows, horizon)
@@ -117,5 +119,6 @@ def _rank_corr_t_fields(role: str, df: pd.DataFrame, horizon: int) -> dict:
     return {
         f"{role}_{DAILY_RANK_CORR_T_KEY}": overall[DAILY_RANK_CORR_T_KEY],
         f"{role}_{DAILY_RANK_CORR_N_DAYS_KEY}": overall[DAILY_RANK_CORR_N_DAYS_KEY],
+        f"{role}_{DAILY_RANK_CORR_N_TRADING_DAYS_KEY}": overall[DAILY_RANK_CORR_N_TRADING_DAYS_KEY],
         f"{role}_daily_rank_corr_by_market": by_market,
     }
