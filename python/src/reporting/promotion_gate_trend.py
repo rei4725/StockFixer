@@ -16,7 +16,6 @@
   predicted_at ごと）を表す。accuracy_trend の BASIS_COLUMN（#2219）と同じ形にそろえる
 """
 
-import json
 import os
 import re
 from typing import Any
@@ -24,7 +23,12 @@ from typing import Any
 import pandas as pd
 
 from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
-from src.reporting.json_reports import bool_or_na, number_or_na, text_or_na
+from src.reporting.json_reports import (
+    bool_or_na,
+    number_or_na,
+    read_listed_json_files,
+    text_or_na,
+)
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -60,25 +64,13 @@ _FIELD_ALIASES: dict[str, tuple[str, ...]] = {
 
 def load_promotion_gate_records(results_dir: str) -> list[dict]:
     """results_dir の回ごとの JSON を、ファイル名の日時の順に読む（読めないものは飛ばす）。"""
-    try:
-        names = os.listdir(results_dir)
-    except OSError as e:
-        logger.warning("昇格ゲートの記録の置き場を読めない: %s (%s)", results_dir, e)
-        return []
     records: list[dict] = []
-    for name in sorted(n for n in names if _FILE_PATTERN.match(n)):
-        path = os.path.join(results_dir, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                record = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("昇格ゲートの記録の JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(record, dict):
-            logger.warning("昇格ゲートの記録の JSON の形が違うため飛ばす: %s", path)
-            continue
+    for name, record in read_listed_json_files(
+        results_dir, _FILE_PATTERN, "昇格ゲートの記録", logger
+    ):
         criteria = record.get("criteria")
         if criteria is not None and not isinstance(criteria, dict):
+            path = os.path.join(results_dir, name)
             logger.warning("昇格ゲートの記録の criteria の形が違うため飛ばす: %s", path)
             continue
         record["_file"] = os.path.splitext(name)[0]

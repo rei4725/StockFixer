@@ -19,14 +19,13 @@
     束ねた値である（#2157）。JSON の値をそのまま出し、計算し直さない
 """
 
-import json
 import os
 import re
 from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import bool_or_na, number_or_na
+from src.reporting.json_reports import bool_or_na, number_or_na, read_listed_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -88,23 +87,10 @@ def _sort_key(name: str) -> tuple[str, int]:
 
 def load_backtest_promotion_records(results_dir: str) -> list[dict]:
     """results_dir の回ごとの JSON を、ファイル名の日付の順に読む（読めないものは飛ばす）。"""
-    try:
-        names = os.listdir(results_dir)
-    except OSError as e:
-        logger.warning("仮の入れ替えの記録の置き場を読めない: %s (%s)", results_dir, e)
-        return []
     records: list[dict] = []
-    for name in sorted((n for n in names if _FILE_PATTERN.match(n)), key=_sort_key):
-        path = os.path.join(results_dir, name)
-        try:
-            with open(path, encoding="utf-8") as f:
-                record = json.load(f)
-        except (OSError, ValueError) as e:
-            logger.warning("仮の入れ替えの記録の JSON を読めず飛ばす: %s (%s)", path, e)
-            continue
-        if not isinstance(record, dict):
-            logger.warning("仮の入れ替えの記録の JSON の形が違うため飛ばす: %s", path)
-            continue
+    for name, record in read_listed_json_files(
+        results_dir, _FILE_PATTERN, "仮の入れ替えの記録", logger, sort_key=_sort_key
+    ):
         record["_file"] = os.path.splitext(name)[0]
         records.append(record)
     return records
