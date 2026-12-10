@@ -13,6 +13,7 @@ JSON の値を整数として読む int_or_none もここに置く（#2694）。
 float を切り捨てず int だけを受ける exact_int_or_none もここに置く（#2840）。
 JSON の値を文字列・真偽として読む text_or_none・bool_or_none もここに置く（#2709）。
 欠けを pd.NA にして読む number_or_na・bool_or_na・text_or_na もここに置く（#2860）。
+置き場を listdir で読み名前の正規表現に合う JSON を読む read_listed_json_files もここに置く（#2943）。
 """
 
 import glob
@@ -21,6 +22,7 @@ import logging
 import math
 import os
 import re
+from collections.abc import Callable
 from typing import Any
 
 import pandas as pd
@@ -163,4 +165,40 @@ def read_named_json_files(
             logger.warning("%sの形が違うため飛ばす: %s", label, path)
             continue
         records.append((match.group(1), data))
+    return records
+
+
+def read_listed_json_files(
+    directory: str,
+    name_pattern: re.Pattern[str],
+    label: str,
+    logger: logging.Logger,
+    sort_key: Callable[[str], Any] | None = None,
+) -> list[tuple[str, dict]]:
+    """directory を listdir で読み、名前が name_pattern に合う JSON の (ファイル名, 中身) を返す（#2943）。
+
+    promotion_gate_trend と backtest_promotion_trend に写していた本文を1か所にする。
+    - 置き場を読めなければ「<label>の置き場を読めない」の警告1回で空を返す
+    - 名前の合わないものは警告なしで飛ばす
+    - 名前の順（sort_key があればそれ）に並べる
+    - 読めないもの・dict でないものは、呼び手の logger で警告を出して飛ばす（label の後に空白を入れない）
+    """
+    try:
+        names = os.listdir(directory)
+    except OSError as e:
+        logger.warning("%sの置き場を読めない: %s (%s)", label, directory, e)
+        return []
+    records: list[tuple[str, dict]] = []
+    for name in sorted((n for n in names if name_pattern.match(n)), key=sort_key):
+        path = os.path.join(directory, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            logger.warning("%sの JSON を読めず飛ばす: %s (%s)", label, path, e)
+            continue
+        if not isinstance(data, dict):
+            logger.warning("%sの JSON の形が違うため飛ばす: %s", label, path)
+            continue
+        records.append((name, data))
     return records
