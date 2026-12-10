@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What This Project Does
 
-**StockFixer は、放っておいても資産が増えていく仕組みである。** 下げを避けて、指数より安心して持てること。上昇局面では積極的にリスクを取り、指数を上回るパフォーマンスを出すこと。物差しは「年率が指数の買い持ちより上か」と「最大の落ち込みが −35% 前後に収まるか」。根っこは `docs/CONCEPT.md`。新しい仕事はこれに照らして選ぶ（2026-12-06 人間の決め）。
+**StockFixer は、放っておいても資産が増えていく仕組みである。** 下げを避けて、指数より安心して持てること。上昇局面では積極的にリスクを取り、指数を上回るパフォーマンスを出すこと。物差しは「最大の落ち込みが −35% 前後に収まるか」と「年率が指数の買い持ちに並ぶか上回るか」で、ぶつかるときは落ち込みを先に立てる。根っこは `docs/CONCEPT.md`。新しい仕事はこれに照らして選ぶ（2026-12-06 人間の決め）。
 
 今の仕組み: **StockFixer** is a Python-based algorithmic stock trading system that fetches market data (yfinance), computes technical indicators, trains ML models (XGBoost/LightGBM), generates buy/sell/hold signals, executes paper or real trades (Kabu Station API), and reports results to Discord. Scheduled jobs run daily/weekly via APScheduler.
 
