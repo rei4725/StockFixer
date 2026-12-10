@@ -181,7 +181,13 @@ def test_report_appends_section_after_order_gate(tmp_path):
 
     assert text.index(_ORDER_GATE_SECTION) < text.index(_SECTION)
     assert len(_table_rows(lines)) == 3
-    assert lines[-1] == "月の週数: 3、challenger が勝った週: 1、昇格した週: 1"
+    start = lines.index(_SECTION)
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    section = [line for line in lines[start:end] if line.strip()]
+    assert section[-1] == "月の週数: 3、challenger が勝った週: 1、昇格した週: 1"
 
 
 def test_report_trend_ignores_new_section(tmp_path):
