@@ -3,6 +3,8 @@
 import math
 from typing import Any
 
+import pandas as pd
+
 from config.settings import DEFAULT_STOP_LOSS_PCT
 from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
@@ -13,6 +15,7 @@ from src.trading.position_valuation import (
 )
 from src.trading.risk_manager import RiskManager
 from src.trading.types import TradingGateStatus
+from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 
@@ -56,6 +59,57 @@ def _sl_tp_risk(
         return risk
 
 
+def _created_before_today(created_at: Any) -> bool:
+    """注文が今日（JST）より前に出たか。今日の注文には引けた足がまだ無い（#2992）。"""
+    if created_at is None:
+        return False
+    ts = pd.Timestamp(created_at)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")  # created_at の列は tz 無しの UTC
+    return bool(ts.tz_convert("Asia/Tokyo").date() < now_jst().date())
+
+
+def _held_limit_may_fill(
+    broker: BrokerBase, symbol: str, pending: PendingExits, order_id: str, label: str
+) -> bool:
+    """指値の SELL が引けた足で届いていて 9:05 に約定しうるか。読めないときも True（#2992）。
+
+    判定は紙の broker の held_limit_reached（9:05 の約定と同じ足と判定）に任せる。
+    """
+    order = pending.limit_sell_order(order_id)
+    if order is None or not _created_before_today(order.created_at):
+        return False
+    try:
+        reached = bool(
+            getattr(broker, "held_limit_reached")(
+                symbol,
+                int(OrderSide.SELL),
+                order.limit_price,
+                order.market,
+                order.predicted_at,
+                order.created_at,
+            )
+        )
+    except Exception:
+        logger.error(
+            "[exec] %s: 約定待ちの指値の SELL（%s）が引けた足で届いたかを読めない。%sを飛ばす",
+            symbol,
+            order_id,
+            label,
+            exc_info=True,
+        )
+        return True
+    if reached:
+        logger.info(
+            "[exec] %s: 約定待ちの指値の SELL（%s）は引けた足で届いており 9:05 に約定する。"
+            "取り消さず%sを飛ばす",
+            symbol,
+            order_id,
+            label,
+        )
+    return reached
+
+
 def _cancel_pending_limit_sells(
     broker: BrokerBase, symbol: str, pending: PendingExits, label: str = "SL/TP の決済"
 ) -> bool:
@@ -64,11 +118,17 @@ def _cancel_pending_limit_sells(
     前の朝の指値の SELL は届かなければ 9:05 に失効するため、8:50 の損切りを飛ばすと保有が
     1日残る。成行が混じるとき・紙でないとき・取り消しが落ちたときは False で今までどおり飛ばす。
     予想の売りの道も同じ形で使う（#2981）。label はログに出す道の名前。
+    注文が有効だった日の引けた足で指値に届いていれば、9:05 にその指値で約定するため
+    取り消さず、足を読めないときも取り消さずに False で飛ばす（#2992）。
     """
     if broker.broker_name != "paper":
         return False
     order_ids = pending.limit_sell_ids(symbol)
     if not order_ids:
+        return False
+    if any(
+        _held_limit_may_fill(broker, symbol, pending, order_id, label) for order_id in order_ids
+    ):
         return False
     try:
         for order_id in order_ids:

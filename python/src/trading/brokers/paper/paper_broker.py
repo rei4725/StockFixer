@@ -21,6 +21,7 @@ from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper import settle_outcome as so
 from src.trading.brokers.paper import split_adjust as sa
+from src.trading.brokers.paper.bar_timing import bar_close_utc as _bar_close_utc
 from src.trading.brokers.paper.bar_timing import bar_closed as _bar_closed
 from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
 from src.trading.brokers.paper.bar_timing import created_after_bar_close as _created_after_bar_close
@@ -29,6 +30,7 @@ from src.trading.brokers.paper.bar_timing import parse_predicted_date as _parse_
 from src.trading.brokers.paper.fill import apply_fill
 from src.trading.brokers.paper.fill import claim_pending as _claim_pending
 from src.trading.brokers.paper.fill import limit_fill_price, record_trade_diff
+from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit
 from src.trading.brokers.paper.order_queries import (
     read_pending_buy_symbols,
     read_realized_pnl,
@@ -192,6 +194,24 @@ class PaperBroker(BrokerBase):
             "status": "cancelled",
             "message": "paper order cancelled",
         }
+
+    def held_limit_reached(
+        self,
+        symbol: str,
+        side: int,
+        limit_price: float,
+        market: str | None,
+        predicted_at: Any,
+        created_at: Any,
+    ) -> bool:
+        """据え置いた指値が、注文が有効だった日の引けた足で届いたか（#2992）
+
+        settle_pending_orders と同じ足（"2d"）と判定を使う。足を読めないときは投げる。
+        """
+        hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", "2d")
+        return closed_bar_reaches_limit(
+            hist, market, side, limit_price, predicted_at, created_at, _today_jst(), _now_jst()
+        )
 
     def settle_pending_orders(self) -> list[dict[str, Any]]:
         """
@@ -374,11 +394,19 @@ class PaperBroker(BrokerBase):
                         )
                         note(so.REJECTED_NO_POSITION, "保有の無い決済")
                         continue
-                    con.execute(
-                        "UPDATE paper_orders SET status='filled', qty=%s, "
-                        "fill_price=%s, filled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
-                        [qty, fill_price, order_id],
-                    )
+                    if held_pos is None:
+                        con.execute(
+                            "UPDATE paper_orders SET status='filled', qty=%s, "
+                            "fill_price=%s, filled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
+                            [qty, fill_price, order_id],
+                        )
+                    else:
+                        # 前の日の引けた足で約定させた据え置きの指値は、足の日の引けで書く（#2999）
+                        con.execute(
+                            "UPDATE paper_orders SET status='filled', qty=%s, "
+                            "fill_price=%s, filled_at=%s WHERE order_id=%s",
+                            [qty, fill_price, _bar_close_utc(bar_date), order_id],
+                        )
                 diff_key = (market, symbol, predicted_at, side, signal_price, order_id)
                 record_trade_diff(self._trade_diff_sink, diff_key, fill_price)
                 logger.info(
