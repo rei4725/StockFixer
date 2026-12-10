@@ -22,7 +22,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import finite_number, read_json_reports
+from src.reporting.json_reports import bool_or_none, finite_number, read_json_reports
 from src.reporting.markdown_table import format_markdown_table
 from src.utils.logger import get_logger
 
@@ -72,7 +72,6 @@ def _text(value: Any) -> str | None:
 
 
 def _row(report: dict, market: str, section: dict) -> dict:
-    partial = section.get("partial_week")
     row: dict[str, Any] = {
         "week": str(report.get("week", "")),
         "start": _text(report.get("start")),
@@ -81,7 +80,7 @@ def _row(report: dict, market: str, section: dict) -> dict:
         "benchmark_ticker": _text(section.get("benchmark_ticker")),
         "excess_basis": _text(section.get("excess_basis")),
         "fills": finite_number(section.get("fills")),
-        "partial_week": partial if isinstance(partial, bool) else None,
+        "partial_week": bool_or_none(section.get("partial_week")),
     }
     for metric in RETURN_METRICS + DRAWDOWN_METRICS:
         row[metric] = finite_number(section.get(metric))
