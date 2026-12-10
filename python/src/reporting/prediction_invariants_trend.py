@@ -19,7 +19,7 @@ from src.reporting.drift_check_trend import (
     format_drift_check_markdown,
     read_drift_check_files,
 )
-from src.reporting.json_reports import int_or_none
+from src.reporting.json_reports import bool_or_none, int_or_none
 
 BASE_COLUMNS: list[str] = [
     "date",
@@ -88,14 +88,13 @@ def build_prediction_invariants_trend(records: list[tuple[str, dict]]) -> pd.Dat
     for date, data in sorted(records, key=lambda r: r[0]):
         details = data.get("details")
         details = details if isinstance(details, dict) else {}
-        compared = details.get("compared_with_previous")
         row: dict[str, Any] = {
             "date": date,
             "violation_ids": _violation_ids(data),
             "symbol_count": int_or_none(details.get("symbol_count")),
             "median_model_count": _number(details.get("median_model_count")),
             "diff_ratio_stdev": _number(details.get("diff_ratio_stdev")),
-            "compared_with_previous": compared if isinstance(compared, bool) else None,
+            "compared_with_previous": bool_or_none(details.get("compared_with_previous")),
         }
         counts = _direction_counts(data)
         for market in markets:

@@ -16,7 +16,7 @@ from src.trading.types import TradingGateStatus
 from src.utils.logger import get_logger
 from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 
-from .pending import _load_pending_exits, note_pending_skips
+from .pending import PendingExits, _load_pending_exits, note_pending_skips
 from .recording import _record_order, _recorder
 from .rejection import _is_rejected
 from .stats import (
@@ -54,6 +54,35 @@ def _sl_tp_risk(
         if DEFAULT_STOP_LOSS_PCT > 0:
             risk.stop_loss_pct = float(DEFAULT_STOP_LOSS_PCT)
         return risk
+
+
+def _cancel_pending_limit_sells(broker: BrokerBase, symbol: str, pending: PendingExits) -> bool:
+    """紙の口座で約定待ちの SELL が指値だけなら取り消す。取り消せたら True を返す（#2969）。
+
+    前の朝の指値の SELL は届かなければ 9:05 に失効するため、8:50 の損切りを飛ばすと保有が
+    1日残る。成行が混じるとき・紙でないとき・取り消しが落ちたときは False で今までどおり飛ばす。
+    """
+    if broker.broker_name != "paper":
+        return False
+    order_ids = pending.limit_sell_ids(symbol)
+    if not order_ids:
+        return False
+    try:
+        for order_id in order_ids:
+            broker.cancel_order(order_id)
+    except Exception:
+        logger.error(
+            "[exec] %s: 約定待ちの指値の SELL を取り消せない。SL/TP の決済を飛ばす",
+            symbol,
+            exc_info=True,
+        )
+        return False
+    logger.info(
+        "[exec] %s: SL/TP の決済のため約定待ちの指値の SELL を取り消した: %s",
+        symbol,
+        list(order_ids),
+    )
+    return True
 
 
 def _check_sl_tp_exits(
@@ -129,7 +158,9 @@ def _check_sl_tp_exits(
                 continue
 
             side = OrderSide.SHORT_COVER if is_short else OrderSide.SELL
-            if pending.has(symbol, side):
+            if pending.has(symbol, side) and (
+                is_short or not _cancel_pending_limit_sells(broker, symbol, pending)
+            ):
                 pending_skipped.append(symbol)
                 continue
         except Exception:
