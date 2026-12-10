@@ -30,6 +30,7 @@ from src.trading.brokers.paper.bar_timing import parse_predicted_date as _parse_
 from src.trading.brokers.paper.fill import apply_fill
 from src.trading.brokers.paper.fill import claim_pending as _claim_pending
 from src.trading.brokers.paper.fill import limit_fill_price, record_trade_diff
+from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit
 from src.trading.brokers.paper.order_queries import (
     read_pending_buy_symbols,
     read_realized_pnl,
@@ -193,6 +194,24 @@ class PaperBroker(BrokerBase):
             "status": "cancelled",
             "message": "paper order cancelled",
         }
+
+    def held_limit_reached(
+        self,
+        symbol: str,
+        side: int,
+        limit_price: float,
+        market: str | None,
+        predicted_at: Any,
+        created_at: Any,
+    ) -> bool:
+        """据え置いた指値が、注文が有効だった日の引けた足で届いたか（#2992）
+
+        settle_pending_orders と同じ足（"2d"）と判定を使う。足を読めないときは投げる。
+        """
+        hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", "2d")
+        return closed_bar_reaches_limit(
+            hist, market, side, limit_price, predicted_at, created_at, _today_jst(), _now_jst()
+        )
 
     def settle_pending_orders(self) -> list[dict[str, Any]]:
         """

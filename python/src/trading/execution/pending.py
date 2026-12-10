@@ -18,6 +18,17 @@ logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
+class PendingLimitSell:
+    """約定待ちの指値の SELL の、引けた足での判定に使う値（#2992）。"""
+
+    order_id: str
+    market: str | None
+    predicted_at: Any
+    created_at: Any
+    limit_price: float
+
+
+@dataclass(frozen=True)
 class PendingExits:
     """約定待ちの SELL と SHORT_COVER がある銘柄コード。"""
 
@@ -25,6 +36,8 @@ class PendingExits:
     covers: frozenset[str] = field(default_factory=frozenset)
     # 約定待ちの SELL が指値だけの銘柄と、その注文番号（紙だけが埋める。#2969）
     limit_only_sells: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
+    # 指値だけの SELL の注文番号ごとの値（紙だけが埋める。#2992）
+    limit_sell_orders: Mapping[str, PendingLimitSell] = field(default_factory=dict, hash=False)
 
     def has(self, symbol: str, side: OrderSide) -> bool:
         symbols = self.covers if side == OrderSide.SHORT_COVER else self.sells
@@ -33,6 +46,10 @@ class PendingExits:
     def limit_sell_ids(self, symbol: str) -> tuple[str, ...]:
         """約定待ちの SELL が指値だけなら、その注文番号を返す。成行が混じれば空を返す。"""
         return tuple(self.limit_only_sells.get(symbol.replace(".T", ""), ()))
+
+    def limit_sell_order(self, order_id: str) -> PendingLimitSell | None:
+        """指値の SELL の判定に使う値を返す。読んでいなければ None。"""
+        return self.limit_sell_orders.get(order_id)
 
 
 def _load_pending_exits(broker: BrokerBase) -> PendingExits:
@@ -60,8 +77,8 @@ def _read_pending_exits() -> PendingExits:
     try:
         with db_connection() as con:
             rows = con.execute(
-                "SELECT symbol, side, order_id, order_type FROM paper_orders "
-                "WHERE status = 'pending' AND side IN (%s, %s)",
+                "SELECT symbol, side, order_id, order_type, market, predicted_at, created_at, "
+                "price FROM paper_orders WHERE status = 'pending' AND side IN (%s, %s)",
                 [int(OrderSide.SELL), int(OrderSide.SHORT_COVER)],
             ).fetchall()
     except Exception:
@@ -69,14 +86,29 @@ def _read_pending_exits() -> PendingExits:
         return PendingExits()
     sells = frozenset(str(r[0]) for r in rows if int(r[1]) == int(OrderSide.SELL))
     covers = frozenset(str(r[0]) for r in rows if int(r[1]) == int(OrderSide.SHORT_COVER))
-    return PendingExits(sells=sells, covers=covers, limit_only_sells=_limit_only_sells(rows))
+    limit_only = _limit_only_sells(rows)
+    limit_ids = {order_id for ids in limit_only.values() for order_id in ids}
+    orders = {
+        str(r[2]): PendingLimitSell(
+            order_id=str(r[2]),
+            market=None if r[4] is None else str(r[4]),
+            predicted_at=r[5],
+            created_at=r[6],
+            limit_price=float(r[7] or 0.0),
+        )
+        for r in rows
+        if str(r[2]) in limit_ids
+    }
+    return PendingExits(
+        sells=sells, covers=covers, limit_only_sells=limit_only, limit_sell_orders=orders
+    )
 
 
 def _limit_only_sells(rows: Sequence[Sequence[Any]]) -> dict[str, tuple[str, ...]]:
     """約定待ちの SELL が指値だけの銘柄の注文番号を集める。成行や型の無い行が混じる銘柄は除く。"""
     limit_ids: dict[str, list[str]] = {}
     other: set[str] = set()
-    for symbol, side, order_id, order_type in rows:
+    for symbol, side, order_id, order_type, *_ in rows:
         if int(side) != int(OrderSide.SELL):
             continue
         if order_type is not None and int(order_type) == int(OrderType.LIMIT):
