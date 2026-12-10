@@ -8,6 +8,7 @@ import threading
 from collections import Counter
 from datetime import date
 
+from src.orchestration.jobs.accuracy_check_stage import accuracy_check_stage
 from src.orchestration.jobs.accuracy_json import (
     append_accuracy_json_sectors,
     production_already_predicted_today,
@@ -33,7 +34,6 @@ from src.orchestration.jobs.common import (
     _handle_stage_error,
     _notify_stage_failure,
     _skip_if_jp_market_closed,
-    is_today_jst,
 )
 from src.orchestration.jobs.drift_check import run_daily_drift_check
 from src.orchestration.jobs.earnings_calendar_stage import refresh_earnings_calendar_stage
@@ -93,7 +93,6 @@ def run_daily_pipeline():
     logger.info("=== 日次パイプライン開始 ===")
 
     from src.reporting.discord.discord_utils import (
-        send_accuracy_summary,
         send_daily_pipeline_completion,
         send_daily_pipeline_error,
     )
@@ -131,37 +130,7 @@ def run_daily_pipeline():
     logger.info("[2/6] 予測精度チェック開始")
     accuracy_report = None
     rerun = production_already_predicted_today()
-    skip_predicted_at = is_today_jst if rerun else None
-    from src.prediction.prediction_pipeline import run_accuracy_check
-
-    try:
-        summary = run_accuracy_check(
-            horizon=1,
-            model_name="production",
-            model_version_filter="production",
-            skip_predicted_at=skip_predicted_at,
-        )
-        if not rerun:  # 精度の知らせは1回目が送っている
-            send_accuracy_summary(summary, horizon=1)
-        logger.info("[2/6] 予測精度チェック完了 (production)")
-    except Exception as e:
-        # 採点は 3 の保存の後にやり直せないため知らせる。投げ直すと 3 の前に
-        # やり直しが入り #904 の飛ばしと絡むため、知らせだけにする（#1006）
-        _handle_stage_error(PipelineStage.NON_CRITICAL, "[2/6] 予測精度チェック (production)", e)
-        _notify_stage_failure("[2/6] 予測精度チェック (production)", e)
-
-    try:
-        run_accuracy_check(
-            horizon=1,
-            model_name="challenger",
-            model_version_filter="challenger",
-            skip_predicted_at=skip_predicted_at,
-        )
-        logger.info("[2/6] 予測精度チェック完了 (challenger)")
-    except Exception as e:
-        # challenger の採点も 3 の保存の後にやり直せないため知らせる（#1152）
-        _handle_stage_error(PipelineStage.NON_CRITICAL, "[2/6] 予測精度チェック (challenger)", e)
-        _notify_stage_failure("[2/6] 予測精度チェック (challenger)", e)
+    accuracy_check_stage(rerun)  # production と challenger の前日予測の採点（#2986）
 
     rescore_accuracy_stage()  # 足が直った直近の採点の行を付け直す（#2155）
 
