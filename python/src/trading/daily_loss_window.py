@@ -2,13 +2,14 @@
 
 from datetime import datetime, time, timezone
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 from src.domain.business_days import previous_jp_business_day
+from src.domain.market_close import MARKET_CLOSE
 
-_JST = ZoneInfo("Asia/Tokyo")
-# 東証の大引け。この時刻より後の回（16:30 のルールの道）は当日の約定がそろっている（#2234）
-_SAME_DAY_FROM_JST = time(15, 30)
+# 東証のタイムゾーンと大引け。表から読む（#2121）。
+# 大引けより後の回（16:30 のルールの道）は当日の約定がそろっている（#2234）
+_JST = MARKET_CLOSE["jp"][0]
+_SAME_DAY_FROM_JST = MARKET_CLOSE["jp"][1]
 
 
 def _utc_now() -> datetime:
