@@ -4,9 +4,11 @@ get_positions は約定前の SELL を引かないため、前の回（16:30 の
 約定待ちを見ずに売ると二重の決済になる。ホライズン決済も同じ読み取りを使う（#1168）。
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Any
 
-from src.trading.brokers.base import BrokerBase, OrderSide
+from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.utils.db import db_connection
 from src.utils.logger import get_logger
 
@@ -21,10 +23,16 @@ class PendingExits:
 
     sells: frozenset[str] = field(default_factory=frozenset)
     covers: frozenset[str] = field(default_factory=frozenset)
+    # 約定待ちの SELL が指値だけの銘柄と、その注文番号（紙だけが埋める。#2969）
+    limit_only_sells: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
 
     def has(self, symbol: str, side: OrderSide) -> bool:
         symbols = self.covers if side == OrderSide.SHORT_COVER else self.sells
         return symbol.replace(".T", "") in symbols
+
+    def limit_sell_ids(self, symbol: str) -> tuple[str, ...]:
+        """約定待ちの SELL が指値だけなら、その注文番号を返す。成行が混じれば空を返す。"""
+        return tuple(self.limit_only_sells.get(symbol.replace(".T", ""), ()))
 
 
 def _load_pending_exits(broker: BrokerBase) -> PendingExits:
@@ -52,16 +60,30 @@ def _read_pending_exits() -> PendingExits:
     try:
         with db_connection() as con:
             rows = con.execute(
-                "SELECT DISTINCT symbol, side FROM paper_orders "
+                "SELECT symbol, side, order_id, order_type FROM paper_orders "
                 "WHERE status = 'pending' AND side IN (%s, %s)",
                 [int(OrderSide.SELL), int(OrderSide.SHORT_COVER)],
             ).fetchall()
     except Exception:
         logger.error("[exec] 約定待ちの決済を読めない（重ねの確かめなしで続ける）", exc_info=True)
         return PendingExits()
-    sells = frozenset(str(s) for s, side in rows if int(side) == int(OrderSide.SELL))
-    covers = frozenset(str(s) for s, side in rows if int(side) == int(OrderSide.SHORT_COVER))
-    return PendingExits(sells=sells, covers=covers)
+    sells = frozenset(str(r[0]) for r in rows if int(r[1]) == int(OrderSide.SELL))
+    covers = frozenset(str(r[0]) for r in rows if int(r[1]) == int(OrderSide.SHORT_COVER))
+    return PendingExits(sells=sells, covers=covers, limit_only_sells=_limit_only_sells(rows))
+
+
+def _limit_only_sells(rows: Sequence[Sequence[Any]]) -> dict[str, tuple[str, ...]]:
+    """約定待ちの SELL が指値だけの銘柄の注文番号を集める。成行や型の無い行が混じる銘柄は除く。"""
+    limit_ids: dict[str, list[str]] = {}
+    other: set[str] = set()
+    for symbol, side, order_id, order_type in rows:
+        if int(side) != int(OrderSide.SELL):
+            continue
+        if order_type is not None and int(order_type) == int(OrderType.LIMIT):
+            limit_ids.setdefault(str(symbol), []).append(str(order_id))
+        else:
+            other.add(str(symbol))
+    return {s: tuple(ids) for s, ids in limit_ids.items() if s not in other}
 
 
 def note_pending_skips(

@@ -32,6 +32,8 @@ from src.reporting.discord.notifications_model import (
 
 _VERSION = "abc123def456"
 _DATES = [pd.Timestamp("2026-10-06") + pd.Timedelta(days=i) for i in range(20)]
+# 既定の production のファイルの更新時刻（取っておく日の先頭の日の UTC 0 時。#2957）
+_PRODUCTION_TRAINED_TS = datetime(2026, 10, 6, tzinfo=ZoneInfo("UTC")).timestamp()
 _CANDIDATE = {
     "n_baseline": 400,
     "hit_rate_minus_majority": 0.05,
@@ -111,6 +113,8 @@ def env(tmp_path, monkeypatch):
     for prod, cand in zip(st.SWAP_PRODUCTION_NAMES, st.CANDIDATE_NAMES):
         (unified / f"{prod}.joblib").write_bytes(f"old {prod}".encode())
         (unified / f"{cand}.joblib").write_bytes(f"new {prod}".encode())
+        # production は取っておく日より前に学んだことにする（重なりの無い回。#2957）
+        os.utime(unified / f"{prod}.joblib", (_PRODUCTION_TRAINED_TS, _PRODUCTION_TRAINED_TS))
 
     mocks = {
         "train": MagicMock(),
