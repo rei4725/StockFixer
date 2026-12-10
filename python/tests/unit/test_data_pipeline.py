@@ -65,12 +65,27 @@ class _TmpDbTestCase(unittest.TestCase):
 class TestFetchStockDataWithFeatures(_TmpDbTestCase):
     """fetch_stock_data_with_features 関数のテスト"""
 
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
+    @patch("src.market_data.pipeline.fetch_cross_asset_features", side_effect=cross_asset_frame)
     @patch("src.market_data.pipeline.save_raw_ohlcv")
     @patch("src.market_data.pipeline.get_stock_data")
     @patch("src.market_data.pipeline.should_fetch_fresh_data")
     @patch("src.market_data.pipeline.get_raw_ohlcv_from_db")
     def test_full_fetch_returns_features_tuple(
-        self, mock_from_db, mock_fresh_check, mock_get_data, mock_save_raw
+        self,
+        mock_from_db,
+        mock_fresh_check,
+        mock_get_data,
+        mock_save_raw,
+        _mock_cross_asset,
+        _mock_macro,
+        _mock_sentiment,
+        _mock_pageview,
     ):
         """DBキャッシュなし・新規取得時に(market,symbol,data,raw)タプルが返ることを確認"""
         mock_from_db.return_value = None
@@ -91,10 +106,26 @@ class TestFetchStockDataWithFeatures(_TmpDbTestCase):
         # ラグ特徴量・テクニカル指標によるNaN除去後も有効行数が残っている
         self.assertGreater(len(data), 5)
 
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
+    @patch("src.market_data.pipeline.fetch_cross_asset_features", side_effect=cross_asset_frame)
     @patch("src.market_data.pipeline.get_stock_data")
     @patch("src.market_data.pipeline.should_fetch_fresh_data")
     @patch("src.market_data.pipeline.get_raw_ohlcv_from_db")
-    def test_cache_hit_skips_api_call(self, mock_from_db, mock_fresh_check, mock_get_data):
+    def test_cache_hit_skips_api_call(
+        self,
+        mock_from_db,
+        mock_fresh_check,
+        mock_get_data,
+        _mock_cross_asset,
+        _mock_macro,
+        _mock_sentiment,
+        _mock_pageview,
+    ):
         """DBキャッシュが最新の場合はAPIを呼び出さずキャッシュデータを使うことを確認"""
         mock_from_db.return_value = self._make_ohlcv(60)
         mock_fresh_check.return_value = False
