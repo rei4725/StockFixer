@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
-from tests.unit.macro_frames_stub import cross_asset_frame
+from tests.unit.macro_frames_stub import additional_macro_frame, cross_asset_frame
 
 from src.market_data.base import DataSourceBase
 from src.market_data.yfinance_source import YFinanceDataSource
@@ -146,12 +146,27 @@ class TestPipelineWithMockDataSource(unittest.TestCase):
     def _make_ohlcv_local(self, periods=60):
         return _make_ohlcv(periods)
 
+    @patch("src.market_data.pipeline.resolve_article", return_value=None)
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
     @patch("src.market_data.pipeline.fetch_cross_asset_features")
     @patch("src.market_data.pipeline.save_raw_ohlcv")
     @patch("src.market_data.pipeline.should_fetch_fresh_data")
     @patch("src.market_data.pipeline.get_raw_ohlcv_from_db")
     def test_pipeline_uses_mock_data_source_instead_of_real_api(
-        self, mock_from_db, mock_fresh_check, mock_save_raw, mock_cross_asset
+        self,
+        mock_from_db,
+        mock_fresh_check,
+        mock_save_raw,
+        mock_cross_asset,
+        _mock_macro,
+        _mock_sentiment,
+        _mock_pageview,
+        _mock_article,
     ):
         """data_source を注入すると get_stock_data の代わりに使われること"""
         from src.market_data.pipeline import fetch_stock_data_with_features
@@ -176,13 +191,29 @@ class TestPipelineWithMockDataSource(unittest.TestCase):
         self.assertEqual(symbol_arg, "AAPL")
         self.assertEqual(market_arg, "us")
 
+    @patch("src.market_data.pipeline.resolve_article", return_value=None)
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
     @patch("src.market_data.pipeline.fetch_cross_asset_features")
     @patch("src.market_data.pipeline.save_raw_ohlcv")
     @patch("src.market_data.pipeline.should_fetch_fresh_data")
     @patch("src.market_data.pipeline.get_raw_ohlcv_from_db")
     @patch("src.market_data.pipeline.get_stock_data")
     def test_pipeline_without_data_source_calls_default(
-        self, mock_get_data, mock_from_db, mock_fresh_check, mock_save_raw, mock_cross_asset
+        self,
+        mock_get_data,
+        mock_from_db,
+        mock_fresh_check,
+        mock_save_raw,
+        mock_cross_asset,
+        _mock_macro,
+        _mock_sentiment,
+        _mock_pageview,
+        _mock_article,
     ):
         """data_source を渡さない場合はデフォルトの get_stock_data が使われること"""
         from src.market_data.pipeline import fetch_stock_data_with_features
