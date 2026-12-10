@@ -26,6 +26,7 @@ from src.trading.execution.gate_record import (
     _int_or_none,
     save_rule_gate_record,
 )
+from src.trading.execution.limit_reach import cancel_unreached_limit_sells
 from src.trading.execution.pending import _load_pending_exits, _log_pending_skips
 from src.trading.execution.rejection import _is_rejected
 from src.trading.execution.selection import (
@@ -335,7 +336,10 @@ def execute_rule_paper_trades(
                 logger.info(f"  BUY 注文: {symbol}  {qty}株  現在値={price:.0f}円")
 
             elif signal == -1 and symbol in held_symbols:
-                if pending.has(symbol, OrderSide.SELL):
+                # 紙で引けた足に届かなかった朝の指値だけなら取り消して売る（#2993）
+                if pending.has(symbol, OrderSide.SELL) and not cancel_unreached_limit_sells(
+                    broker, str(symbol), pending, market, market_data_port
+                ):
                     pending_skipped.append(symbol)
                     skip_reasons["pending_sell"] += 1
                     skipped += 1
