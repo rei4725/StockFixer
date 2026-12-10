@@ -97,8 +97,8 @@ def test_resumed_run_skips_done_symbols_and_writes_all_rows(report_dir):
     # 途中のファイルから引き継いだのは AAA・BBB の2銘柄（#2495）
     assert result["resumed"] == 2
     assert result["failed_symbols"] == []
-    # 全部済んだら途中のファイルは消す
-    assert not (report_dir / "wf_partial_2026-W46.jsonl").exists()
+    # 全部済んだら途中のファイルは消さず、済んだ印を残す（#2950）
+    assert (report_dir / "wf_partial_2026-W46.jsonl").exists()
 
 
 def test_partial_file_of_another_week_is_not_used(report_dir):

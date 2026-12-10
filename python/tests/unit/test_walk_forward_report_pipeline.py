@@ -298,3 +298,36 @@ class TestRunWalkForwardComparisonReportSlippage:
         params = mock_save.call_args.kwargs["params"]
         assert params["slippage"] == 0.0
         assert params["slippage_is_market_default"] is False
+
+
+class TestRunWalkForwardComparisonReportWinRate:
+    """WF の勝率を方向正解率の列に書かず、params に残す（#2948）"""
+
+    def test_win_rate_not_in_directional_accuracy_but_in_params(self, tmp_path):
+        from src.backtest.walk_forward_report import run_walk_forward_comparison_report
+        from src.domain.types import SymbolTask
+
+        reports_dir = tmp_path / "backtest" / "walk_forward_reports"
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        wf_df = pd.DataFrame(
+            {
+                "total_return": [0.01],
+                "sharpe_ratio": [1.0],
+                "max_drawdown": [-0.02],
+                "win_rate": [0.25],
+            }
+        )
+        with (
+            patch("src.backtest.walk_forward_report.run_backtest_walk_forward") as mock_wf,
+            patch("src.backtest.walk_forward_report.save_experiment_run") as mock_save,
+            patch("src.backtest.walk_forward_report.get_results_dir", return_value=str(tmp_path)),
+            patch("src.backtest.walk_forward_report.ensure_dir", return_value=str(reports_dir)),
+        ):
+            mock_wf.return_value = (None, None, wf_df)
+            run_walk_forward_comparison_report([SymbolTask(market="jp", symbol="7203")])
+
+        assert mock_save.call_count == 1
+        kwargs = mock_save.call_args.kwargs
+        assert kwargs.get("directional_accuracy") is None
+        assert kwargs["params"]["win_rate"] == pytest.approx(0.25)
+        assert kwargs["params"]["record_kind"] == "walk_forward"

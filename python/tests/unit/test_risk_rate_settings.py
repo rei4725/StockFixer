@@ -108,6 +108,40 @@ def test_finite_non_positive_rate_still_disables_guard(
     assert RiskManager._resolve_daily_loss_rate() is None
 
 
+@pytest.mark.parametrize("rate", [0.0, -0.01])
+def test_finite_non_positive_settings_rate_without_env_disables_guard(
+    monkeypatch: pytest.MonkeyPatch, rate: float
+) -> None:
+    """.env にだけ 0 以下があり os の環境に無いときも、ガードを無効にする（#2962）。"""
+    monkeypatch.delenv("MAX_DAILY_LOSS_RATE", raising=False)
+    monkeypatch.setenv("DISABLE_DAILY_LOSS_GUARD", "")
+    with patch("src.trading.risk_manager.MAX_DAILY_LOSS_RATE", rate):
+        assert RiskManager._resolve_daily_loss_rate() is None
+
+
+@pytest.mark.parametrize("rate", [0.0, -0.01])
+def test_non_positive_settings_rate_does_not_stop_gate_at_zero_loss(
+    monkeypatch: pytest.MonkeyPatch, rate: float
+) -> None:
+    """settings だけの 0 以下で、損失0円の朝に daily_loss_limit の止めを出さない（#2962）。"""
+    monkeypatch.delenv("MAX_DAILY_LOSS_RATE", raising=False)
+    monkeypatch.setenv("DISABLE_DAILY_LOSS_GUARD", "")
+    broker = MagicMock(spec=BrokerBase)
+    broker.broker_name = "paper"
+    broker.get_balance.return_value = 1_000_000.0
+    broker.get_positions.return_value = []
+    risk = RiskManager(broker, market="us")
+    risk._get_daily_realized_loss = MagicMock(return_value=0.0)  # type: ignore[method-assign]
+    risk._get_consecutive_losses = MagicMock(return_value=0)  # type: ignore[method-assign]
+    with patch("src.trading.risk_manager.MAX_DAILY_LOSS_RATE", rate), patch(
+        "src.trading.risk_manager.count_short_positions", return_value=0
+    ):
+        gate = risk.evaluate_trading_gate()
+    assert gate.reason_code != "daily_loss_limit"
+    assert gate.is_allowed is True
+    assert gate.daily_loss_limit is None
+
+
 def test_position_cap_holds_with_default_rate() -> None:
     """既定の 0.10 で、Kelly が大きくても1銘柄の上限で止まる。"""
     balance = 1_000_000.0
