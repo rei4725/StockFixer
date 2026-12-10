@@ -120,6 +120,98 @@ def test_skips_bad_names_and_broken_json(tmp_path):
     assert pd.isna(first["n_targets"]) and pd.isna(first["remaining_jp"])
 
 
+_MIB = 1024 * 1024
+_MEMORY_COLUMNS = [
+    "rss_peak_mib",
+    "cgroup_peak_mib",
+    "cgroup_max_mib",
+    "cgroup_peak_ratio",
+    "memory_samples",
+    "last_sampled_at",
+]
+
+
+def _write_record(tmp_path, name: str, memory_peak) -> None:
+    data = {"started_at": f"{name}-start", "finished_at": None, "memory_peak": memory_peak}
+    (tmp_path / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_memory_peak_columns_after_base_before_markets(tmp_path):
+    _write_runs(tmp_path)
+    df = load_optimize_run_trend(str(tmp_path))
+    columns = list(df.columns)
+    start = columns.index("n_error_symbols") + 1
+    assert columns[start : start + len(_MEMORY_COLUMNS)] == _MEMORY_COLUMNS
+    assert columns[start + len(_MEMORY_COLUMNS)] == "remaining_jp"
+    # 書く側が memory_peak を None で置いた回は、どの列も欠けで 0 にならない
+    for _, row in df.iterrows():
+        for column in _MEMORY_COLUMNS:
+            assert pd.isna(row[column]), column
+
+
+def test_memory_peak_values_in_mib_and_ratio(tmp_path):
+    peak = {
+        "rss_bytes": 776523776,
+        "rss_at": "2026-12-09T21:00:00Z",
+        "cgroup_current_bytes": 675868672,
+        "cgroup_current_at": "2026-12-09T21:01:00Z",
+        "cgroup_max_bytes": 8589934592,
+        "samples": 42,
+        "last_sampled_at": "2026-12-09T21:03:29Z",
+    }
+    _write_record(tmp_path, "20261209T205019Z", peak)
+    row = load_optimize_run_trend(str(tmp_path)).iloc[0]
+    assert row["rss_peak_mib"] == 776523776 / _MIB
+    assert row["cgroup_peak_mib"] == 675868672 / _MIB
+    assert row["cgroup_max_mib"] == 8192.0
+    assert row["cgroup_peak_ratio"] == 675868672 / 8589934592
+    assert row["memory_samples"] == 42
+    assert row["last_sampled_at"] == "2026-12-09T21:03:29Z"
+
+
+def test_memory_peak_missing_null_or_not_number_is_null_not_zero(tmp_path):
+    _write_record(tmp_path, "20261201T000000Z", None)
+    (tmp_path / "20261202T000000Z.json").write_text(
+        json.dumps({"started_at": "x"}), encoding="utf-8"
+    )
+    _write_record(
+        tmp_path,
+        "20261203T000000Z",
+        {
+            "rss_bytes": None,
+            "cgroup_current_bytes": "675868672",
+            "cgroup_max_bytes": True,
+            "samples": None,
+            "last_sampled_at": 5,
+        },
+    )
+    # 上限が 0 なら比は欠け、使用量だけ入っていれば MiB は出る
+    _write_record(
+        tmp_path,
+        "20261204T000000Z",
+        {"cgroup_current_bytes": 2 * _MIB, "cgroup_max_bytes": 0, "samples": 0},
+    )
+    # 上限が欠けなら比は欠け
+    _write_record(tmp_path, "20261205T000000Z", {"cgroup_current_bytes": 3 * _MIB})
+    _write_record(tmp_path, "20261206T000000Z", "not a dict")
+    df = load_optimize_run_trend(str(tmp_path))
+    assert len(df) == 6
+    for index in (0, 1, 2, 5):
+        for column in _MEMORY_COLUMNS:
+            assert pd.isna(df.iloc[index][column]), (index, column)
+    zero_max = df.iloc[3]
+    assert zero_max["cgroup_peak_mib"] == 2.0
+    assert zero_max["cgroup_max_mib"] == 0.0
+    assert pd.isna(zero_max["cgroup_peak_ratio"])
+    assert zero_max["memory_samples"] == 0
+    no_max = df.iloc[4]
+    assert no_max["cgroup_peak_mib"] == 3.0
+    assert pd.isna(no_max["cgroup_max_mib"]) and pd.isna(no_max["cgroup_peak_ratio"])
+
+    csv_row = format_optimize_run_csv(df).splitlines()[1]
+    assert ",null,null,null,null,null,null," in csv_row
+
+
 def test_cli_tail_and_csv(tmp_path, monkeypatch, capsys):
     import run_optimize_run_trend as cli
 

@@ -18,6 +18,10 @@ from src.prediction.backtest_promotion.judge import (
     judge_win,
 )
 from src.prediction.backtest_promotion.old_production import measure_old_production
+from src.prediction.backtest_promotion.production_overlap import (
+    overlap_dates,
+    production_trained_at,
+)
 from src.prediction.backtest_promotion.state import (
     CANDIDATE_NAMES,
     CODE_VERSION_SCOPE,
@@ -63,7 +67,9 @@ __all__ = [
     "load_features_written_at",
     "load_state",
     "measure_old_production",
+    "overlap_dates",
     "prediction_code_version",
+    "production_trained_at",
     "restore_backups",
     "results_dir",
     "save_features_version",

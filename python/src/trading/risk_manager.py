@@ -471,6 +471,12 @@ class RiskManager:
                     f"有限で 1 未満の率でないため既定値 {default_rate} を使用します"
                 )
                 return DEFAULT_MAX_DAILY_LOSS_RATE
+            # 0 以下は os の環境の道と同じく無効にする。上限0円で毎朝止めない（#2962）
+            if MAX_DAILY_LOSS_RATE <= 0:
+                logger.info(
+                    f"[risk] settings の {DAILY_LOSS_RATE_ENV}<=0 のため日次損失ガードを無効化します"
+                )
+                return None
             return MAX_DAILY_LOSS_RATE
 
         try:
