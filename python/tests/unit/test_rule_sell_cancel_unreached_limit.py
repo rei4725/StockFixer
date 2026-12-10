@@ -18,6 +18,8 @@ from src.utils.db._connection import _db_connection
 _JST = ZoneInfo("Asia/Tokyo")
 _NOW = datetime(2026, 12, 10, 16, 30, tzinfo=_JST)
 _NOW_PATCH = "src.trading.execution.limit_reach.now_jst"
+# 注文が「今日より前に出たか」を見る時計。差し替えないと実の日付が 12-11 以後で道が変わる
+_SL_TP_NOW_PATCH = "src.trading.execution.sl_tp.now_jst"
 _SIGNALS = [{"symbol": "7203", "signal": -1, "price": 980.0}]
 
 
@@ -85,6 +87,7 @@ class TestRuleSellCancelUnreachedLimit(unittest.TestCase):
             ),
             patch("src.trading.rule_execution.save_rule_gate_record") as save,
             patch(_NOW_PATCH, return_value=now),
+            patch(_SL_TP_NOW_PATCH, return_value=now),
         ):
             result = execute_rule_paper_trades(
                 _SIGNALS,
