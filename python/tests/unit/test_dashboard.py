@@ -339,6 +339,50 @@ class TestSectionModelAccuracy(unittest.TestCase):
         self.assertIn("XGBoost", model_names)
         self.assertIn("LightGBM", model_names)
 
+    @patch("src.reporting.dashboard.load_experiment_runs")
+    def test_excludes_walk_forward_rows(self, mock_load):
+        """WF の行（勝率を持つ古い行も新しい行も）を平均正解率に混ぜない（#2948）"""
+        mock_load.return_value = pd.DataFrame(
+            [
+                {
+                    "model_name": "XGBoost",
+                    "directional_accuracy": 0.60,
+                    "rmse": 0.01,
+                    "params_json": '{"max_depth": 3}',
+                },
+                {
+                    "model_name": "XGBoost",
+                    "directional_accuracy": 0.20,
+                    "rmse": None,
+                    "params_json": '{"n_splits": 5, "threshold": 0.0}',
+                },
+                {
+                    "model_name": "XGBoost",
+                    "directional_accuracy": None,
+                    "rmse": None,
+                    "params_json": '{"record_kind": "walk_forward", "win_rate": 0.3}',
+                },
+                {
+                    "model_name": "WFOnly",
+                    "directional_accuracy": 0.25,
+                    "rmse": None,
+                    "params_json": {"n_splits": 5},
+                },
+                {
+                    "model_name": "LightGBM",
+                    "directional_accuracy": 0.50,
+                    "rmse": 0.02,
+                    "params_json": None,
+                },
+            ]
+        )
+        rows = _section_model_accuracy(100)
+        by_name = {r[0]: r for r in rows}
+        self.assertEqual(set(by_name), {"XGBoost", "LightGBM"})
+        self.assertEqual(by_name["XGBoost"][1], "0.6000")
+        self.assertEqual(by_name["XGBoost"][3], 1)
+        self.assertEqual(by_name["LightGBM"][1], "0.5000")
+
 
 # ---------------------------------------------------------------------------
 # run_dashboard（統合: 各セクションが例外でも継続する）

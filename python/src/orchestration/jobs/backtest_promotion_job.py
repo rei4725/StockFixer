@@ -4,6 +4,8 @@
 取っておいた直近の期間を外して候補を学習し、その期間で今の production と比べる。勝てば候補を本番の名前で置き、5営業日見張る。
 見張りで悪ければ、同じ5日の行で旧 production（写し）のほうが良いときだけ写しから戻す。
 見張りは backtest_promotion_watch にある。
+取っておく日が production の学習に入った見込みの回は、比べずに not_comparable にして版を
+記録しない（#2957）。
 
 全体を統合モデルのロックの中で動かし、週次の学習と同時に動かない。
 結果は results/backtest_promotion/YYYYMMDD_HHMMSS.json に書き、Discord へ知らせる。
@@ -31,7 +33,9 @@ from src.prediction.backtest_promotion import (
     load_features_version,
     load_features_written_at,
     load_state,
+    overlap_dates,
     prediction_code_version,
+    production_trained_at,
     restore_backups,
     results_dir,
     save_state,
@@ -57,6 +61,9 @@ FAILED = "failed"
 SKIPPED = "skipped"
 
 STALE_FEATURES_REASON = "特徴量がまだ今のコードで作り直されていない"
+PRODUCTION_OVERLAP_REASON = (
+    "取っておく日のうち {n} 日が production の学習に入った見込み（production の学習 {at}）"
+)
 # 特徴量の待ちで続けて飛んだ夜がこの数に届いたら WARNING と知らせを出す（#2014）
 STALE_FEATURES_ALERT_NIGHTS = 2
 
@@ -141,6 +148,9 @@ def _new_result(started: datetime, force: bool, dry_run: bool) -> dict:
         "watch": None,
         "cutoff": None,
         "dates": None,
+        "production_trained_at": None,
+        "production_overlap_days": None,
+        "production_overlap_dates": None,
         "evaluation": None,
         "swapped": False,
         "backups": [],
@@ -214,7 +224,19 @@ def _run_locked(result: dict, force: bool, dry_run: bool) -> None:
 
     # 3〜6. 学習・評価・入れ替え・版の記録。ここで落ちたら版は記録しない（次の夜にやり直す）
     try:
-        evaluation = _train_and_evaluate(result)
+        dates = _holdout_window(result)
+        if result["production_overlap_days"]:
+            # production だけが学んだ日で比べない。候補を学ばず、版も記録せず、
+            # 重なりが抜けた夜に比べ直す（#2957）
+            _end(
+                result,
+                NOT_COMPARABLE,
+                PRODUCTION_OVERLAP_REASON.format(
+                    n=result["production_overlap_days"], at=result["production_trained_at"]
+                ),
+            )
+            return
+        evaluation = _train_and_evaluate(result, dates)
         _apply_evaluation(result, evaluation)
         if dry_run or result["outcome"] == FAILED:
             # 比べられなかった回は版を記録しない（次の夜にやり直す）
@@ -302,11 +324,25 @@ def _undo_swap(result: dict) -> None:
     result["reason"] = "入れ替えた後に状態を保存できなかったため、入れ替えを戻した（負けではない）"
 
 
-def _train_and_evaluate(result: dict) -> HoldoutEvaluation:
+def _holdout_window(result: dict) -> list:
+    """取っておく日を決め、そのうち production の学習に入った見込みの日を数えて結果に書く。
+
+    production の学習の時刻はファイルの更新時刻から引く（学習の行の最後の日はファイルに
+    残っていない。production_overlap を見よ）。
+    """
     dates = latest_holdout_dates()
-    cutoff = dates[0]
-    result["cutoff"] = cutoff.strftime("%Y-%m-%d")
+    result["cutoff"] = dates[0].strftime("%Y-%m-%d")
     result["dates"] = [d.strftime("%Y-%m-%d") for d in dates]
+    trained_at = production_trained_at()
+    overlap = overlap_dates(dates, trained_at)
+    result["production_trained_at"] = trained_at.isoformat()
+    result["production_overlap_days"] = len(overlap)
+    result["production_overlap_dates"] = overlap
+    return dates
+
+
+def _train_and_evaluate(result: dict, dates: list) -> HoldoutEvaluation:
+    cutoff = dates[0]
 
     # 候補は締め日より前だけで学び、保存済みの除外特徴量を使わず、選択の結果も保存しない
     for model_type, name in zip(_MODEL_TYPES, CANDIDATE_NAMES):
