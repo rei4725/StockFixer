@@ -68,6 +68,15 @@ def bar_closed(bar_date: date, now: datetime) -> bool:
     return pd.Timestamp(now) >= close_at
 
 
+def bar_close_utc(bar_date: date) -> datetime:
+    """足の日の東証の引け（15:30 JST）を tz 無しの UTC で返す（#2999）
+
+    filled_at の列は tz 無しの timestamp で、DB のセッションは UTC のため、UTC の値で書く。
+    """
+    close_at = pd.Timestamp(datetime.combine(bar_date, _JP_CLOSE)).tz_localize(_JST)
+    return close_at.tz_convert("UTC").tz_localize(None).to_pydatetime()
+
+
 def held_limit_bar_position(
     hist: pd.DataFrame,
     signal_date: date | None,
