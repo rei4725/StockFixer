@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from datetime import datetime
 from typing import Any, Optional, Protocol
@@ -196,11 +197,28 @@ def _section_paper_balance(broker: PaperPnlSource) -> list[list]:
     ]
 
 
+def _is_walk_forward_params(raw: Any) -> bool:
+    """experiment_runs の params_json が Walk-Forward の記録なら True を返す。
+
+    新しい行は record_kind="walk_forward"、古い行は n_splits を持つ（#2948）。
+    """
+    params = raw
+    if isinstance(raw, str):
+        try:
+            params = json.loads(raw)
+        except ValueError:
+            return False
+    if not isinstance(params, dict):
+        return False
+    return params.get("record_kind") == "walk_forward" or "n_splits" in params
+
+
 def _section_model_accuracy(limit: int) -> list[list]:
     """
     experiment_runs から直近の実験結果をモデル別に集計し行リストで返す。
 
     モデル名でグループ化し、平均 directional_accuracy / rmse を表示する。
+    Walk-Forward の行（directional_accuracy に勝率を持つ古い行を含む）は混ぜない（#2948）。
     """
     df = load_experiment_runs(limit=limit)
     if df is None or df.empty:
@@ -209,6 +227,11 @@ def _section_model_accuracy(limit: int) -> list[list]:
     req_cols = {"model_name", "directional_accuracy", "rmse"}
     if not req_cols.issubset(df.columns):
         return []
+
+    if "params_json" in df.columns:
+        df = df[~df["params_json"].map(_is_walk_forward_params)]
+        if df.empty:
+            return []
 
     grp = (
         df.groupby("model_name")
