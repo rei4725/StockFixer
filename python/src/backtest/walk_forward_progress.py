@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -20,6 +21,8 @@ logger = get_logger(__name__)
 # スケジューラの週の鍵（scheduler_queue の _build_period_key）と同じ暦で数える
 _JST = ZoneInfo("Asia/Tokyo")
 _PARAMS_KEY = "_params"
+_WRITING_KEY = "_writing"
+_DONE_KEY = "_done"
 
 
 def week_key_at(moment: Optional[datetime] = None) -> str:
@@ -42,11 +45,29 @@ def remove_other_weeks(report_dir: Path, week_key: str) -> None:
             path.unlink(missing_ok=True)
 
 
+@dataclass
+class PartialState:
+    """途中のファイルの中身。条件が違う・無いときは空のまま。"""
+
+    rows: list[dict[str, Any]] = field(default_factory=list)
+    # wf_summary を書き始めた回の時刻。書いた後に消えた回の名前を補完で使い回す（#2950）
+    writing_ts: Optional[str] = None
+    # 全部済んだ回の戻り値。あれば補完の回は回さずにこれを返す（#2950）
+    done: Optional[dict[str, Any]] = None
+
+
 def load_partial_rows(path: Path, params: dict[str, Any]) -> list[dict[str, Any]]:
     """途中のファイルから済んだ行を読む。条件が違う・無いときは空を返し、頭から回す。"""
+    return load_partial_state(path, params).rows
+
+
+def load_partial_state(path: Path, params: dict[str, Any]) -> PartialState:
+    """途中のファイルから済んだ行と印を読む。条件が違う・無いときは空を返し、頭から回す。"""
     if not path.exists():
-        return []
+        return PartialState()
     rows: list[dict[str, Any]] = []
+    writing_ts: Optional[str] = None
+    done: Optional[dict[str, Any]] = None
     header: Optional[dict[str, Any]] = None
     with path.open(encoding="utf-8") as fh:
         for line_no, line in enumerate(fh, start=1):
@@ -64,19 +85,43 @@ def load_partial_rows(path: Path, params: dict[str, Any]) -> list[dict[str, Any]
             if _PARAMS_KEY in record:
                 header = record[_PARAMS_KEY]
                 continue
+            if _WRITING_KEY in record:
+                writing_ts = str(record[_WRITING_KEY])
+                continue
+            if _DONE_KEY in record:
+                if isinstance(record[_DONE_KEY], dict):
+                    done = record[_DONE_KEY]
+                continue
             rows.append(record)
     if header != params:
         logger.warning(f"[WF] 途中のファイルの条件が違うので使わず頭から回す: {path.name}")
-        return []
-    return rows
+        return PartialState()
+    return PartialState(rows=rows, writing_ts=writing_ts, done=done)
 
 
-def start_partial(path: Path, params: dict[str, Any], rows: list[dict[str, Any]]) -> None:
-    """途中のファイルを、条件の行と済んだ行で書き直す。"""
+def start_partial(
+    path: Path,
+    params: dict[str, Any],
+    rows: list[dict[str, Any]],
+    writing_ts: Optional[str] = None,
+) -> None:
+    """途中のファイルを、条件の行と済んだ行（と書き始めの印）で書き直す。"""
     with path.open("w", encoding="utf-8") as fh:
         fh.write(json.dumps({_PARAMS_KEY: params}, ensure_ascii=False) + "\n")
         for row in rows:
             fh.write(json.dumps(row, ensure_ascii=False, default=float) + "\n")
+        if writing_ts is not None:
+            fh.write(json.dumps({_WRITING_KEY: writing_ts}, ensure_ascii=False) + "\n")
+
+
+def mark_writing(path: Path, ts: str) -> None:
+    """wf_summary を書き始める前に、その名前の時刻を残す（#2950）。"""
+    append_partial_row(path, {_WRITING_KEY: ts})
+
+
+def mark_done(path: Path, result: dict[str, Any]) -> None:
+    """全部済んだ回の戻り値を済んだ印として残す（#2950）。"""
+    append_partial_row(path, {_DONE_KEY: result})
 
 
 def append_partial_row(path: Path, row: dict[str, Any]) -> None:
