@@ -286,20 +286,28 @@ def evaluate_correlation_gate(
     corr_matrix = returns.corr()
     enc, avg_corr = compute_enc(corr_matrix)
 
+    # 記録は ENC を数えた銘柄を写すので、日足の足りない外した保有は数えない（#2975）
+    counted = [s for s in symbols if s in returns.columns]
+    dropped = [s for s in symbols if s not in returns.columns]
+    n_counted = len(counted)
+    dropped_note = f", 外した銘柄={dropped}" if dropped else ""
+
     is_allowed = enc >= enc_threshold
     reason: Optional[str] = None
     if not is_allowed:
         reason = (
-            f"ENC={enc:.2f} < 閾値={enc_threshold:.2f} " f"(銘柄数={n}, 平均相関={avg_corr:.2f})"
+            f"ENC={enc:.2f} < 閾値={enc_threshold:.2f} "
+            f"(銘柄数={n_counted}, 平均相関={avg_corr:.2f}{dropped_note})"
         )
         logger.warning("[corr] 相関リスク上昇検知: %s → 新規エントリーをブロック", reason)
     else:
         logger.info(
-            "[corr] 相関ゲート通過: ENC=%.2f >= 閾値=%.2f (avg_corr=%.2f, N=%d)",
+            "[corr] 相関ゲート通過: ENC=%.2f >= 閾値=%.2f (avg_corr=%.2f, N=%d%s)",
             enc,
             enc_threshold,
             avg_corr,
-            n,
+            n_counted,
+            dropped_note,
         )
 
     return CorrelationGateResult(
@@ -307,7 +315,7 @@ def evaluate_correlation_gate(
         enc=enc,
         enc_threshold=enc_threshold,
         avg_correlation=avg_corr,
-        n_symbols=n,
-        symbols=list(symbols),
+        n_symbols=n_counted,
+        symbols=counted,
         reason=reason,
     )
