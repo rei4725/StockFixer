@@ -19,7 +19,7 @@ from src.reporting.drift_check_trend import (
     format_drift_check_markdown,
     read_drift_check_files,
 )
-from src.reporting.json_reports import int_or_none, text_or_none
+from src.reporting.json_reports import bool_or_none, int_or_none, text_or_none
 
 BASE_COLUMNS: list[str] = ["date", "dispatch", "triggered_rule_ids"]
 
@@ -80,8 +80,7 @@ def build_ops_alerts_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
         rules = _rules(data)
         for rule_id in rule_ids:
             rule = (rules or {}).get(rule_id, {})
-            triggered = rule.get("triggered")
-            row[f"triggered_{rule_id}"] = triggered if isinstance(triggered, bool) else None
+            row[f"triggered_{rule_id}"] = bool_or_none(rule.get("triggered"))
             row[f"count_{rule_id}"] = int_or_none(rule.get("consecutive_count"))
             row[f"threshold_{rule_id}"] = int_or_none(rule.get("threshold"))
         rows.append(row)
