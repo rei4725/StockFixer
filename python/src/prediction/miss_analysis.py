@@ -12,6 +12,7 @@ import pandas as pd
 
 from src.prediction.base_bar_date import _base_bar_date
 from src.prediction.db import load_shap_latest
+from src.prediction.miss_shap import compute_unified_miss_shap, is_unified_model_name
 from src.utils.db.stock_features import load_stock_features
 from src.utils.logger import get_logger
 
@@ -56,7 +57,8 @@ def analyze_miss_causes(
         return []
 
     shap_df = load_shap_latest(market, symbol, model_name, top_n=top_n, bottom_n=0)
-    if shap_df.empty:
+    # 統合モデルの SHAP は学習で書かれないので、外れの日の行でその場で出す（#2934）
+    if shap_df.empty and not is_unified_model_name(model_name):
         logger.warning("SHAP値なし: %s/%s モデル=%s", market, symbol, model_name)
         return []
 
@@ -75,6 +77,12 @@ def analyze_miss_causes(
     if miss_rows.empty:
         logger.debug("外れ日に対応する stock_features なし: %s/%s", market, symbol)
         return []
+
+    if shap_df.empty:
+        shap_df = compute_unified_miss_shap(market, model_name, miss_rows, top_n)
+        if shap_df.empty:
+            logger.warning("SHAP値なし: %s/%s モデル=%s", market, symbol, model_name)
+            return []
 
     result: list[MissCauseFeature] = []
     top_features = shap_df.sort_values("shap_rank").head(top_n)
