@@ -28,6 +28,7 @@ from src.reporting.kpi import (
 )
 from src.reporting.monthly_drift import drift_section_lines
 from src.reporting.monthly_format import _f2, _pct
+from src.reporting.monthly_horizon_exit import horizon_exit_lines
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
 from src.reporting.monthly_order_gate import order_gate_lines
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
@@ -353,6 +354,7 @@ def save_monthly_report_to_file(
         *shadow_weeks_lines(
             str(Path(get_results_dir()) / "accuracy" / "shadow"), summary.target_month
         ),
+        *horizon_exit_lines(str(Path(get_results_dir()) / "horizon_exit"), summary.target_month),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")

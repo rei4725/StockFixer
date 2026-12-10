@@ -56,11 +56,14 @@ def _sl_tp_risk(
         return risk
 
 
-def _cancel_pending_limit_sells(broker: BrokerBase, symbol: str, pending: PendingExits) -> bool:
+def _cancel_pending_limit_sells(
+    broker: BrokerBase, symbol: str, pending: PendingExits, label: str = "SL/TP の決済"
+) -> bool:
     """紙の口座で約定待ちの SELL が指値だけなら取り消す。取り消せたら True を返す（#2969）。
 
     前の朝の指値の SELL は届かなければ 9:05 に失効するため、8:50 の損切りを飛ばすと保有が
     1日残る。成行が混じるとき・紙でないとき・取り消しが落ちたときは False で今までどおり飛ばす。
+    予想の売りの道も同じ形で使う（#2981）。label はログに出す道の名前。
     """
     if broker.broker_name != "paper":
         return False
@@ -72,14 +75,16 @@ def _cancel_pending_limit_sells(broker: BrokerBase, symbol: str, pending: Pendin
             broker.cancel_order(order_id)
     except Exception:
         logger.error(
-            "[exec] %s: 約定待ちの指値の SELL を取り消せない。SL/TP の決済を飛ばす",
+            "[exec] %s: 約定待ちの指値の SELL を取り消せない。%sを飛ばす",
             symbol,
+            label,
             exc_info=True,
         )
         return False
     logger.info(
-        "[exec] %s: SL/TP の決済のため約定待ちの指値の SELL を取り消した: %s",
+        "[exec] %s: %sのため約定待ちの指値の SELL を取り消した: %s",
         symbol,
+        label,
         list(order_ids),
     )
     return True
