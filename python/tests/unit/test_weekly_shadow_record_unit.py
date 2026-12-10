@@ -25,6 +25,7 @@ _EXPECTED_KEYS = {
     "production_changed_at",
     "days",
     "window_days",
+    "window_days_jp",
     "production_hit_rate",
     "production_sharpe",
     "challenger_hit_rate",
@@ -313,6 +314,40 @@ def test_window_at_min_days_goes_to_gate(models_dir):
         _run(stack, models_dir, shadow)
 
     record = _read_record()
+    assert record["gate_evaluated"] is True
+    assert record["gate_skipped_reason"] is None
+    assert record["promoted"] is True
+
+
+def test_short_jp_window_skips_gate_even_if_union_reaches_min(models_dir):
+    """jp の日が下限より少なければ、us の日で和集合が下限に届いても据え置く（#2942）。"""
+    from src.prediction.shadow_evaluation import MIN_SHADOW_WINDOW_DAYS
+
+    mock_promote = MagicMock()
+    shadow = {**_shadow(wins=True), "window_days": 4, "window_days_jp": 2}
+    with ExitStack() as stack:
+        _run(stack, models_dir, shadow, mock_promote=mock_promote)
+
+    mock_promote.assert_not_called()
+    record = _read_record()
+    assert record["window_days"] == 4
+    assert record["window_days_jp"] == 2
+    assert record["gate_evaluated"] is False
+    assert record["promoted"] is False
+    assert record["gate_skipped_reason"] == (
+        f"window_too_short: window_days_jp=2 < min_window_days={MIN_SHADOW_WINDOW_DAYS}"
+        " window_days=4"
+    )
+
+
+def test_jp_and_us_window_at_four_days_goes_to_gate(models_dir):
+    """jp も us も4日の窓（2026-W50 と同じ形）は今までどおり判定に進む（#2942）。"""
+    shadow = {**_shadow(wins=True), "window_days": 4, "window_days_jp": 4}
+    with ExitStack() as stack:
+        _run(stack, models_dir, shadow)
+
+    record = _read_record()
+    assert record["window_days_jp"] == 4
     assert record["gate_evaluated"] is True
     assert record["gate_skipped_reason"] is None
     assert record["promoted"] is True

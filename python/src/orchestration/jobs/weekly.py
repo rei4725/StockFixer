@@ -39,6 +39,21 @@ def _load_accuracy_reports_for_weekly() -> list[dict] | None:
         return None
 
 
+def _record_weekly_review(
+    week_start: str, summary: Any, diff_summary: Any, llm_review: str | None
+) -> None:
+    """講評と Claude に渡した要約の文を results/weekly_review に残す（#2936、非致命的）。
+
+    書けなくても週報の送信とジョブの成否は変えない。
+    """
+    try:
+        from src.reporting.weekly_review_record import write_weekly_review_record
+
+        write_weekly_review_record(week_start, summary, diff_summary, 1, llm_review)
+    except Exception as e:
+        logger.error("週報: 講評の記録を書けず: %s", e, exc_info=True)
+
+
 def run_weekly_report():
     """
     週次パフォーマンスレポートを Discord に送信する。
@@ -108,6 +123,7 @@ def run_weekly_report():
             horizon=1,
             review_port=get_text_review_port(),
         )
+        _record_weekly_review(week_start, summary, diff_summary, llm_review)
         send_weekly_report(
             accuracy_df=summary,
             horizon=1,
