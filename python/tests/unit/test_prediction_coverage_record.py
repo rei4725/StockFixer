@@ -193,3 +193,49 @@ def test_broken_existing_file_is_replaced() -> None:
         log_unified_prediction_summary(781, 783, [("jp", "1111")], [])
     record = _read_record()
     assert record["production"]["n_stale"] == 1
+
+
+def _write_existing(text: str) -> str:
+    target_dir = os.path.join(get_results_dir(), "prediction_coverage")
+    os.makedirs(target_dir, exist_ok=True)
+    path = os.path.join(target_dir, "2026-12-02.json")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+def _assert_one_warning_and_only_current_section(text: str) -> None:
+    path = _write_existing(text)
+    with (
+        patch(NOW_PATH, return_value=FIXED_NOW),
+        patch("src.prediction.unified_run_summary.logger.warning") as warning,
+    ):
+        log_unified_prediction_summary(
+            779, 783, [("jp", "1111")], [], label="challenger 統合モデル"
+        )
+    warning.assert_called_once()
+    rendered = warning.call_args.args[0] % warning.call_args.args[1:]
+    assert "予想の回の記録を読めず、空から書き直す" in rendered
+    assert path in rendered
+    record = _read_record()
+    assert set(record) == {"date", "challenger"}
+    assert record["date"] == "2026-12-02"
+    assert record["challenger"]["n_predicted"] == 779
+
+
+def test_broken_json_logs_one_warning_and_keeps_only_current_section() -> None:
+    _assert_one_warning_and_only_current_section("{not json")
+
+
+def test_non_dict_json_logs_one_warning_and_keeps_only_current_section() -> None:
+    _assert_one_warning_and_only_current_section("[1, 2]")
+
+
+def test_missing_file_logs_no_warning() -> None:
+    with (
+        patch(NOW_PATH, return_value=FIXED_NOW),
+        patch("src.prediction.unified_run_summary.logger.warning") as warning,
+    ):
+        log_unified_prediction_summary(781, 783, [("jp", "1111")], [])
+    warning.assert_not_called()
+    assert set(_read_record()) == {"date", "production"}
