@@ -94,15 +94,23 @@ def _skips(skips: "Sequence[BasePriceSkip]") -> list[dict[str, str]]:
 
 
 def _read_existing(path: str) -> dict[str, Any]:
-    """同じ日の記録を読む（無い・壊れているときは空にする）。"""
+    """同じ日の記録を読む（無い・壊れているときは空にする。壊れているときは WARNING を出す）。"""
     if not os.path.exists(path):
         return {}
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError) as e:
+        logger.warning("予想の回の記録を読めず、空から書き直す（%s）: %s", path, e)
         return {}
+    if not isinstance(data, dict):
+        logger.warning(
+            "予想の回の記録を読めず、空から書き直す（%s）: 中身が dict でない（%s）",
+            path,
+            type(data).__name__,
+        )
+        return {}
+    return data
 
 
 def _write_prediction_coverage(
