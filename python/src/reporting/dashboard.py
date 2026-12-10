@@ -14,22 +14,29 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Protocol
 
 import pandas as pd
 from tabulate import tabulate  # type: ignore[import-untyped]
 
 from src.domain.ports import AnalyticsQuery
+from src.reporting.drift_thresholds import (
+    DriftSelection,
+    DriftThresholds,
+    load_drift_thresholds,
+    select_drifted_symbols,
+)
+from src.reporting.kpi import drop_stale_symbols
 from src.reporting.monthly import run_monthly_report
 from src.utils.db import load_experiment_runs
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# ドリフト閾値
-_DRIFT_ERROR_THRESHOLD = 0.02
-_DRIFT_ACCURACY_THRESHOLD = 0.45
+# 最後の予想がこの日数より古い銘柄は、予想の止まった銘柄として数えない。
+# 日次のドリフト検査（orchestration/jobs/drift_check.py の _STALE_DAYS）と同じ日数（#3028）
+_DRIFT_STALE_DAYS = 10
 
 
 def _now_jst_str() -> str:
@@ -66,34 +73,38 @@ def _section_monthly_kpi(analytics: AnalyticsQuery) -> Optional[list[list]]:
 
 
 def _section_drift(
-    analytics: AnalyticsQuery, drift_n: int, drift_since: Optional[datetime] = None
-) -> tuple[list[list], int]:
+    analytics: AnalyticsQuery,
+    drift_n: int,
+    drift_since: Optional[datetime] = None,
+    thresholds: Optional[DriftThresholds] = None,
+) -> tuple[list[list], int, Optional[DriftSelection]]:
     """
-    ドリフト超過銘柄の行リストと超過件数を返す。
+    ドリフト超過銘柄の行リストと超過件数と判定の結果を返す。
+
+    日次のドリフト検査・月報と同じ物差しで数える（#3028）。最後の予想が
+    _DRIFT_STALE_DAYS 日より古い銘柄を外し、select_drifted_symbols でサンプル数の下限と
+    中央値に合わせた実効の線を当てる。thresholds が None なら load_drift_thresholds() で読む。
 
     drift_since は production の版の境（UTC）。渡すとその後に予想した採点の行だけで数える。
     None なら境で絞らない（#2593）。
 
     Returns:
-        (rows, exceeded_count)
+        (rows, exceeded_count, selection)
         rows: tabulate 用の行リスト
         exceeded_count: 閾値超過銘柄数
+        selection: 判定の結果（実効の線と判定した銘柄数）。表が空なら None
     """
     df = analytics.drift_summary(horizon=1, recent_n=drift_n, since=drift_since)
     if df is None or df.empty:
-        return [], 0
+        return [], 0, None
 
-    error_mask = (
-        df["mean_abs_error"] >= _DRIFT_ERROR_THRESHOLD
-        if "mean_abs_error" in df.columns
-        else pd.Series(False, index=df.index)
-    )
-    acc_mask = (
-        df["direction_accuracy"] <= _DRIFT_ACCURACY_THRESHOLD
-        if "direction_accuracy" in df.columns
-        else pd.Series(False, index=df.index)
-    )
-    exceeded = df[error_mask | acc_mask]
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=_DRIFT_STALE_DAYS)
+    df = drop_stale_symbols(df, cutoff)
+    if df.empty:
+        return [], 0, None
+
+    selection = select_drifted_symbols(df, thresholds or load_drift_thresholds())
+    exceeded = selection.triggered
     rows = []
     for _, row in exceeded.iterrows():
         rows.append(
@@ -105,7 +116,7 @@ def _section_drift(
                 int(row.get("n_samples", 0)),
             ]
         )
-    return rows, len(exceeded)
+    return rows, len(exceeded), selection
 
 
 def _section_paper_real_diff(d: dict) -> list[list]:
@@ -305,14 +316,17 @@ def run_dashboard(
     # --- [2] ドリフト状況 ---
     print(f"--- [2] ドリフト状況（直近 {drift_n} 件）---")
     print(
-        f"  閾値: mean_abs_error >= {_DRIFT_ERROR_THRESHOLD}"
-        f" または direction_accuracy <= {_DRIFT_ACCURACY_THRESHOLD}"
-    )
-    print(
         f"  production の版の境: {drift_since.isoformat() if drift_since else '不明（絞らない）'}"
     )
     try:
-        rows, count = _section_drift(analytics, drift_n, drift_since)
+        rows, count, selection = _section_drift(analytics, drift_n, drift_since)
+        if selection is not None:
+            print(
+                f"  実効の閾値: mean_abs_error >= {selection.mae_threshold:.4f}"
+                f" または direction_accuracy <= {selection.hit_rate_threshold:.4f}"
+                "（日次のドリフト検査と同じ）"
+            )
+            print(f"  判定した銘柄数: {selection.n_evaluated}")
         if count == 0:
             print("  閾値超過なし")
         else:
