@@ -193,6 +193,19 @@ def _notify_empty_week_accuracy(week_start: str) -> None:
         logger.error("週の精度の0行の通知失敗: %s", notify_error, exc_info=True)
 
 
+def _send_paper_weekly_summary(path: str, send: Any) -> None:
+    """書けた週のファイルを読み、市場ごとの週の成績を1通送る（#3011、非致命的）。"""
+    try:
+        import json
+
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        with open(path, encoding="utf-8") as f:
+            send(format_paper_weekly_summary(json.load(f)))
+    except Exception as e:
+        logger.error("紙の売買の週の成績の知らせ失敗: %s", e, exc_info=True)
+
+
 def run_weekly_paper_results() -> bool:
     """紙の売買の週の成績を results/paper/YYYY-Www.json に書き、前の3週を見直す（#812・#1695）。
 
@@ -214,13 +227,15 @@ def run_weekly_paper_results() -> bool:
         from src.utils.data_path_utils import get_results_dir
 
         # コンテナは UTC のため、日本時間の日付で直前に終わった週を決める（#919）
-        write_paper_weekly_results(
+        path = write_paper_weekly_results(
             japan_time.now_jst().date(),
             fetch_benchmark_returns,
             os.path.join(get_results_dir(), "paper"),
             notify=send_webhook_text,
             benchmark_close_loader=default_benchmark_close_loader,
         )
+        if path:
+            _send_paper_weekly_summary(path, send_webhook_text)
         return True
     except Exception as e:
         # 週の成績が欠けた週を知らせ、成否を返す。ここで投げ直すとすぐの呼び直しで
