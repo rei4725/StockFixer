@@ -26,6 +26,7 @@ def _build_monthly_equity_series(
     allocation_equity: pd.Series,
     benchmark: Optional[pd.Series],
     deposits: Sequence[tuple[pd.Timestamp, float]] = (),
+    regime_leverage_equity: Optional[pd.Series] = None,
 ) -> dict[str, pd.Series]:
     """月次損益曲線チャート用の系列 dict を組み立てる。
 
@@ -33,6 +34,8 @@ def _build_monthly_equity_series(
     開始日を明記して読者が誤って絶対水準を比較しないようにする。
     データ点数が少ない系列（運用開始直後）はノイズとして除外する。
     Paper Trading の線は入金の段差を外した時間加重の系列にする（#2039）。
+    紙のレジームレバレッジ戦略の線（#3077）は日本時間の日ごとの最後の行の評価額で、日次の行は
+    安値で測った評価額のため、保有中の日は終値で測るより低めに出る。
 
     前提: paper_equity は呼び出し元（run_monthly_report_job）で
     len(equity.dropna()) >= _MIN_EQUITY_POINTS を確認済みであること。
@@ -43,6 +46,12 @@ def _build_monthly_equity_series(
     series: dict[str, pd.Series] = {_label_with_start_date("Paper Trading", paper_line): paper_line}
     if allocation_equity is not None and len(allocation_equity.dropna()) >= _MIN_EQUITY_POINTS:
         series[_label_with_start_date("Allocation Bot", allocation_equity)] = allocation_equity
+    if (
+        regime_leverage_equity is not None
+        and len(regime_leverage_equity.dropna()) >= _MIN_EQUITY_POINTS
+    ):
+        label = _label_with_start_date("Regime Leverage", regime_leverage_equity)
+        series[label] = regime_leverage_equity
     if benchmark is not None and len(benchmark.dropna()) >= _MIN_EQUITY_POINTS:
         series[_label_with_start_date("S&P 500", benchmark)] = benchmark
     return series
@@ -127,9 +136,11 @@ def run_monthly_report_job() -> None:
         from src.market_data.backtest_adapter import BacktestMarketDataAdapter
         from src.reporting.discord.discord_utils import send_webhook_file
         from src.reporting.equity_chart import build_equity_chart, write_equity_csv
+        from src.reporting.regime_leverage_trend import build_regime_leverage_equity_series
         from src.trading.allocation_strategy.equity import get_allocation_equity_curve
         from src.trading.paper_cash_events import load_cash_events
         from src.trading.paper_equity import get_paper_equity_curve
+        from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
         from src.utils.data_path_utils import get_results_dir
 
         equity = get_paper_equity_curve(days=180)
@@ -154,15 +165,30 @@ def run_monthly_report_job() -> None:
                 logger.warning("配分戦略エクイティ取得失敗（Paper/S&P500のみ描画）: %s", e)
                 allocation_equity = pd.Series(dtype=float)
 
+            # 紙のレジームレバレッジ戦略の線（#3077）。読めなければその線だけ落とす
+            regime_leverage_equity: Optional[pd.Series] = None
+            try:
+                regime_leverage_equity = build_regime_leverage_equity_series(
+                    load_regime_leverage_log(since=pd.Timestamp(start).to_pydatetime())
+                )
+            except Exception as e:
+                logger.warning("レジームレバレッジの評価額の取得失敗（その線を外して描画）: %s", e)
+
             chart_dir = os.path.join(get_results_dir(), "monthly")
             os.makedirs(chart_dir, exist_ok=True)
             chart_path = os.path.join(chart_dir, f"{summary.target_month}_equity.png")
             # 評価額は入金を含むため、図の線は入金の段差を外す（#2039）
             series = _build_monthly_equity_series(
-                equity, allocation_equity, benchmark, deposits=load_cash_events(raise_on_error=True)
+                equity,
+                allocation_equity,
+                benchmark,
+                deposits=load_cash_events(raise_on_error=True),
+                regime_leverage_equity=regime_leverage_equity,
             )
             build_equity_chart(
-                series, chart_path, title="Paper Trading vs Allocation Bot vs S&P 500"
+                series,
+                chart_path,
+                title="Paper Trading vs Allocation Bot vs Regime Leverage vs S&P 500",
             )
             # 図と同じ系列を数字でも残す（#2647）。失敗しても図の送信は続ける
             try:
