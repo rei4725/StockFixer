@@ -152,5 +152,127 @@ class TestGetAllocationEquityCurve(unittest.TestCase):
         self.assertAlmostEqual(result.iloc[-1], expected)
 
 
+def _port_by_symbol(frames):
+    """symbol ごとに返す値を変えるポート。値が例外ならそれを送出する。"""
+    port = MagicMock()
+
+    def _get(symbol, *_args):
+        value = frames[symbol]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    port.get_stock_data.side_effect = _get
+    return port
+
+
+class TestGetAllocationEquityCurveBranches(unittest.TestCase):
+    """_load_price_series の枝と get_allocation_equity_curve の開始日・片欠けの枝 (#3088)"""
+
+    def setUp(self):
+        from config.settings import (
+            ALLOCATION_STRATEGY_BOND_SYMBOL,
+            ALLOCATION_STRATEGY_TQQQ_SYMBOL,
+        )
+
+        self.tqqq = ALLOCATION_STRATEGY_TQQQ_SYMBOL
+        self.bond = ALLOCATION_STRATEGY_BOND_SYMBOL
+        self.idx = _index(n=5, start="2026-01-05")
+        self.good_df = pd.DataFrame({"Close": [80.0] * len(self.idx)}, index=self.idx)
+        list_patcher = patch("src.trading.allocation_strategy.equity.list_snapshots")
+        dt_patcher = patch("src.trading.allocation_strategy.equity.datetime")
+        self.mock_list = list_patcher.start()
+        self.mock_datetime = dt_patcher.start()
+        self.addCleanup(list_patcher.stop)
+        self.addCleanup(dt_patcher.stop)
+        self.mock_datetime.now.return_value = datetime(2026, 1, 12)
+        self.mock_list.return_value = [_snapshot(1, self.idx[0], "initial", 100.0, 50.0, 10.0)]
+
+    def test_port_exception_returns_empty_without_raising(self):
+        port = MagicMock()
+        port.get_stock_data.side_effect = RuntimeError("network down")
+
+        with self.assertLogs("src.trading.allocation_strategy.equity", level="WARNING"):
+            result = get_allocation_equity_curve(port, days=10)
+
+        self.assertTrue(result.empty)
+
+    def test_missing_close_column_returns_empty(self):
+        port = MagicMock()
+        port.get_stock_data.return_value = pd.DataFrame(
+            {"Open": [80.0] * len(self.idx)}, index=self.idx
+        )
+
+        result = get_allocation_equity_curve(port, days=10)
+
+        self.assertTrue(result.empty)
+
+    def test_port_returning_none_returns_empty(self):
+        port = MagicMock()
+        port.get_stock_data.return_value = None
+
+        result = get_allocation_equity_curve(port, days=10)
+
+        self.assertTrue(result.empty)
+
+    def test_only_tqqq_available_returns_empty(self):
+        port = _port_by_symbol({self.tqqq: self.good_df, self.bond: pd.DataFrame()})
+
+        result = get_allocation_equity_curve(port, days=10)
+
+        self.assertTrue(result.empty)
+        self.assertEqual(port.get_stock_data.call_count, 2)
+
+    def test_only_bond_available_returns_empty(self):
+        port = _port_by_symbol({self.tqqq: pd.DataFrame(), self.bond: self.good_df})
+
+        result = get_allocation_equity_curve(port, days=10)
+
+        self.assertTrue(result.empty)
+        self.assertEqual(port.get_stock_data.call_count, 2)
+
+    def test_bond_exception_with_tqqq_available_returns_empty(self):
+        port = _port_by_symbol({self.tqqq: self.good_df, self.bond: RuntimeError("boom")})
+
+        result = get_allocation_equity_curve(port, days=10)
+
+        self.assertTrue(result.empty)
+
+    def test_tz_aware_index_is_normalized_and_marked_to_market(self):
+        tz_idx = pd.DatetimeIndex(
+            [pd.Timestamp(d.date()).tz_localize("America/New_York") for d in self.idx]
+        )
+        port = _port_by_symbol(
+            {
+                self.tqqq: pd.DataFrame({"Close": [80.0] * len(tz_idx)}, index=tz_idx),
+                self.bond: pd.DataFrame({"Close": [85.0] * len(tz_idx)}, index=tz_idx),
+            }
+        )
+
+        result = get_allocation_equity_curve(port, days=10)
+
+        expected = 100.0 * 80.0 + 50.0 * 85.0 + 10.0
+        self.assertFalse(result.empty)
+        self.assertIsNone(result.index.tz)
+        for v in result:
+            self.assertAlmostEqual(v, expected)
+
+    def test_old_first_snapshot_starts_at_end_minus_days(self):
+        self.mock_list.return_value = [
+            _snapshot(1, datetime(2025, 1, 6), "initial", 100.0, 50.0, 10.0)
+        ]
+        port = MagicMock()
+        port.get_stock_data.return_value = self.good_df
+
+        result = get_allocation_equity_curve(port, days=7)
+
+        # end = 2026-01-12, start = end - 7日 = 2026-01-05（初回 2025-01-06 より新しい）
+        for call in port.get_stock_data.call_args_list:
+            self.assertEqual(call.args[2], "2026-01-05")
+            self.assertEqual(call.args[3], "2026-01-12")
+        self.assertEqual(result.index[0], pd.Timestamp("2026-01-05"))
+        self.assertEqual(result.index[-1], pd.Timestamp("2026-01-12"))
+
+
 if __name__ == "__main__":
     unittest.main()
