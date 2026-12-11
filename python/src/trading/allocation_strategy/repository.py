@@ -9,19 +9,18 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-def get_latest_snapshot() -> Optional[AllocationSnapshot]:
-    """最新の状態行を返す。まだ1行も無ければ None。"""
-    with _db_connection() as con:
-        row = con.execute("""
+# allocation_rebalance_log から AllocationSnapshot を作るときの SELECT。
+# 列の順は _row_to_snapshot の row[0] から row[10] と対応する。
+_SNAPSHOT_SELECT = """
             SELECT id, executed_at, action, tqqq_price, shy_price,
                    tqqq_qty_before, shy_qty_before, cash_before,
                    tqqq_qty_after, shy_qty_after, cash_after
             FROM allocation_rebalance_log
-            ORDER BY id DESC
-            LIMIT 1
-            """).fetchone()
-    if row is None:
-        return None
+            """
+
+
+def _row_to_snapshot(row: tuple) -> AllocationSnapshot:
+    """_SNAPSHOT_SELECT の1行を AllocationSnapshot に写す。"""
     return AllocationSnapshot(
         id=row[0],
         executed_at=row[1],
@@ -37,32 +36,20 @@ def get_latest_snapshot() -> Optional[AllocationSnapshot]:
     )
 
 
+def get_latest_snapshot() -> Optional[AllocationSnapshot]:
+    """最新の状態行を返す。まだ1行も無ければ None。"""
+    with _db_connection() as con:
+        row = con.execute(_SNAPSHOT_SELECT + "ORDER BY id DESC LIMIT 1").fetchone()
+    if row is None:
+        return None
+    return _row_to_snapshot(row)
+
+
 def list_snapshots() -> list[AllocationSnapshot]:
     """全スナップショットを実行日時の昇順で返す。1行も無ければ空リスト。"""
     with _db_connection() as con:
-        rows = con.execute("""
-            SELECT id, executed_at, action, tqqq_price, shy_price,
-                   tqqq_qty_before, shy_qty_before, cash_before,
-                   tqqq_qty_after, shy_qty_after, cash_after
-            FROM allocation_rebalance_log
-            ORDER BY id ASC
-            """).fetchall()
-    return [
-        AllocationSnapshot(
-            id=row[0],
-            executed_at=row[1],
-            action=row[2],
-            tqqq_price=row[3],
-            shy_price=row[4],
-            tqqq_qty_before=row[5],
-            shy_qty_before=row[6],
-            cash_before=row[7],
-            tqqq_qty_after=row[8],
-            shy_qty_after=row[9],
-            cash_after=row[10],
-        )
-        for row in rows
-    ]
+        rows = con.execute(_SNAPSHOT_SELECT + "ORDER BY id ASC").fetchall()
+    return [_row_to_snapshot(row) for row in rows]
 
 
 def insert_snapshot(
