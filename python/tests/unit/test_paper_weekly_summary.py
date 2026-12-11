@@ -87,6 +87,69 @@ class TestFormatPaperWeeklySummary(unittest.TestCase):
         self.assertIn("投資比率 -", text)
         self.assertIn("約定 -", text)
 
+    def test_no_market_rows(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        base = {"week": "2026-W50", "start": "2026-12-07", "end": "2026-12-11"}
+        for data in ({**base, "markets": {}}, base):
+            with self.subTest(markets="markets" in data):
+                lines = format_paper_weekly_summary(data).split("\n")
+                self.assertEqual(lines[1], "市場の行なし")
+                self.assertEqual(len(lines), 2)
+                self.assertFalse(any(line.startswith("【") for line in lines))
+
+    def test_missing_week_and_dates(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        text = format_paper_weekly_summary({"markets": {}})
+        self.assertEqual(text.split("\n")[0], "📊 紙の売買の週の成績 -（-〜-）")
+
+    def test_null_market_row(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        text = format_paper_weekly_summary(
+            {
+                "week": "2026-W50",
+                "start": "2026-12-07",
+                "end": "2026-12-11",
+                "markets": {"jp": None},
+            }
+        )
+        lines = text.split("\n")
+        self.assertEqual(
+            lines[1],
+            "【jp】週 -｜ベンチマーク - -｜超過 -｜投資比率 -｜約定 -",
+        )
+        self.assertEqual(
+            lines[2],
+            "　部分の週 -｜分割の取れない銘柄 -｜週末の終値の無い銘柄 -",
+        )
+        self.assertNotIn("0.00%", text)
+        self.assertNotIn("0件", text)
+
+    def test_missing_benchmark_ticker(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        row = dict(_WEEK["markets"]["jp"])
+        for ticker in (None, ""):
+            with self.subTest(ticker=ticker):
+                case = dict(row)
+                if ticker is None:
+                    del case["benchmark_ticker"]
+                else:
+                    case["benchmark_ticker"] = ticker
+                text = format_paper_weekly_summary({**_WEEK, "markets": {"jp": case}})
+                self.assertIn("ベンチマーク - +2.44%", text)
+
+    def test_partial_week_null(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        row = {**_WEEK["markets"]["jp"], "partial_week": None}
+        text = format_paper_weekly_summary({**_WEEK, "markets": {"jp": row}})
+        self.assertIn("部分の週 -", text)
+        self.assertNotIn("はい", text)
+        self.assertNotIn("いいえ", text)
+
 
 class TestJobSendsWeeklySummary(unittest.TestCase):
     """週の道が、書けた回だけ成績の知らせを1通送ること"""
