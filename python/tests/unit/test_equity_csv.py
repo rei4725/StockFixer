@@ -114,7 +114,10 @@ def job_mocks(tmp_path):
         "src.reporting.equity_chart.build_equity_chart"
     ) as build_chart, patch(
         "src.reporting.discord.discord_utils.send_webhook_file"
-    ) as send_file:
+    ) as send_file, patch(
+        "src.trading.regime_leverage_strategy.repository.load_regime_leverage_log",
+        return_value=[],
+    ):
         yield {
             "build_chart": build_chart,
             "send_file": send_file,

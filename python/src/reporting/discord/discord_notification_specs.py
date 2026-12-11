@@ -20,6 +20,8 @@ COLOR_WARNING = 0xFF9900
 COLOR_CAUTION = 0xFFAA00
 
 ALLOCATION_REBALANCE_COMPLETION = NotificationSpec("💰 配分戦略 建玉更新", COLOR_SUCCESS)
+REGIME_LEVERAGE_ENTRY = NotificationSpec("📈 レジームレバレッジ戦略（紙）: 建てた", COLOR_INFO)
+REGIME_LEVERAGE_EXIT = NotificationSpec("📉 レジームレバレッジ戦略（紙）: 決済した", COLOR_WARNING)
 DAILY_PIPELINE_COMPLETION = NotificationSpec("✅ 日次パイプライン完了", COLOR_SUCCESS)
 DAILY_PIPELINE_ERROR = NotificationSpec("❌ 日次パイプライン失敗", COLOR_ERROR)
 WEEKLY_TRAINING_COMPLETION = NotificationSpec("✅ 週次モデル学習完了", COLOR_SUCCESS)
