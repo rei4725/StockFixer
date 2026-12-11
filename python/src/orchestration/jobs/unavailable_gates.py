@@ -233,8 +233,12 @@ def _notify_stale_bar_lags(total: int, batch_result: "BatchResult") -> None:
     差分の足が空の銘柄は線の内なら前の足のまま特徴量を作り、成功に数えられるので、
     スキップ+エラーの線にも取得のエラーの知らせにも入らない。前の営業日の足のままの予想で
     8:50 の新規と売りが出る前に気づけるようにする。並びは市場と銘柄の順にする。
+    控えには us も入る（#3027）が、8:50 の発注は jp だけなので知らせは jp の控えに絞る。
     """
-    lags = sorted(batch_result.stale_bar_lags, key=lambda lag: (lag.market, lag.symbol))
+    lags = sorted(
+        (lag for lag in batch_result.stale_bar_lags if lag.market == _ORDER_MARKET),
+        key=lambda lag: (lag.market, lag.symbol),
+    )
     if not lags:
         return
     names = [

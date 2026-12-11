@@ -252,8 +252,11 @@ def _run_twice(port: MagicMock, first: RegimeLeverageSnapshot | None) -> list:
     latest = {"snapshot": first}
 
     def _insert(decision: RegimeLeverageDecision) -> None:
+        # 週次の判定は行の時刻を持たない(None)。回の今を DB の既定の代わりに入れる(#3017)
+        row = asdict(decision)
+        row.pop("executed_at")
         latest["snapshot"] = RegimeLeverageSnapshot(
-            id=1, executed_at=datetime(2026, 11, 7, 6, 30), **asdict(decision)
+            id=1, executed_at=datetime(2026, 11, 7, 6, 30), **row
         )
 
     base = "src.trading.regime_leverage_strategy.service"

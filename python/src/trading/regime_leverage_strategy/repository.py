@@ -1,6 +1,6 @@
 """regime_leverage_log テーブルの読み書き。"""
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional
 
 from src.trading.regime_leverage_strategy.types import (
@@ -105,31 +105,47 @@ def load_regime_leverage_log(
     ]
 
 
-def insert_snapshot(decision: RegimeLeverageDecision) -> None:
-    """新しい状態行を追記する。"""
-    with _db_connection() as con:
-        con.execute(
-            """
-            INSERT INTO regime_leverage_log (
+def insert_snapshot(
+    decision: RegimeLeverageDecision, executed_at: Optional[datetime] = None
+) -> None:
+    """新しい状態行を追記する。
+
+    行の時刻は executed_at、無ければ decision.executed_at で書く。どちらも None なら
+    今までどおり DB の既定(CURRENT_TIMESTAMP)にする。時刻はタイムゾーンの無い UTC に
+    そろえて書く(DB の executed_at はタイムゾーンの無い UTC。#942・#3017)。
+    """
+    params: list[object] = [
+        decision.action,
+        decision.reason,
+        decision.spy_price_usd,
+        decision.usdjpy_rate,
+        decision.shares,
+        decision.entry_date,
+        decision.entry_price_jpy,
+        decision.entry_commission_jpy,
+        decision.equity_at_entry_jpy,
+        decision.stop_price_jpy,
+        decision.equity_now_jpy,
+        decision.maintenance_ratio,
+    ]
+    columns = """
                 action, reason, spy_price_usd, usdjpy_rate, shares,
                 entry_date, entry_price_jpy, entry_commission_jpy, equity_at_entry_jpy,
-                stop_price_jpy, equity_now_jpy, maintenance_ratio
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            """,
-            [
-                decision.action,
-                decision.reason,
-                decision.spy_price_usd,
-                decision.usdjpy_rate,
-                decision.shares,
-                decision.entry_date,
-                decision.entry_price_jpy,
-                decision.entry_commission_jpy,
-                decision.equity_at_entry_jpy,
-                decision.stop_price_jpy,
-                decision.equity_now_jpy,
-                decision.maintenance_ratio,
-            ],
+                stop_price_jpy, equity_now_jpy, maintenance_ratio"""
+    row_at = executed_at if executed_at is not None else decision.executed_at
+    if row_at is not None:
+        if row_at.tzinfo is not None:
+            row_at = row_at.astimezone(timezone.utc).replace(tzinfo=None)
+        columns += ", executed_at"
+        params.append(row_at)
+    placeholders = ", ".join(["%s"] * len(params))
+    with _db_connection() as con:
+        con.execute(
+            f"""
+            INSERT INTO regime_leverage_log ({columns}
+            ) VALUES ({placeholders})
+            """,  # nosec B608 - 列の名前は固定の文字列だけ。値は全部パラメータで渡す
+            params,
         )
     logger.info(
         "regime_leverage_log 追記: action=%s reason=%s shares=%.4f equity_now_jpy=%.2f",
