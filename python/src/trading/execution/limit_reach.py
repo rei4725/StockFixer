@@ -5,17 +5,15 @@
 翌朝の判定と同じ足と同じ値で届いたかを先に見て、届いていなければ取り消してルールの売りを出す。
 """
 
-import math
 from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
 from src.trading.brokers.base import BrokerBase, OrderSide
-from src.trading.brokers.paper.bar_timing import (
-    held_limit_bar_position,
-    parse_predicted_date,
+from src.trading.brokers.paper.held_limit import (
+    HeldLimitBarUnreadableError,
+    closed_bar_reaches_limit,
 )
-from src.trading.brokers.paper.fill import limit_fill_price
 from src.utils.db import db_connection
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
@@ -76,21 +74,26 @@ def _all_unreached(code: str, order_ids: Sequence[str], market_data: Any) -> boo
     now = now_jst()
     # 翌営業日の 9:05 の判定と同じく、今日より前の日として今日の引けた足を選ばせる
     next_day = now.date() + timedelta(days=1)
-    for _order_id, predicted_at, limit_price, created_at in rows:
+    for order_id, predicted_at, limit_price, created_at in rows:
         if limit_price is None:
             return False
-        pos = held_limit_bar_position(
-            hist, parse_predicted_date(predicted_at), created_at, next_day, now
-        )
-        if pos is None:
+        try:
+            reached = closed_bar_reaches_limit(
+                hist,
+                None,
+                int(OrderSide.SELL),
+                float(limit_price),
+                predicted_at,
+                created_at,
+                next_day,
+                now,
+                require_closed_bar=True,
+            )
+        except HeldLimitBarUnreadableError as exc:
+            # 足が引けていない・NaN の足は届かないと見えるため、判定できないとして飛ばす（#3009）
+            logger.info("[exec] %s: 注文 %s は引けた足で判定できない: %s", code, order_id, exc)
             return False
-        bar = hist.iloc[pos]
-        open_price, high, low = (float(bar[c]) for c in ("Open", "High", "Low"))
-        # NaN の足は比べが偽になり届かないと見えるため、判定できないとして飛ばす
-        if math.isnan(open_price) or math.isnan(high) or math.isnan(low):
-            return False
-        fill = limit_fill_price(int(OrderSide.SELL), float(limit_price), open_price, high, low)
-        if fill is not None:
+        if reached:
             return False
     return True
 
