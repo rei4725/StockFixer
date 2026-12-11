@@ -10,7 +10,7 @@ from tests.unit.test_data_pipeline import _TmpDbTestCase
 from src.domain.market_codes import MARKET_CODES
 from src.market_data import pipeline
 from src.market_data.pipeline import fetch_stock_data_with_features
-from src.prediction import unified_ensemble
+from src.prediction import miss_shap, unified_ensemble
 from src.prediction.unified_ensemble import feature_row
 
 
@@ -22,6 +22,7 @@ def test_modules_read_the_domain_table() -> None:
     # 同じ値を手で持つのではなく、表そのものを読む
     assert pipeline.MARKET_CODES is MARKET_CODES
     assert unified_ensemble.MARKET_CODES is MARKET_CODES
+    assert miss_shap.MARKET_CODES is MARKET_CODES
 
 
 @pytest.mark.parametrize("market, expected", [("us", 0), ("jp", 1), ("xx", 0)])
