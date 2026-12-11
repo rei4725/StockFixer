@@ -27,9 +27,14 @@ from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
 from src.trading.brokers.paper.bar_timing import created_after_bar_close as _created_after_bar_close
 from src.trading.brokers.paper.bar_timing import held_limit_bar_position as _held_limit_bar_position
 from src.trading.brokers.paper.bar_timing import parse_predicted_date as _parse_predicted_date
-from src.trading.brokers.paper.fill import apply_fill
-from src.trading.brokers.paper.fill import claim_pending as _claim_pending
-from src.trading.brokers.paper.fill import limit_fill_price, record_trade_diff
+from src.trading.brokers.paper.fill import (
+    apply_fill,
+    claim_pending,
+    expire_pending,
+    limit_fill_price,
+    record_trade_diff,
+    reject_if_short_of_cash,
+)
 from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit
 from src.trading.brokers.paper.order_queries import (
     read_pending_buy_symbols,
@@ -40,12 +45,7 @@ from src.trading.brokers.paper.order_queries import (
 from src.trading.brokers.paper.pending_short import read_pending_shorts
 from src.trading.brokers.paper.position_rows import long_position_row, short_position_row
 from src.trading.brokers.paper.settle_outcome import SettleOutcome
-from src.trading.brokers.paper.short_registration import (
-    register_short,
-)
-from src.trading.brokers.paper.short_registration import (
-    undo_short_registration as _undo_short_registration,
-)
+from src.trading.brokers.paper.short_registration import register_short, undo_short_registration
 from src.trading.paper_cash_events import (
     PaperCashEventsUnavailableError,
     deposits_between,
@@ -187,7 +187,7 @@ class PaperBroker(BrokerBase):
             if pending and int(pending[1]) == int(OrderSide.SHORT):
                 sym = str(pending[0])
                 splits = sa.fetch_splits(self._market_data, sym)
-                _undo_short_registration(con, sym, int(pending[2]), pending[3], splits, pending[4])
+                undo_short_registration(con, sym, int(pending[2]), pending[3], splits, pending[4])
         logger.info(f"[paper] 注文キャンセル: order_id={order_id}")
         return {
             "order_id": order_id,
@@ -214,12 +214,9 @@ class PaperBroker(BrokerBase):
         )
 
     def settle_pending_orders(self) -> list[dict[str, Any]]:
-        """
-        pending 状態の注文を yfinance の当日始値で約定処理する。
-        スケジューラーから市場開始直後（9:05 頃）に呼び出す。
+        """pending 状態の注文を yfinance の当日始値で約定処理し、約定した注文のリストを返す
 
-        Returns:
-            約定した注文のリスト
+        スケジューラーから市場開始直後（9:05 頃）に呼び出す。
         """
         # Phase 1: ペンディング注文を読み込む（接続をすぐに解放）。出た順に約定させ、
         # 同じ銘柄の返済が先の空売りより先に約定しないようにする（#1225）
@@ -347,17 +344,9 @@ class PaperBroker(BrokerBase):
                     else:
                         logger.info(f"[paper] {symbol}: 指値未達、失効")
                         with _db_connection() as con, con.transaction():
-                            if not _claim_pending(con, order_id, symbol):
+                            if not expire_pending(con, order_id, symbol, side, qty, limit_price):
                                 note(so.CLAIMED_ELSEWHERE, "別の約定の回が先に取った")
                                 continue
-                            con.execute(
-                                "UPDATE paper_orders SET status='expired' WHERE order_id=%s",
-                                [order_id],
-                            )
-                            if side == int(OrderSide.SHORT):
-                                # cancel_order と同じく仮登録を戻す。行も分割で直してあるので、
-                                # 分割の直しの後の株数と指値で引く（#1219）
-                                _undo_short_registration(con, symbol, qty, limit_price)
                         note(so.EXPIRED, f"指値 {limit_price} 未達（足={bar_date}）")
                         continue
 
@@ -365,26 +354,13 @@ class PaperBroker(BrokerBase):
                 # 途中で落ちたら残高・保有・注文を全部戻して pending に残す（#1088）
                 with _db_connection() as con, con.transaction():
                     # 読んだ後に別の約定の回が約定させた注文は飛ばす（#1419）
-                    if not _claim_pending(con, order_id, symbol):
+                    if not claim_pending(con, order_id, symbol):
                         note(so.CLAIMED_ELSEWHERE, "別の約定の回が先に取った")
                         continue
-                    if side == int(OrderSide.BUY):
-                        cash = float(
-                            con.execute("SELECT balance FROM paper_balance LIMIT 1").fetchone()[0]
-                        )
-                        if qty * fill_price > cash:
-                            # 発注は約定待ちを引かない残高で株数を決めるので、ここで検算する（#802）
-                            logger.warning(
-                                f"[paper] {symbol}: 現金不足（要 {qty * fill_price:.0f} / "
-                                f"残 {cash:.0f}）のため買いを約定させない（rejected）"
-                            )
-                            con.execute(
-                                "UPDATE paper_orders SET status='rejected' WHERE order_id=%s",
-                                [order_id],
-                            )
-                            need = f"要 {qty * fill_price:.0f} / 残 {cash:.0f}"
-                            note(so.REJECTED_CASH, f"現金不足（{need}）")
-                            continue
+                    need = reject_if_short_of_cash(con, order_id, symbol, side, qty, fill_price)
+                    if need is not None:
+                        note(so.REJECTED_CASH, f"現金不足（{need}）")
+                        continue
                     qty = apply_fill(con, order_id, symbol, side, qty, fill_price)
                     if qty <= 0:
                         # 保有の無い決済は約定させない（評価額に幻の現金と建玉を入れない、#1190）
