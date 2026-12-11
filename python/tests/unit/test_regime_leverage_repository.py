@@ -234,6 +234,41 @@ class TestInsertSnapshot(unittest.TestCase):
             decision.maintenance_ratio,
         ]
         self.assertEqual(sql_call[0][1], expected_params)
+        self.assertNotIn("executed_at", sql_call[0][0])
+
+    def test_writes_bar_close_time_as_naive_utc_when_decision_has_executed_at(self):
+        """決済の行が足の引けの時刻を持てば、executed_at の列にタイムゾーンの無い UTC で書く(#3017)"""
+        from zoneinfo import ZoneInfo
+
+        from src.trading.regime_leverage_strategy.repository import insert_snapshot
+        from src.trading.regime_leverage_strategy.types import RegimeLeverageDecision
+
+        bar_close = datetime(2026, 7, 14, 16, 0, tzinfo=ZoneInfo("America/New_York"))
+        decision = RegimeLeverageDecision(
+            action="exit",
+            reason="initial_stop",
+            spy_price_usd=440.0,
+            usdjpy_rate=140.0,
+            shares=0.0,
+            entry_date=None,
+            entry_price_jpy=None,
+            entry_commission_jpy=None,
+            equity_at_entry_jpy=None,
+            stop_price_jpy=None,
+            equity_now_jpy=700000.0,
+            maintenance_ratio=0.4,
+            executed_at=bar_close,
+        )
+        mock_con = MagicMock()
+        with patch("src.trading.regime_leverage_strategy.repository._db_connection") as mock_ctx:
+            mock_ctx.return_value.__enter__ = MagicMock(return_value=mock_con)
+            mock_ctx.return_value.__exit__ = MagicMock(return_value=False)
+            insert_snapshot(decision)
+
+        sql, params = mock_con.execute.call_args[0]
+        self.assertIn("executed_at", sql)
+        self.assertEqual(sql.count("%s"), 13)
+        self.assertEqual(params[-1], datetime(2026, 7, 14, 20, 0))
 
 
 if __name__ == "__main__":

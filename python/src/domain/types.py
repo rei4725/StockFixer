@@ -240,7 +240,7 @@ class BatchResult:
     skipped:   status=="skip" として返された結果オブジェクトのリスト
     macro_stale: 相場の指標の列が止まって特徴量を作らなかった銘柄のリスト（#1634）
     macro_missing: 相場の指標の列が欠けて特徴量を作らなかった銘柄のリスト（#1642）
-    stale_bar_lags: 差分の足が空で東証の営業日の足が欠けた jp 銘柄のリスト（#2320）
+    stale_bar_lags: 差分の足が空で営業日の足が欠けた jp・us 銘柄のリスト（#2320・#3027）
     """
 
     succeeded: list = field(default_factory=list)
