@@ -34,8 +34,13 @@ _BASELINE_WINDOW = "four_week"
 _DISCORD_FIELD_VALUE_MAX = 1024
 
 
-def _baseline_window(accuracy_reports: Optional[list[dict]]) -> Optional[tuple[str, dict]]:
-    """最新の採点の JSON の日付と、production・1日先の four_week の節を返す。無ければ None。"""
+def _baseline_window(
+    accuracy_reports: Optional[list[dict]],
+) -> Optional[tuple[str, dict, Optional[str]]]:
+    """最新の採点の JSON の日付と、production・1日先の four_week の節と版の境を返す。
+
+    節が無ければ None。版の境（欄の version_since）が無い・None なら3つ目は None（#3007）。
+    """
     if not accuracy_reports:
         return None
     latest = accuracy_reports[-1]
@@ -45,9 +50,19 @@ def _baseline_window(accuracy_reports: Optional[list[dict]]) -> Optional[tuple[s
     section = models.get(_BASELINE_MODEL) if isinstance(models, dict) else None
     section = section.get(_BASELINE_HORIZON) if isinstance(section, dict) else None
     window = section.get(_BASELINE_WINDOW) if isinstance(section, dict) else None
-    if not isinstance(window, dict):
+    if not isinstance(window, dict) or not isinstance(section, dict):
         return None
-    return str(latest.get("date", "")), window
+    since = section.get("version_since")
+    return str(latest.get("date", "")), window, None if since is None else str(since)
+
+
+def _window_span(window: dict, since: Optional[str]) -> Optional[str]:
+    """窓の日数と版の境の文を返す。n_days が無い・数でなければ None（#3007）。"""
+    n_days = finite_number(window.get("n_days"))
+    if n_days is None:
+        return None
+    days = f"{int(n_days)}日"
+    return days if since is None else f"版の境 {since} から {days}"
 
 
 def _baseline_text(window: Any) -> Optional[str]:
@@ -70,14 +85,16 @@ def _majority_baseline_line(accuracy_reports: Optional[list[dict]]) -> Optional[
     found = _baseline_window(accuracy_reports)
     if found is None:
         return None
-    day, window = found
+    day, window, since = found
     text = _baseline_text(window)
     if text is None:
         return None
+    span = _window_span(window, since)
+    span_text = "" if span is None else f"、{span}"
     return (
         f"{text}"
         f" (results/accuracy/{day}.json の"
-        f" {_BASELINE_MODEL}・{_BASELINE_HORIZON}日先・{_BASELINE_WINDOW})"
+        f" {_BASELINE_MODEL}・{_BASELINE_HORIZON}日先・{_BASELINE_WINDOW}{span_text})"
     )
 
 
@@ -98,14 +115,17 @@ def _market_baseline_lines(accuracy_reports: Optional[list[dict]]) -> list[str]:
     found = _baseline_window(accuracy_reports)
     if found is None:
         return []
-    by_market = found[1].get("by_market")
+    _, window, since = found
+    by_market = window.get("by_market")
     if not isinstance(by_market, dict):
         return []
+    span = _window_span(window, since)
+    span_text = "" if span is None else f" ({span})"
     lines = []
     for market in sorted(by_market, key=str):
         text = _baseline_text(by_market[market])
         if text is not None:
-            lines.append(f"• {market}: {text}")
+            lines.append(f"• {market}: {text}{span_text}")
     return lines
 
 
