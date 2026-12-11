@@ -21,6 +21,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.json_reports import finite_number, text_or_none
+from src.reporting.markdown_table import format_markdown_table
 from src.reporting.rule_accuracy_trend import RULE_METRICS, read_named_rule_reports
 from src.utils.logger import get_logger
 
@@ -164,25 +165,26 @@ def load_weekly_trend(
     return build_weekly_outcomes(reports, market), build_weekly_rule_best_diff(reports, market)
 
 
-def _cell(column: str, value: Any) -> str:
+def _count_cell(value: Any) -> str:
+    """件数の列のセルを文字列にする（None と NaN は空、float は整数の桁、ほかは str）。"""
     if value is None:
         return ""
     if isinstance(value, float):
-        if math.isnan(value):
-            return ""
-        return f"{value:.0f}" if column in _COUNT_COLUMNS else f"{value:.4f}"
+        return "" if math.isnan(value) else f"{value:.0f}"
     return str(value)
 
 
 def format_weekly_markdown(df: pd.DataFrame) -> str:
-    """表を Markdown の表の文字列にする（行が無ければ「データなし」）。欠けは空で出す。"""
+    """表を Markdown の表の文字列にする（行が無ければ「データなし」）。欠けは空で出す。
+
+    件数の列だけを先に文字列に直し、残りの列は共有の format_markdown_table の
+    blank_cell（float は小数4桁）で書く。
+    """
     if df.empty:
-        return "データなし"
-    columns = [str(c) for c in df.columns]
-    lines = [
-        "| " + " | ".join(columns) + " |",
-        "| " + " | ".join("---" for _ in columns) + " |",
-    ]
-    for values in df.itertuples(index=False):
-        lines.append("| " + " | ".join(_cell(c, v) for c, v in zip(columns, values)) + " |")
-    return "\n".join(lines)
+        return format_markdown_table(df)
+    out = df.copy()
+    for position, column in enumerate(df.columns):
+        if str(column) in _COUNT_COLUMNS:
+            texts = [_count_cell(v) for v in df.iloc[:, position].tolist()]
+            out.isetitem(position, pd.Series(texts, index=df.index, dtype=object))
+    return format_markdown_table(out)

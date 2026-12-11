@@ -128,6 +128,22 @@ def build_regime_leverage_trend(rows: Iterable[RegimeLeverageLogRow]) -> pd.Data
     return df
 
 
+def build_regime_leverage_equity_series(rows: Iterable[RegimeLeverageLogRow]) -> pd.Series:
+    """日本時間の日付ごとに最後の行の equity_now_jpy を並べた日次の系列を返す（#3077）。
+
+    月次の損益曲線の図と CSV の線に使う。index は日付（DatetimeIndex）、行が無ければ空の系列。
+    日次の回の行（daily_noop）の評価額はその日の安値で測った値なので、保有中の日の線は
+    終値で測るより低めに出る。
+    """
+    trend = build_regime_leverage_trend(rows)
+    if trend.empty:
+        return pd.Series(dtype=float)
+    return pd.Series(
+        trend["equity_now_jpy"].astype(float).to_numpy(),
+        index=pd.DatetimeIndex(pd.to_datetime(trend["date"])),
+    )
+
+
 def _open_trade_record(entry: RegimeLeverageLogRow) -> dict[str, Any]:
     equity_at_entry = (
         entry.equity_at_entry_jpy if entry.equity_at_entry_jpy is not None else entry.equity_now_jpy

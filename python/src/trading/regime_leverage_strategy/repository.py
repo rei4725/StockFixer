@@ -1,7 +1,7 @@
 """regime_leverage_log テーブルの読み書き。"""
 
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional, Sequence
 
 from src.trading.regime_leverage_strategy.types import (
     RegimeLeverageDecision,
@@ -13,19 +13,15 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
-def get_latest_snapshot() -> Optional[RegimeLeverageSnapshot]:
-    """最新の状態行を返す。まだ1行も無ければ None。"""
-    with _db_connection() as con:
-        row = con.execute("""
-            SELECT id, executed_at, action, reason, spy_price_usd, usdjpy_rate, shares,
-                   entry_date, entry_price_jpy, entry_commission_jpy, equity_at_entry_jpy,
-                   stop_price_jpy, equity_now_jpy, maintenance_ratio
-            FROM regime_leverage_log
-            ORDER BY id DESC
-            LIMIT 1
-            """).fetchone()
-    if row is None:
-        return None
+# regime_leverage_log から RegimeLeverageSnapshot を作るときの列の並び（#3082）。
+# _row_to_snapshot の row の番号はこの順に対応する。
+_SNAPSHOT_COLUMNS = """id, executed_at, action, reason, spy_price_usd, usdjpy_rate, shares,
+               entry_date, entry_price_jpy, entry_commission_jpy, equity_at_entry_jpy,
+               stop_price_jpy, equity_now_jpy, maintenance_ratio"""
+
+
+def _row_to_snapshot(row: Sequence[Any]) -> RegimeLeverageSnapshot:
+    """_SNAPSHOT_COLUMNS の順の行から RegimeLeverageSnapshot を作る。"""
     return RegimeLeverageSnapshot(
         id=row[0],
         executed_at=row[1],
@@ -42,6 +38,20 @@ def get_latest_snapshot() -> Optional[RegimeLeverageSnapshot]:
         equity_now_jpy=row[12],
         maintenance_ratio=row[13],
     )
+
+
+def get_latest_snapshot() -> Optional[RegimeLeverageSnapshot]:
+    """最新の状態行を返す。まだ1行も無ければ None。"""
+    with _db_connection() as con:
+        row = con.execute(f"""
+            SELECT {_SNAPSHOT_COLUMNS}
+            FROM regime_leverage_log
+            ORDER BY id DESC
+            LIMIT 1
+            """).fetchone()  # nosec B608 - 列の名前は固定の文字列だけ
+    if row is None:
+        return None
+    return _row_to_snapshot(row)
 
 
 def get_last_daily_check_at() -> Optional[datetime]:
@@ -71,12 +81,10 @@ def load_regime_leverage_log(
 
     since を渡すと executed_at がそれ以後の行だけを返す。
     """
-    sql = """
-        SELECT id, executed_at, action, reason, spy_price_usd, usdjpy_rate, shares,
-               entry_date, entry_price_jpy, entry_commission_jpy, equity_at_entry_jpy,
-               stop_price_jpy, equity_now_jpy, maintenance_ratio
+    sql = f"""
+        SELECT {_SNAPSHOT_COLUMNS}
         FROM regime_leverage_log
-        """
+        """  # nosec B608 - 列の名前は固定の文字列だけ。値はパラメータで渡す
     params: list[object] = []
     if since is not None:
         sql += " WHERE executed_at >= %s"
@@ -84,25 +92,7 @@ def load_regime_leverage_log(
     sql += " ORDER BY id"
     with _db_connection() as con:
         rows = con.execute(sql, params).fetchall()
-    return [
-        RegimeLeverageSnapshot(
-            id=r[0],
-            executed_at=r[1],
-            action=r[2],
-            reason=r[3],
-            spy_price_usd=r[4],
-            usdjpy_rate=r[5],
-            shares=r[6],
-            entry_date=r[7],
-            entry_price_jpy=r[8],
-            entry_commission_jpy=r[9],
-            equity_at_entry_jpy=r[10],
-            stop_price_jpy=r[11],
-            equity_now_jpy=r[12],
-            maintenance_ratio=r[13],
-        )
-        for r in rows
-    ]
+    return [_row_to_snapshot(r) for r in rows]
 
 
 def insert_snapshot(
