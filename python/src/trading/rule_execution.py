@@ -30,6 +30,7 @@ from src.trading.execution.limit_reach import cancel_unreached_limit_sells
 from src.trading.execution.pending import _load_pending_exits, _log_pending_skips
 from src.trading.execution.rejection import _is_rejected
 from src.trading.execution.selection import (
+    _drop_unreached_held_buys,
     _get_pending_buy_symbols,
     _get_rule_buy_symbols_placed_today,
 )
@@ -155,7 +156,9 @@ def execute_rule_paper_trades(
     buy_step_error: Exception | None = None
     buy_orders_this_run = 0
     try:
-        held_or_pending |= _get_pending_buy_symbols(broker)
+        held_or_pending |= _drop_unreached_held_buys(
+            broker, _get_pending_buy_symbols(broker), after_close=True
+        )
         position_count = len(held_or_pending)
         # 消えた回の流し直しでも1日の新規買いが上限に収まるよう、今日の回の分から数える（#1660）
         buy_orders_this_run = len(_get_rule_buy_symbols_placed_today(broker))

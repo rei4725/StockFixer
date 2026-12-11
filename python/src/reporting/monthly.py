@@ -26,6 +26,7 @@ from src.reporting.kpi import (
     predicted_jst_date,
     window_start_jst,
 )
+from src.reporting.monthly_direction import direction_lines
 from src.reporting.monthly_drift import drift_section_lines
 from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_horizon_exit import horizon_exit_lines
@@ -384,6 +385,11 @@ def save_monthly_report_to_file(
             str(Path(get_results_dir()) / "accuracy" / "shadow"), summary.target_month
         ),
         *horizon_exit_lines(str(Path(get_results_dir()) / "horizon_exit"), summary.target_month),
+        *direction_lines(
+            str(Path(get_results_dir()) / "prediction_invariants"),
+            str(Path(get_results_dir()) / "challenger_direction"),
+            summary.target_month,
+        ),
         *paper_roundtrip_lines(
             summary.target_month, roundtrip_orders_loader, roundtrip_split_loader
         ),

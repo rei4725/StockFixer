@@ -301,6 +301,105 @@ def test_load_market_trend_orders_by_month_and_skips_old(tmp_path):
     assert list(load_monthly_report_trend(str(tmp_path)).columns) == TREND_COLUMNS
 
 
+# 12月の形: 予想の上げ率の列と challenger の市場別の節あり（#2381・#2617・#3062）
+DEC_REPORT = (
+    NOV_REPORT.replace("2026-11", "2026-12")
+    .replace(
+        "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr |\n|---|---|---|---|---|---|",
+        "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr | 予想の上げ率 |\n"
+        "|---|---|---|---|---|---|---|",
+    )
+    .replace(
+        "| jp | 500 | 51.26% | 52.00% | -0.74pt | 0.03 |",
+        "| jp | 500 | 51.26% | 52.00% | -0.74pt | 0.03 | 60.00% |",
+    )
+    .replace(
+        "| us | 800 | 50.51% | 50.50% | +0.01pt | N/A |",
+        "| us | 800 | 50.51% | 50.50% | +0.01pt | N/A | N/A |",
+    )
+    .replace(
+        "## ドリフト状況（直近30日）",
+        "\n".join(
+            [
+                "## challenger の市場別の的中率と基準（直近30日）",
+                "",
+                "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr | 予想の上げ率 |",
+                "|---|---|---|---|---|---|---|",
+                "| jp | 249 | 45.00% | 55.00% | -10.00pt | 0.01 | 1.61% |",
+                "| us | 530 | 48.00% | 52.00% | -4.00pt | N/A | 0.38% |",
+                "",
+                "challenger の影の予想を、production と同じ多数派の基準で市場ごとに数えた値。",
+                "",
+                "## ドリフト状況（直近30日）",
+            ]
+        ),
+    )
+)
+
+
+def test_parse_market_rows_reads_predicted_up_rate_and_challenger():
+    rows = parse_monthly_market_rows(DEC_REPORT, "2026-12")
+    assert rows is not None
+    assert [(r["section"], r["market"]) for r in rows] == [
+        ("wf", "jp"),
+        ("wf", "us"),
+        ("baseline", "jp"),
+        ("baseline", "us"),
+        ("challenger_baseline", "jp"),
+        ("challenger_baseline", "us"),
+    ]
+    assert all(set(r) == set(MARKET_TREND_COLUMNS) for r in rows)
+    base_jp, base_us, ch_jp, ch_us = rows[2:]
+    assert base_jp["predicted_up_rate"] == "60.00%"
+    assert base_us["predicted_up_rate"] == ""
+    assert ch_jp["count"] == "249"
+    assert ch_jp["hit_rate"] == "45.00%"
+    assert ch_jp["majority_baseline"] == "55.00%"
+    assert ch_jp["hit_minus_majority"] == "-10.00pt"
+    assert ch_jp["rank_corr"] == "0.01"
+    assert ch_jp["predicted_up_rate"] == "1.61%"
+    assert ch_us["count"] == "530"
+    assert ch_us["rank_corr"] == ""
+    assert ch_us["predicted_up_rate"] == "0.38%"
+    # production の baseline の行は、上げ率の列のほかは11月と同じ値で数も同じ
+    nov = parse_monthly_market_rows(NOV_REPORT, "2026-11")
+    assert nov is not None
+    nov_base = [r for r in nov if r["section"] == "baseline"]
+    dec_base = [r for r in rows if r["section"] == "baseline"]
+    assert len(dec_base) == len(nov_base) == 2
+    for dec_row, nov_row in zip(dec_base, nov_base):
+        for column in MARKET_TREND_COLUMNS:
+            if column in ("month", "predicted_up_rate"):
+                continue
+            assert dec_row[column] == nov_row[column]
+
+
+def test_parse_market_rows_old_form_has_empty_predicted_up_rate():
+    rows = parse_monthly_market_rows(NOV_REPORT, "2026-11")
+    assert rows is not None
+    assert "predicted_up_rate" in MARKET_TREND_COLUMNS
+    assert [r["predicted_up_rate"] for r in rows] == [""] * 4
+    assert all(r["section"] != "challenger_baseline" for r in rows)
+
+
+def test_load_market_trend_keeps_challenger_rows_and_default_table(tmp_path):
+    (tmp_path / "2026-12_report.md").write_text(DEC_REPORT, encoding="utf-8")
+    (tmp_path / "2026-11_report.md").write_text(NOV_REPORT, encoding="utf-8")
+    df = load_monthly_market_trend(str(tmp_path))
+    assert list(df.columns) == MARKET_TREND_COLUMNS
+    assert MARKET_TREND_COLUMNS[-1] == "predicted_up_rate"
+    assert list(df["month"]) == ["2026-11"] * 4 + ["2026-12"] * 6
+    challenger = df[df["section"] == "challenger_baseline"]
+    assert list(challenger["market"]) == ["jp", "us"]
+    assert list(challenger["predicted_up_rate"]) == ["1.61%", "0.38%"]
+    baseline = df[df["section"] == "baseline"]
+    assert list(baseline["predicted_up_rate"]) == ["", "", "60.00%", ""]
+    # 既定の月ごとの表は列も値も変わらない
+    trend = load_monthly_report_trend(str(tmp_path))
+    assert list(trend.columns) == TREND_COLUMNS
+    assert list(trend["net_return"]) == ["-35.00%", "-35.00%"]
+
+
 def test_build_market_trend_empty():
     df = build_monthly_market_trend([])
     assert df.empty
