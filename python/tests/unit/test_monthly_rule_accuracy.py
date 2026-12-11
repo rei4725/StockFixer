@@ -126,6 +126,55 @@ def test_no_file_in_target_month_shows_no_data(tmp_path):
     assert lines == [_SECTION, "", _NO_DATA, ""]
 
 
+def _write_raw(accuracy_dir, day: str, report: dict) -> None:
+    accuracy_dir.mkdir(parents=True, exist_ok=True)
+    (accuracy_dir / f"{day}.json").write_text(json.dumps(report), encoding="utf-8")
+
+
+def test_file_in_month_without_positive_n_rows_shows_no_data(tmp_path):
+    accuracy_dir = tmp_path / "rule_accuracy"
+    window_28d = {
+        "rules": {
+            # 5日先が n=0
+            "bollinger_band": {"buy": {"5": _stats(0, None, None, None, None)}},
+            # 5日先の鍵が無い（1日先だけ n が1以上）
+            "macd_cross": {"sell": {"1": _stats(40, 0.5, 0.5, 0.0, 0.001)}},
+        },
+        "overall": {
+            "buy": {"5": _stats(0, None, None, None, None)},
+            "sell": {"1": _stats(40, 0.5, 0.5, 0.0, 0.001)},
+        },
+    }
+    # 28d 以外の窓の5日先に n が1以上の行があっても載らない
+    window_all = {
+        "rules": {"rsi": {"buy": {"5": _stats(7, 0.1, 0.1, 0.1, 0.1)}}},
+        "overall": {"buy": {"5": _stats(7, 0.1, 0.1, 0.1, 0.1)}},
+    }
+    _write_raw(
+        accuracy_dir,
+        "2026-11-20",
+        {"market": "jp", "windows": {"28d": window_28d, "all": window_all}},
+    )
+
+    lines = rule_accuracy_lines(str(accuracy_dir), "2026-11")
+
+    assert lines == [_SECTION, "", "採点の日付: 2026-11-20（jp）", "", _NO_DATA, ""]
+
+
+def test_file_without_market_shows_na_market(tmp_path):
+    accuracy_dir = tmp_path / "rule_accuracy"
+    window_28d = {
+        "rules": {"bollinger_band": {"sell": {"5": _stats(480, 0.45, 0.488, -0.038, -0.0012)}}},
+        "overall": {"sell": {"5": _stats(569, 0.46, 0.487, -0.027, -0.001)}},
+    }
+    _write_raw(accuracy_dir, "2026-11-30", {"windows": {"28d": window_28d}})
+
+    lines = rule_accuracy_lines(str(accuracy_dir), "2026-11")
+
+    # market の無いファイルは表の読み手が行を作らないため、日付の行の後は「データなし」になる
+    assert lines == [_SECTION, "", "採点の日付: 2026-11-30（N/A）", "", _NO_DATA, ""]
+
+
 def _report(tmp_path) -> str:
     with (
         patch("src.reporting.monthly._load_latest_wf_summary", return_value=(pd.DataFrame(), None)),

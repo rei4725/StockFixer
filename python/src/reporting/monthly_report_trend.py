@@ -12,6 +12,7 @@ KPI・週次 Hit Rate・paper/real 乖離・ドリフト件数を月ごとに1�
 
 市場ごとの節（Walk-Forward の市場ごとの内訳・市場別の的中率と基準）は、別の表
 （月・節・市場ごとに1行、#2382）にする。列は見出しの名前で拾い、知らない列は飛ばす。
+challenger の市場別の節は section を challenger_baseline として同じ表に入れる（#3062）。
 """
 
 import glob
@@ -71,7 +72,20 @@ TREND_COLUMNS: list[str] = [
 _MARKET_SECTIONS: list[tuple[str, str]] = [
     ("## Walk-Forward の市場ごとの内訳", "wf"),
     ("## 市場別の的中率と基準", "baseline"),
+    # challenger の影の予想の同じ物差しの節（#2617・#3062）
+    ("## challenger の市場別の的中率と基準", "challenger_baseline"),
 ]
+
+_BASELINE_HEADER_FIELDS: dict[str, str] = {
+    "市場": "market",
+    "件数": "count",
+    "的中率": "hit_rate",
+    "多数派の基準": "majority_baseline",
+    "差": "hit_minus_majority",
+    "rank_corr": "rank_corr",
+    # #2381 で足された列。古い月報には無く、空になる
+    "予想の上げ率": "predicted_up_rate",
+}
 
 # 節ごとの、表の見出しの名前 → 列の名前（知らない見出しは飛ばす）
 _MARKET_HEADER_FIELDS: dict[str, dict[str, str]] = {
@@ -82,14 +96,8 @@ _MARKET_HEADER_FIELDS: dict[str, dict[str, str]] = {
         "Max Drawdown": "max_drawdown",
         "Sharpe Ratio": "sharpe_ratio",
     },
-    "baseline": {
-        "市場": "market",
-        "件数": "count",
-        "的中率": "hit_rate",
-        "多数派の基準": "majority_baseline",
-        "差": "hit_minus_majority",
-        "rank_corr": "rank_corr",
-    },
+    "baseline": _BASELINE_HEADER_FIELDS,
+    "challenger_baseline": _BASELINE_HEADER_FIELDS,
 }
 
 MARKET_TREND_COLUMNS: list[str] = [
@@ -105,6 +113,7 @@ MARKET_TREND_COLUMNS: list[str] = [
     "majority_baseline",
     "hit_minus_majority",
     "rank_corr",
+    "predicted_up_rate",
 ]
 
 _MONTH_PATTERN = re.compile(r"^(\d{4}-\d{2})_report\.md$")
