@@ -19,7 +19,7 @@ from src.domain.business_days import count_business_days_behind
 from src.domain.market_codes import MARKET_CODES
 from src.domain.ports import NotificationPort
 from src.market_data.adapters.wikipedia_pageviews import resolve_article
-from src.market_data.bar_close import drop_unclosed_bars
+from src.market_data.bar_close import drop_nan_ohlc_bars, drop_unclosed_bars
 from src.market_data.base import DataSourceBase
 from src.market_data.batch_db_write import has_price_step
 from src.market_data.batch_db_write import log_pipeline_summary as _log_pipeline_summary
@@ -147,6 +147,8 @@ def fetch_stock_data_with_features(
                 fresh_data = get_stock_data(market, ticker, fetch_start, end_date)
             # 引けていない当日の足は保存せず、次の回の差分で取り直す（#890）
             fresh_data = drop_unclosed_bars(fresh_data, market)
+            # 四本値の欠けた足は前の日の値で埋めず、次の回の差分で取り直す（#3030）
+            fresh_data = drop_nan_ohlc_bars(fresh_data, market, symbol)
             mismatch = overlap_close_mismatch(df, fresh_data)
             # DB に残った途中の足を直す足（#2140）。全期間を取り直すときは使わない
             repairs = partial_bar_repairs(df, fresh_data)
@@ -170,7 +172,9 @@ def fetch_stock_data_with_features(
                     get_stock_data,
                     get_raw_ohlcv_from_db,
                 )
-                fresh_data = drop_unclosed_bars(fresh_data, market)
+                fresh_data = drop_nan_ohlc_bars(
+                    drop_unclosed_bars(fresh_data, market), market, symbol
+                )
                 if fresh_data is None:
                     return None
                 # 窓より前まで広げた足は全部保存し、特徴量は今までどおり窓の中で作る（#1392）
@@ -228,7 +232,7 @@ def fetch_stock_data_with_features(
                 df = data_source.get_stock_data(symbol, market, start_date, end_date)
             else:
                 df = get_stock_data(market, ticker, start_date, end_date)
-            df = drop_unclosed_bars(df, market)
+            df = drop_nan_ohlc_bars(drop_unclosed_bars(df, market), market, symbol)
             if df is None or df.empty:
                 logger.warning("データが取得できませんでした。")
                 return None
@@ -258,7 +262,7 @@ def fetch_stock_data_with_features(
             get_stock_data,
             get_raw_ohlcv_from_db,
         )
-        full_data = drop_unclosed_bars(full_data, market)
+        full_data = drop_nan_ohlc_bars(drop_unclosed_bars(full_data, market), market, symbol)
         if full_data is not None and not full_data.empty:
             df = bars_from(full_data, start_date)
             raw_data_to_save = _save_or_defer_raw(market, symbol, full_data, defer_raw_save)

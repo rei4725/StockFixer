@@ -8,6 +8,7 @@ from typing import Any
 from src.domain.ports import TradeDiffSink
 from src.domain.types import TradeDiffRecord
 from src.trading.brokers.base import OrderSide
+from src.trading.brokers.paper.short_registration import undo_short_registration
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -74,6 +75,44 @@ def claim_pending(con: Any, order_id: str, symbol: str) -> bool:
         logger.warning("[paper] %s: 注文 %s は別の約定の回が処理済みのため飛ばす", symbol, order_id)
         return False
     return True
+
+
+def expire_pending(
+    con: Any, order_id: str, symbol: str, side: int, qty: int, limit_price: float
+) -> bool:
+    """引けた足でも届かなかった指値を失効させる。押さえられなければ何も書かず False（#3024）"""
+    if not claim_pending(con, order_id, symbol):
+        return False
+    con.execute(
+        "UPDATE paper_orders SET status='expired' WHERE order_id=%s",
+        [order_id],
+    )
+    if side == int(OrderSide.SHORT):
+        # cancel_order と同じく仮登録を戻す。行も分割で直してあるので、
+        # 分割の直しの後の株数と指値で引く（#1219）
+        undo_short_registration(con, symbol, qty, limit_price)
+    return True
+
+
+def reject_if_short_of_cash(
+    con: Any, order_id: str, symbol: str, side: int, qty: int, fill_price: float
+) -> str | None:
+    """買いの代金が現金を超えれば rejected に書き、要と残の文を返す。買い以外と足りる買いは None（#3024）"""
+    if side != int(OrderSide.BUY):
+        return None
+    cash = float(con.execute("SELECT balance FROM paper_balance LIMIT 1").fetchone()[0])
+    if qty * fill_price > cash:
+        # 発注は約定待ちを引かない残高で株数を決めるので、ここで検算する（#802）
+        logger.warning(
+            f"[paper] {symbol}: 現金不足（要 {qty * fill_price:.0f} / "
+            f"残 {cash:.0f}）のため買いを約定させない（rejected）"
+        )
+        con.execute(
+            "UPDATE paper_orders SET status='rejected' WHERE order_id=%s",
+            [order_id],
+        )
+        return f"要 {qty * fill_price:.0f} / 残 {cash:.0f}"
+    return None
 
 
 def apply_fill(con: Any, order_id: str, symbol: str, side: int, qty: int, fill_price: float) -> int:
