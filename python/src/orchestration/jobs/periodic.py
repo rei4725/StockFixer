@@ -3,11 +3,14 @@
 月次 KPI レポートと戦略ファクトリー夜間バッチ。
 """
 
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Optional, Sequence
 
 import pandas as pd
 
 from src.utils.logger import get_logger
+
+if TYPE_CHECKING:
+    from src.trading.regime_leverage_strategy.types import RegimeLeverageDecision
 
 logger = get_logger(__name__)
 
@@ -393,6 +396,30 @@ def run_allocation_rebalance_job() -> None:
         logger.error("配分戦略通知失敗: %s", e, exc_info=True)
 
 
+def _notify_regime_leverage(decision: Optional["RegimeLeverageDecision"]) -> None:
+    """建てた・決済した回だけ Discord に知らせる。送れなくてもジョブは止めない（#3078）。"""
+    if decision is None or decision.action == "noop":
+        return
+    try:
+        from src.reporting.discord.notifications_regime_leverage import (
+            send_regime_leverage_report,
+        )
+
+        send_regime_leverage_report(
+            action=decision.action,
+            reason=decision.reason,
+            shares=decision.shares,
+            spy_price_usd=decision.spy_price_usd,
+            usdjpy_rate=decision.usdjpy_rate,
+            equity_now_jpy=decision.equity_now_jpy,
+            equity_at_entry_jpy=decision.equity_at_entry_jpy,
+            stop_price_jpy=decision.stop_price_jpy,
+            maintenance_ratio=decision.maintenance_ratio,
+        )
+    except Exception as e:
+        logger.error("レジームレバレッジ戦略の通知失敗: %s", e, exc_info=True)
+
+
 def run_regime_leverage_weekly_job() -> None:
     """
     レジームレバレッジ戦略(STRATEGY.md 7章、SPY・レバレッジ2.0倍・円建て)の
@@ -413,6 +440,7 @@ def run_regime_leverage_weekly_job() -> None:
         logger.error("レジームレバレッジ戦略(週次)の実行に失敗しました: %s", e, exc_info=True)
         raise
     logger.info("=== レジームレバレッジ戦略(週次) 実行完了 ===")
+    _notify_regime_leverage(decision)
 
 
 def run_regime_leverage_daily_margin_job() -> None:
@@ -439,3 +467,4 @@ def run_regime_leverage_daily_margin_job() -> None:
         logger.error("レジームレバレッジ戦略(日次)の実行に失敗しました: %s", e, exc_info=True)
         raise
     logger.info("=== レジームレバレッジ戦略(日次) 実行完了 ===")
+    _notify_regime_leverage(decision)
