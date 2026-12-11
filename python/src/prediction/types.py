@@ -202,6 +202,8 @@ class MarketDriftResult:
         avg_hit_rate: その市場の過去 alert_weeks 週の平均 Hit Rate
         drop_ratio: (avg - current) / avg — 正の値は低下を示す
         is_drifted: drop_ratio >= alert_threshold のとき True
+        avg_weeks_used: avg_hit_rate の平均に実際に入った週の数（#3031）
+        avg_oldest_week: avg_hit_rate の平均に入った最も古い週の week_start（#3031）
     """
 
     market: str
@@ -210,6 +212,8 @@ class MarketDriftResult:
     avg_hit_rate: Optional[float] = None
     drop_ratio: Optional[float] = None
     is_drifted: bool = False
+    avg_weeks_used: Optional[int] = None
+    avg_oldest_week: Optional[str] = None
 
 
 @dataclass
@@ -229,6 +233,10 @@ class DriftMonitorResult:
         current_samples: 当週の採点の件数（n_samples の合計か直接集計の n。不明なら None）
         by_market: 市場ごとの検知結果（#2673）。全体の値と判定は混ぜた値のまま変えず、
             jp だけの下がりが us に薄められないよう並べて出す。作られていなければ空
+        avg_weeks_used: avg_hit_rate の平均に実際に入った週の数。週の表が短いと
+            alert_weeks より少ない（#3031）。データ不足なら None
+        avg_oldest_week: avg_hit_rate の平均に入った最も古い週の week_start。保存の欠けた
+            週を飛ばすと暦の上で alert_weeks 週より前になる（#3031）。データ不足なら None
     """
 
     checked_at: str
@@ -242,3 +250,5 @@ class DriftMonitorResult:
     current_symbols: Optional[int] = None
     current_samples: Optional[int] = None
     by_market: list[MarketDriftResult] = field(default_factory=list)
+    avg_weeks_used: Optional[int] = None
+    avg_oldest_week: Optional[str] = None

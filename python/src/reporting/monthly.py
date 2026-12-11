@@ -212,24 +212,41 @@ def _market_drift_lines(drift_result: Any) -> list[str]:
 
     全体の値は jp と us を混ぜた1つの的中率で、jp だけの下がりが薄まるため、
     市場ごとの当週・平均・低下率・検知を並べる。市場ごとの結果が無ければ何も出さない。
+    平均に入った週（#3031）は、既存の行の並びを崩さないよう末尾の列に置く。
     """
     markets = getattr(drift_result, "by_market", None) or []
     if not markets:
         return []
     lines = [
-        f"| 市場 | 当週 | 当週 Hit Rate | 過去 {drift_result.alert_weeks} 週平均 | 低下率 | ドリフト検知 |",
-        "|---|---|---|---|---|---|",
+        f"| 市場 | 当週 | 当週 Hit Rate | 過去 {drift_result.alert_weeks} 週平均 "
+        "| 低下率 | ドリフト検知 | 平均に入った週 |",
+        "|---|---|---|---|---|---|---|",
     ]
     for m in markets:
         if m.current_week is None:
             detected = "データ不足"
         else:
             detected = "**YES ⚠️**" if m.is_drifted else "なし"
+        used = _avg_weeks_text(m)
         lines.append(
             f"| {m.market} | {m.current_week or 'N/A'} | {_pct(m.current_hit_rate)} "
-            f"| {_pct(m.avg_hit_rate)} | {_pct(m.drop_ratio)} | {detected} |"
+            f"| {_pct(m.avg_hit_rate)} | {_pct(m.drop_ratio)} | {detected} | {used} |"
         )
     return lines + [""]
+
+
+def _avg_weeks_text(result: Any) -> str:
+    """過去の平均に実際に入った週の数と最も古い週（例 `3週（2026-10-26 から）`。#3031）。
+
+    設定の週数より少ない・間の空いた週の平均を読み分けるために添える。不明なら N/A。
+    """
+    used = getattr(result, "avg_weeks_used", None)
+    oldest = getattr(result, "avg_oldest_week", None)
+    if used is None:
+        return "N/A"
+    if oldest is None:
+        return f"{used}週"
+    return f"{used}週（{oldest} から）"
 
 
 def save_monthly_report_to_file(
@@ -305,6 +322,7 @@ def save_monthly_report_to_file(
                 f"過去 {drift_result.alert_weeks} 週平均 Hit Rate",
                 _pct(drift_result.avg_hit_rate),
             ),
+            _drift_row("平均に入った週", _avg_weeks_text(drift_result)),
             _drift_row("低下率", _pct(drift_result.drop_ratio)),
             _drift_row("ドリフト検知", "**YES ⚠️**" if drift_result.is_drifted else "なし"),
             _drift_row("アラート閾値", _pct(drift_result.alert_threshold)),
