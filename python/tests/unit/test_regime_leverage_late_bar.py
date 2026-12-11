@@ -123,8 +123,11 @@ class _DailyBook:
     def run(self, port: MagicMock, moment: datetime) -> RegimeLeverageDecision:
         def _insert(decision: RegimeLeverageDecision) -> None:
             self.inserted.append(decision)
+            # DB と同じく、決済の行が足の時刻を持てばその時刻、無ければ回の今で書く(#3017)
+            row = asdict(decision)
+            row_at = row.pop("executed_at") or moment
             self.latest = RegimeLeverageSnapshot(
-                id=self.latest.id + 1, executed_at=_utc_naive(moment), **asdict(decision)
+                id=self.latest.id + 1, executed_at=_utc_naive(row_at), **row
             )
 
         with (
