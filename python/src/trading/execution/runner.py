@@ -67,6 +67,7 @@ from .selection import (
     _cap_per_run,
     _compute_ml_exit_signals,
     _determine_entry_horizon,
+    _drop_unreached_held_buys,
     _get_held_symbols,
     _get_pending_buy_symbols,
     _load_exit_model,
@@ -165,7 +166,8 @@ def run_order_steps(
     if entry_error is None:
         try:
             # 前の回の約定待ちの BUY も、相関ゲート・保有・業種の上限に数える（#1137・#1320）
-            held_or_pending = held_symbols | _get_pending_buy_symbols(broker)
+            pending_buys = _get_pending_buy_symbols(broker)  # 届かない指値は消す（#3008）
+            held_or_pending = held_symbols | _drop_unreached_held_buys(broker, pending_buys)
             corr_gate = evaluate_correlation_gate(
                 sorted(held_or_pending),
                 market,

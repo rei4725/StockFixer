@@ -2,18 +2,20 @@
 
 import os
 from collections import Counter
-from typing import Iterable
+from typing import Any, Iterable
 
 import pandas as pd
 
 from config.settings import MAX_ORDERS_PER_RUN, MAX_SECTOR_POSITIONS
 from src.domain.sector_cap import filter_by_sector_cap
 from src.domain.trading_rules import ML_EXIT_PROB_THRESHOLD as _ML_EXIT_PROB_THRESHOLD
-from src.trading.brokers.base import BrokerBase
+from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.models.exit_model import ExitModel
+from src.utils.db import db_connection
 from src.utils.logger import get_logger
 from src.utils.sector_constraints import get_symbol_sector
 
+from .sl_tp import _created_before_today
 from .stats import OrderExecutionStats, count_skip
 
 logger = get_logger(__name__)
@@ -139,6 +141,108 @@ def _get_pending_buy_symbols(broker: BrokerBase) -> set[str]:
     except Exception:
         logger.error("[exec] 約定待ちの BUY を読めない（新規は止める）", exc_info=True)
         raise
+
+
+def _drop_unreached_held_buys(broker: BrokerBase, symbols: set[str]) -> set[str]:
+    """約定待ちの BUY の銘柄から、届かなかった前の日の指値を取り消した銘柄を除いて返す（#3008）。
+
+    前の朝の場中の足で据え置いた指値の BUY は、9:05 に前の日の引けた足で判定され、届かなければ
+    失効する。8:50 には足が引けているので、届かなかった銘柄は取り消して今朝の買いの候補に戻し、
+    保有の上限にも数えない。symbols は _get_pending_buy_symbols が読んだ銘柄。紙でなければそのまま返す。
+    """
+    if not symbols or broker.broker_name != "paper":
+        return symbols
+    return symbols - _cancel_unreached_held_buys(broker, symbols)
+
+
+def _cancel_unreached_held_buys(broker: BrokerBase, symbols: set[str]) -> set[str]:
+    """約定待ちの BUY がどれも今日より前の指値で、引けた足で届いていない銘柄を取り消して返す。
+
+    成行が混じる・今日の注文・足を読めない・引けた足がまだ無い・届いた・取り消しが落ちた
+    銘柄は返さず、今までどおり約定待ちと数える。判定を持たない broker は空を返す。
+    """
+    judge = getattr(broker, "held_limit_reached", None)
+    if judge is None:
+        return set()
+    try:
+        rows = _read_pending_buy_orders()
+    except Exception:
+        logger.error("[exec] 約定待ちの BUY の注文を読めない（取り消さずに数える）", exc_info=True)
+        return set()
+    by_symbol: dict[str, list[tuple[Any, ...]]] = {}
+    for row in rows:
+        code = str(row[1]).replace(".T", "")
+        if code in symbols:
+            by_symbol.setdefault(code, []).append(row)
+    cancelled: set[str] = set()
+    for code, orders in sorted(by_symbol.items()):
+        if _all_held_buys_unreached(judge, code, orders) and _cancel_buys(broker, code, orders):
+            cancelled.add(code)
+    return cancelled
+
+
+def _read_pending_buy_orders() -> list[tuple[Any, ...]]:
+    """paper_orders から約定待ちの BUY の行を読む（注文番号・銘柄・型・市場・予想の時刻・出した時刻・指値）。"""
+    with db_connection() as con:
+        rows = con.execute(
+            "SELECT order_id, symbol, order_type, market, predicted_at, created_at, price "
+            "FROM paper_orders WHERE status = 'pending' AND side = %s",
+            [int(OrderSide.BUY)],
+        ).fetchall()
+    return [tuple(r) for r in rows]
+
+
+def _all_held_buys_unreached(judge: Any, code: str, orders: list[tuple[Any, ...]]) -> bool:
+    """銘柄の約定待ちの BUY がどれも、前の日の引けた足で届かなかった指値か。"""
+    for order_id, _, order_type, market, predicted_at, created_at, price in orders:
+        if order_type is None or int(order_type) != int(OrderType.LIMIT):
+            return False
+        if market == "us" or price is None or not _created_before_today(created_at):
+            return False
+        try:
+            reached = bool(
+                judge(
+                    code,
+                    int(OrderSide.BUY),
+                    float(price),
+                    market,
+                    predicted_at,
+                    created_at,
+                    require_closed_bar=True,
+                )
+            )
+        except Exception:
+            logger.info(
+                "[exec] %s: 約定待ちの指値の BUY（%s）が引けた足で届いたかを読めない。約定待ちと数える",
+                code,
+                order_id,
+                exc_info=True,
+            )
+            return False
+        if reached:
+            return False
+    return True
+
+
+def _cancel_buys(broker: BrokerBase, code: str, orders: list[tuple[Any, ...]]) -> bool:
+    """届かなかった指値の BUY を取り消す。落ちたら False で、約定待ちと数える。"""
+    order_ids = [str(row[0]) for row in orders]
+    try:
+        for order_id in order_ids:
+            broker.cancel_order(order_id)
+    except Exception:
+        logger.error(
+            "[exec] %s: 届かなかった指値の BUY を取り消せない。約定待ちと数える",
+            code,
+            exc_info=True,
+        )
+        return False
+    logger.info(
+        "[exec] %s: 約定待ちの指値の BUY は前の日の引けた足で届かず 9:05 に失効するため取り消した: %s",
+        code,
+        order_ids,
+    )
+    return True
 
 
 def _get_rule_buy_symbols_placed_today(broker: BrokerBase) -> set[str]:
