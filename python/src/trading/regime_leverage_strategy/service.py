@@ -7,6 +7,7 @@ STRATEGY.md 7章の週次(レジーム転換・新規エントリー)・日次(�
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -27,12 +28,18 @@ from src.trading.regime_leverage_strategy.bar_calendar import (  # noqa: F401
     _US_MARKET_CLOSE,
     _US_MARKET_TZ,
     _as_aware,
+    _bar_close_at,
     _last_bar_date,
     _latest_expected_bar_date,
     _missing_business_days,
     _us_business_days_behind,
     _weekdays_behind,
     select_unchecked_closed_bars,
+)
+from src.trading.regime_leverage_strategy.bar_fx import usdjpy_at_bar
+from src.trading.regime_leverage_strategy.decision_builders import (
+    _cash_preserved_noop,
+    _closed_position_decision,
 )
 from src.trading.regime_leverage_strategy.indicators import build_weekly_frame
 from src.trading.regime_leverage_strategy.partial_bar import partial_bar_volume_ratio
@@ -95,54 +102,6 @@ def compute_equity_now(
     )
     commission = snapshot.entry_commission_jpy or 0.0
     return snapshot.equity_at_entry_jpy + unrealized_pnl - interest_accrued - commission
-
-
-def _cash_preserved_noop(
-    cash_jpy: float, week_close_usd: float, usdjpy_rate: float
-) -> RegimeLeverageDecision:
-    """未保有・非エントリー時のnoop応答(現金は変化せずそのままequity_now_jpyに反映)。"""
-    return RegimeLeverageDecision(
-        action="noop",
-        reason="weekly_noop",
-        spy_price_usd=week_close_usd,
-        usdjpy_rate=usdjpy_rate,
-        shares=0.0,
-        entry_date=None,
-        entry_price_jpy=None,
-        entry_commission_jpy=None,
-        equity_at_entry_jpy=None,
-        stop_price_jpy=None,
-        equity_now_jpy=cash_jpy,
-        maintenance_ratio=None,
-    )
-
-
-def _closed_position_decision(
-    reason: str,
-    spy_price_usd: float,
-    usdjpy_rate: float,
-    equity_now_jpy: float,
-    maintenance_ratio: Optional[float] = None,
-) -> RegimeLeverageDecision:
-    """ポジション解消(exit)時の共通レスポンス生成(建玉関連フィールドは全てNone/0にリセットする)。
-
-    regime_flip(週次)・margin_call/initial_stop(日次)の3箇所で同一の
-    フィールド構成が必要になるため共通化する。
-    """
-    return RegimeLeverageDecision(
-        action="exit",
-        reason=reason,
-        spy_price_usd=spy_price_usd,
-        usdjpy_rate=usdjpy_rate,
-        shares=0.0,
-        entry_date=None,
-        entry_price_jpy=None,
-        entry_commission_jpy=None,
-        equity_at_entry_jpy=None,
-        stop_price_jpy=None,
-        equity_now_jpy=equity_now_jpy,
-        maintenance_ratio=maintenance_ratio,
-    )
 
 
 def decide_weekly_entry(
@@ -315,7 +274,12 @@ def _load_spy_daily(market_data_port: MarketDataPort, symbol: str) -> pd.DataFra
 
 
 def _load_latest_usdjpy(market_data_port: MarketDataPort) -> float:
-    """最新のドル円(終値)を返す。
+    """最新のドル円(終値)を返す。中身は _load_usdjpy_frame の最終行の終値。"""
+    return float(_load_usdjpy_frame(market_data_port)["Close"].iloc[-1])
+
+
+def _load_usdjpy_frame(market_data_port: MarketDataPort) -> pd.DataFrame:
+    """ドル円の日足を、最終行を確かめて返す(足の日のレートにも使う。#3017)。
 
     最終行の終値がNaNまたは0以下(データ劣化時)の場合はRuntimeErrorを送出する
     (NaN比較は常にFalseになり、マージンコール・損切りの判定が黙って飛んでNaNの
@@ -344,7 +308,7 @@ def _load_latest_usdjpy(market_data_port: MarketDataPort) -> float:
             "レジームレバレッジ戦略: ドル円の最後の足が古いため判定を中止しました"
             f"(last_fx_bar={last_fx_bar}, expected={expected_bar})"
         )
-    return usdjpy_rate
+    return fx_df
 
 
 def _log_weekly_material(
@@ -458,7 +422,8 @@ def run_regime_leverage_daily_margin_check(
         return None
 
     df = _load_spy_daily(market_data_port, REGIME_LEVERAGE_SYMBOL)
-    usdjpy_rate = _load_latest_usdjpy(market_data_port)
+    fx_df = _load_usdjpy_frame(market_data_port)
+    usdjpy_rate = float(fx_df["Close"].iloc[-1])
     now = datetime.now(_JST)
     # 前の回で判定した時刻は、日次の回の行(daily_noop)か建てた行で覚える。週次の回は損切りを
     # 判定しないため、週次の行の時刻を使うとその前に引けた足(金曜の足など)を飛ばす。最新の行が
@@ -483,13 +448,22 @@ def run_regime_leverage_daily_margin_check(
     day_opens_usd: list[Optional[float]] = [None] * len(day_lows_usd)
     if "Open" in bars.columns:
         day_opens_usd = [float(open_usd) for open_usd in bars["Open"]]
-    for low, open_usd in zip(day_lows_usd, day_opens_usd):
+    for i, (low, open_usd) in enumerate(zip(day_lows_usd, day_opens_usd)):
         if pd.isna(low):
             raise RuntimeError(
                 "レジームレバレッジ戦略(日次): 保有中に当日安値(Low)がNaNのため判定を中止しました"
                 f"(shares={snapshot.shares})"
             )
-        decision = decide_daily_check(snapshot, low, usdjpy_rate, now, open_usd)
+        if i == len(day_lows_usd) - 1:
+            decision = decide_daily_check(snapshot, low, usdjpy_rate, now, open_usd)
+        else:
+            # 最後でない足は、その足の日のドル円と引けの時刻で判定し、決済の行もその時刻で
+            # 書く(判定した回の今のレートと日数で書かない。#3017)
+            bar_close = _bar_close_at(bars.index[i])
+            bar_rate = usdjpy_at_bar(fx_df, bars.index[i], usdjpy_rate)
+            decision = decide_daily_check(snapshot, low, bar_rate, bar_close, open_usd)
+            if decision.action == "exit":
+                decision = replace(decision, executed_at=bar_close)
         if decision.action == "exit":
             if missing:
                 logger.warning(
