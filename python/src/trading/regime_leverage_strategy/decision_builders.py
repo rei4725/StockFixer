@@ -7,7 +7,39 @@ from __future__ import annotations
 
 from typing import Optional
 
-from src.trading.regime_leverage_strategy.types import RegimeLeverageDecision
+from src.trading.regime_leverage_strategy.types import (
+    RegimeLeverageDecision,
+    RegimeLeverageSnapshot,
+)
+
+
+def _held_position_noop(
+    snapshot: RegimeLeverageSnapshot,
+    reason: str,
+    spy_price_usd: float,
+    usdjpy_rate: float,
+    equity_now_jpy: float,
+    maintenance_ratio: Optional[float],
+) -> RegimeLeverageDecision:
+    """保有を持ち越すnoop応答(建玉の欄はsnapshotから写す)。
+
+    weekly_noop(週次・maintenance_ratioはNone)と daily_noop(日次・値あり)の2箇所で
+    同一のフィールド構成が必要になるため共通化する(#3081)。
+    """
+    return RegimeLeverageDecision(
+        action="noop",
+        reason=reason,
+        spy_price_usd=spy_price_usd,
+        usdjpy_rate=usdjpy_rate,
+        shares=snapshot.shares,
+        entry_date=snapshot.entry_date,
+        entry_price_jpy=snapshot.entry_price_jpy,
+        entry_commission_jpy=snapshot.entry_commission_jpy,
+        equity_at_entry_jpy=snapshot.equity_at_entry_jpy,
+        stop_price_jpy=snapshot.stop_price_jpy,
+        equity_now_jpy=equity_now_jpy,
+        maintenance_ratio=maintenance_ratio,
+    )
 
 
 def _cash_preserved_noop(

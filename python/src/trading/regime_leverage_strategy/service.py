@@ -40,6 +40,7 @@ from src.trading.regime_leverage_strategy.bar_fx import usdjpy_at_bar
 from src.trading.regime_leverage_strategy.decision_builders import (
     _cash_preserved_noop,
     _closed_position_decision,
+    _held_position_noop,
 )
 from src.trading.regime_leverage_strategy.indicators import build_weekly_frame
 from src.trading.regime_leverage_strategy.partial_bar import partial_bar_volume_ratio
@@ -165,17 +166,11 @@ def decide_weekly_exit(
     regime_up = week_close_usd > ma200_usd
 
     if regime_up:
-        return RegimeLeverageDecision(
-            action="noop",
+        return _held_position_noop(
+            snapshot,
             reason="weekly_noop",
             spy_price_usd=week_close_usd,
             usdjpy_rate=usdjpy_rate,
-            shares=snapshot.shares,
-            entry_date=snapshot.entry_date,
-            entry_price_jpy=snapshot.entry_price_jpy,
-            entry_commission_jpy=snapshot.entry_commission_jpy,
-            equity_at_entry_jpy=snapshot.equity_at_entry_jpy,
-            stop_price_jpy=snapshot.stop_price_jpy,
             equity_now_jpy=equity_now,
             maintenance_ratio=None,
         )
@@ -248,17 +243,11 @@ def decide_daily_check(
             maintenance_ratio=maintenance_ratio,
         )
 
-    return RegimeLeverageDecision(
-        action="noop",
+    return _held_position_noop(
+        snapshot,
         reason="daily_noop",
         spy_price_usd=day_low_usd,
         usdjpy_rate=usdjpy_rate,
-        shares=snapshot.shares,
-        entry_date=snapshot.entry_date,
-        entry_price_jpy=snapshot.entry_price_jpy,
-        entry_commission_jpy=snapshot.entry_commission_jpy,
-        equity_at_entry_jpy=snapshot.equity_at_entry_jpy,
-        stop_price_jpy=snapshot.stop_price_jpy,
         equity_now_jpy=equity_at_low,
         maintenance_ratio=maintenance_ratio,
     )
