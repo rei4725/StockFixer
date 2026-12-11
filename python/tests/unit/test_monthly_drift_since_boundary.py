@@ -94,7 +94,16 @@ class TestMonthlyJobPassesBoundary(unittest.TestCase):
             symbol_count=None,
         )
 
-        def _fake_save(summary, drift_checker=None, *, analytics, baseline_fn=None, drift_since):
+        def _fake_save(
+            summary,
+            drift_checker=None,
+            *,
+            analytics,
+            baseline_fn=None,
+            drift_since,
+            roundtrip_orders_loader=None,
+            roundtrip_split_loader=None,
+        ):
             captured["drift_since"] = drift_since
             return "results/monthly/2026-11_report.md"
 

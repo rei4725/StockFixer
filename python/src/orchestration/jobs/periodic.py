@@ -65,9 +65,23 @@ def run_monthly_report_job() -> None:
     from src.prediction.drift_monitor import check_weekly_hit_rate_drift
     from src.reporting.discord.discord_utils import send_monthly_report_notification
     from src.reporting.monthly import run_monthly_report, save_monthly_report_to_file
+    from src.reporting.paper_roundtrips import load_paper_roundtrip_orders
+    from src.trading.paper_equity import _default_split_loader
+    from src.trading.paper_equity_loaders import recording_split_loader
+    from src.utils.db import get_readonly_connection
 
     def _drift_checker():
         return check_weekly_hit_rate_drift(weeks=DRIFT_ALERT_WEEKS, threshold=DRIFT_ALERT_THRESHOLD)
+
+    def _roundtrip_orders() -> pd.DataFrame:
+        con = get_readonly_connection()
+        try:
+            return load_paper_roundtrip_orders(con)
+        finally:
+            con.close()
+
+    def _roundtrip_split_loader(unadjusted: list[str]):
+        return recording_split_loader(_default_split_loader, unadjusted)
 
     logger.info("=== 月次レポート生成開始 ===")
     try:
@@ -81,6 +95,9 @@ def run_monthly_report_job() -> None:
             # 閾値超過銘柄数は production の版の境より後の採点だけで数え、日次のドリフト検査と
             # 揃える。境が分からなければ絞らない（#2576）
             drift_since=current_production_changed_at(),
+            # 紙の往復の道別の節。reporting は trading を import できないので読み手を渡す（#3012）
+            roundtrip_orders_loader=_roundtrip_orders,
+            roundtrip_split_loader=_roundtrip_split_loader,
         )
         logger.info("=== 月次レポート保存完了: %s ===", report_path)
     except Exception as e:

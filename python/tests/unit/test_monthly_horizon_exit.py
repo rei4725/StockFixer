@@ -159,7 +159,11 @@ def test_report_appends_section_after_shadow_weeks(tmp_path):
 
     assert text.index(_SHADOW_SECTION) < text.index(_SECTION)
     start = lines.index(_SECTION)
-    section = [line for line in lines[start:] if line.strip()]
+    end = next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+    section = [line for line in lines[start:end] if line.strip()]
     assert section[-1] == "| 4 | 3 | 8 | 2 | 1 | 1 | 3 | 2 |"
 
 

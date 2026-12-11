@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import pandas as pd
 import pytest
+from tests.unit.macro_frames_stub import additional_macro_frame, cross_asset_frame
 from tests.unit.test_data_pipeline import _TmpDbTestCase
 
 from src.domain.market_codes import MARKET_CODES
@@ -45,6 +46,17 @@ class TestPipelineMarketEncoded(_TmpDbTestCase):
             patch("src.market_data.pipeline.get_stock_data", return_value=self._make_ohlcv(60)),
             patch("src.market_data.pipeline.should_fetch_fresh_data", return_value=True),
             patch("src.market_data.pipeline.get_raw_ohlcv_from_db", return_value=None),
+            # 相場の指標・センチメント・ページビューを実の取得に行かせない（#3010）
+            patch(
+                "src.market_data.pipeline.fetch_cross_asset_features",
+                side_effect=cross_asset_frame,
+            ),
+            patch(
+                "src.market_data.pipeline.fetch_additional_macro_features",
+                side_effect=additional_macro_frame,
+            ),
+            patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None),
+            patch("src.market_data.pipeline.fetch_pageview_features", return_value=None),
         ):
             result = fetch_stock_data_with_features(
                 market=market, symbol="AAPL", start_date="2023-01-01", end_date="2023-03-31"
@@ -60,3 +72,16 @@ class TestPipelineMarketEncoded(_TmpDbTestCase):
     def test_unknown_market_is_minus_one(self) -> None:
         data = self._fetch("xx")
         self.assertTrue((data["market_encoded"] == -1).all())
+
+    def test_us_path_does_not_reach_real_yfinance(self) -> None:
+        # 相場の指標（^VIX など）を実の yfinance に取りに行かない（#3010）
+        # 手元の取得の溜め置きに当たっても見逃さないよう、yf_client の入口で数える
+        blocked = AssertionError("unit テストから実 yfinance が呼ばれた")
+        with (
+            patch("src.market_data.yf_client.ticker_history", side_effect=blocked) as ticker,
+            patch("src.market_data.yf_client.download", side_effect=blocked) as download,
+        ):
+            data = self._fetch("us")
+        ticker.assert_not_called()
+        download.assert_not_called()
+        self.assertTrue((data["market_encoded"] == MARKET_CODES["us"]).all())

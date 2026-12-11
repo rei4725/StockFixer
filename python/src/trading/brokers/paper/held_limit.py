@@ -18,6 +18,10 @@ class HeldLimitBarUnreadableError(ValueError):
     """引けた足を読めず、指値に届いたかを判定できない。"""
 
 
+class HeldLimitBarNotClosedError(HeldLimitBarUnreadableError):
+    """判定に使う引けた足がまだ無い（require_closed_bar のときだけ投げる）。"""
+
+
 def closed_bar_reaches_limit(
     hist: pd.DataFrame,
     market: str | None,
@@ -27,10 +31,14 @@ def closed_bar_reaches_limit(
     created_at: Any,
     today: date,
     now: datetime,
+    *,
+    require_closed_bar: bool = False,
 ) -> bool:
     """注文が有効だった日の引けた足で指値に届いていれば True を返す。
 
     引けた足がまだ無い注文（今日の足で判定する注文）と us の注文は False を返す。
+    require_closed_bar のときは、引けた足がまだ無い注文に HeldLimitBarNotClosedError を投げる
+    （16:30 の取り消しの前の確かめが、届かないと読み違えて取り消さないため。#3009）。
     足が空、または引けた足の高値・安値・始値が NaN のときは HeldLimitBarUnreadableError を投げる。
     """
     if market == "us":
@@ -39,6 +47,8 @@ def closed_bar_reaches_limit(
         raise HeldLimitBarUnreadableError("足が空")
     pos = held_limit_bar_position(hist, parse_predicted_date(predicted_at), created_at, today, now)
     if pos is None:
+        if require_closed_bar:
+            raise HeldLimitBarNotClosedError("引けた足がまだ無い")
         return False
     row = hist.iloc[pos]
     open_price, high_price, low_price = (float(row[c]) for c in ("Open", "High", "Low"))

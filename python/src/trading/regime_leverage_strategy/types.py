@@ -43,3 +43,6 @@ class RegimeLeverageDecision:
     stop_price_jpy: Optional[float]
     equity_now_jpy: float
     maintenance_ratio: Optional[float]
+    # 行の時刻。None なら DB の既定(書いた回の今)。日次の回が最後でない足で決済したときだけ
+    # その足の引けの時刻を入れる(#3017)
+    executed_at: Optional[datetime] = None
