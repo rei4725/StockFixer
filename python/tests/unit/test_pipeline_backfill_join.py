@@ -152,3 +152,72 @@ class TestBackfillJoinInFetch(unittest.TestCase):
         _m, _s, _data, raw, _q = result
         backfill.assert_not_called()
         pd.testing.assert_index_equal(raw.index, self.ohlcv.index[:60])
+
+    def test_old_bars_with_nan_ohlc_rows_are_dropped_before_save(self, mock_from_db, *mocks):
+        """埋め戻しの足の四本値の欠けた行は save_raw_ohlcv に渡らず、WARNING が出る（#3042）"""
+        mock_get_data = mocks[1]
+        mock_from_db.return_value = self.ohlcv.iloc[:60]
+        fresh = self.ohlcv.iloc[60:]
+        mock_get_data.return_value = fresh
+        old_bars = self.old_bars.copy()
+        nan_day = old_bars.index[5]
+        old_bars.loc[nan_day, ["Open", "High", "Low", "Close"]] = np.nan
+        partial_day = old_bars.index[10]
+        old_bars.loc[partial_day, "Low"] = np.nan
+
+        save = MagicMock()
+        with (
+            patch(_BACKFILL, MagicMock(return_value=old_bars)),
+            patch("src.market_data.pipeline.save_raw_ohlcv", save),
+            self.assertLogs("src.market_data", level="WARNING") as logs,
+        ):
+            result = fetch_stock_data_with_features(
+                market="us",
+                symbol="AAPL",
+                start_date="2023-01-01",
+                end_date="2023-03-07",
+                defer_raw_save=False,
+            )
+
+        self.assertIsNotNone(result)
+        save.assert_called_once()
+        saved = save.call_args.args[2]
+        self.assertNotIn(nan_day, saved.index)
+        self.assertNotIn(partial_day, saved.index)
+        self.assertEqual(len(saved), len(old_bars) - 2 + len(fresh))
+        self.assertFalse(saved[["Open", "High", "Low", "Close"]].isna().any().any())
+        dropped = [m for m in logs.output if "四本値" in m and "us/AAPL" in m]
+        self.assertEqual(len(dropped), 1)
+        self.assertIn(nan_day.strftime("%Y-%m-%d"), dropped[0])
+        self.assertIn(partial_day.strftime("%Y-%m-%d"), dropped[0])
+
+    def test_all_nan_old_bars_are_treated_as_no_backfill(self, mock_from_db, *mocks):
+        """埋め戻しの足が全部四本値の欠けた行なら、埋め戻す足なしと同じで保存は落ちない（#3042）"""
+        mock_get_data = mocks[1]
+        db_bars = self.ohlcv.iloc[:60]
+        mock_from_db.return_value = db_bars
+        # 差分の足は無く、保存の足は埋め戻しの足だけになる形
+        mock_get_data.return_value = db_bars.iloc[55:]
+        old_bars = self.old_bars.copy()
+        old_bars[["Open", "High", "Low", "Close"]] = np.nan
+
+        with (
+            patch(_BACKFILL, MagicMock(return_value=old_bars)),
+            self.assertLogs("src.market_data", level="WARNING") as logs,
+        ):
+            result = fetch_stock_data_with_features(
+                market="us",
+                symbol="AAPL",
+                start_date="2023-01-01",
+                end_date="2023-03-02",
+                defer_raw_save=False,
+            )
+
+        self.assertIsNotNone(result)
+        self.assertFalse([m for m in logs.output if "Raw OHLCV保存エラー" in m])
+        self.assertTrue([m for m in logs.output if "四本値" in m and "us/AAPL" in m])
+
+        with patch(_BACKFILL, MagicMock(return_value=old_bars)):
+            deferred = self._fetch("2023-03-02")
+        self.assertIsNotNone(deferred)
+        self.assertIsNone(deferred[3])

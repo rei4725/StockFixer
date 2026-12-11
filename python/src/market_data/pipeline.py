@@ -216,7 +216,9 @@ def fetch_stock_data_with_features(
                     get_stock_data,
                     get_raw_ohlcv_from_db,
                 )
-                if old_bars is not None:
+                # 四本値の欠けた古い足は保存しない。落として空なら埋め戻す足なしと同じ（#3042）
+                old_bars = drop_nan_ohlc_bars(old_bars, market, symbol)
+                if old_bars is not None and not old_bars.empty:
                     has_new = bars_to_save is not None and not bars_to_save.empty
                     bars_to_save = pd.concat([old_bars, bars_to_save]) if has_new else old_bars
             if bars_to_save is not None and not bars_to_save.empty:
