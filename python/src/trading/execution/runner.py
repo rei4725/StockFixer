@@ -13,6 +13,11 @@ DuckDB の最新予測結果を読み込み、RiskManager のゲートチェッ�
     6. paper_orders への predicted_at/signal_price/horizon 等の補完・paper_real_diff 記録
 """
 
+from functools import partial
+from typing import Any, Callable
+
+import pandas as pd
+
 from config.settings import (
     CORRELATION_ENC_THRESHOLD,
     CORRELATION_WINDOW_DAYS,
@@ -28,7 +33,7 @@ from src.domain.ports import (
     TradeDiffSink,
 )
 from src.domain.trading_rules import get_lot_size
-from src.trading.brokers.base import BrokerBase, BrokerError, OrderSide
+from src.trading.brokers.base import BrokerBase, BrokerError, OrderSide, OrderType
 from src.trading.correlation_risk import evaluate_correlation_gate
 from src.trading.position_valuation import (
     coverable_short_qty,
@@ -107,6 +112,15 @@ def run_order_steps(
     logger.info(f"=== 自動発注開始: market={market} mode={mode} broker={broker.broker_name} ===")
 
     record = _recorder(_record_order, stats)  # 記録の失敗でも注文は出たものとして数える (#1104)
+    send = partial(  # 4つの向きの、値段の決め・送り・記録・断りの確かめ（#3000）
+        _send_recorded,
+        broker,
+        record,
+        stats,
+        mode=mode,
+        market_data=market_data,
+        trade_diff_sink=trade_diff_sink,
+    )
     try:
         broker.check_order_ready()  # パスワードの欠けは回の始めに1回だけ確かめる（#1757）
         broker.get_token()
@@ -223,37 +237,11 @@ def run_order_steps(
                 if pos is not None:  # 全株が拘束された保有を記録に残す（#2901）
                     note_zero_qty_exit(stats, symbol, "sell", pos, is_short=False)
                 continue
-            order_type, order_price, order_reason, order_session = _choose_order_params(
-                market=str(row["market"]),
-                symbol=symbol,
-                side=OrderSide.SELL,
-                current_price=float(row.get("current_price") or 0.0),
-                market_data=market_data,
-            )
-            result = broker.send_order(
-                symbol,
-                OrderSide.SELL,
-                qty,
-                price=order_price,
-                order_type=order_type,
-            )
-            record(
-                market=str(row["market"]),
-                predicted_at=str(row["predicted_at"]),
-                symbol=symbol,
-                side=OrderSide.SELL,
-                qty=qty,
-                signal_price=float(row.get("current_price") or 0.0),
-                order_price=order_price,
-                order_type=order_type,
-                order_result=result,
-                broker=broker,
-                mode=mode,
-                order_session=order_session,
-                trade_diff_sink=trade_diff_sink,
-            )
-            if note_if_rejected(stats, symbol, "売り", result):
+            price = float(row.get("current_price") or 0.0)
+            sent = send(row, symbol, OrderSide.SELL, qty, price, "売り")
+            if sent is None:
                 continue
+            order_type, order_price, order_reason = sent
             logger.info(
                 f"[exec] 売り発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                 f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
@@ -333,39 +321,10 @@ def run_order_steps(
             )
             if qty <= 0:
                 continue
-            order_type, order_price, order_reason, order_session = _choose_order_params(
-                market=str(row["market"]),
-                symbol=symbol,
-                side=OrderSide.BUY,
-                current_price=current_price,
-                market_data=market_data,
-            )
-            result = broker.send_order(
-                symbol,
-                OrderSide.BUY,
-                qty,
-                price=order_price,
-                order_type=order_type,
-            )
-            record(
-                market=str(row["market"]),
-                predicted_at=str(row["predicted_at"]),
-                symbol=symbol,
-                side=OrderSide.BUY,
-                qty=qty,
-                signal_price=current_price,
-                order_price=order_price,
-                order_type=order_type,
-                order_result=result,
-                broker=broker,
-                mode=mode,
-                order_session=order_session,
-                split_ratio=split_ratio,
-                horizon=_determine_entry_horizon(row),
-                trade_diff_sink=trade_diff_sink,
-            )
-            if note_if_rejected(stats, symbol, "買い", result):
-                continue  # 保有の上限の枠を使わず、後ろの候補を送る
+            sent = send(row, symbol, OrderSide.BUY, qty, current_price, "買い", split_ratio)
+            if sent is None:
+                continue  # 断り: 保有の上限の枠を使わず、後ろの候補を送る
+            order_type, order_price, order_reason = sent
             logger.info(
                 f"[exec] 買い発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                 f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
@@ -401,37 +360,10 @@ def run_order_steps(
                         note_zero_qty_exit(stats, symbol, "short_cover", pos, is_short=True)
                     continue
                 current_price = float(row.get("current_price") or 0.0)
-                order_type, order_price, order_reason, order_session = _choose_order_params(
-                    market=str(row["market"]),
-                    symbol=symbol,
-                    side=OrderSide.SHORT_COVER,
-                    current_price=current_price,
-                    market_data=market_data,
-                )
-                result = broker.send_order(
-                    symbol,
-                    OrderSide.SHORT_COVER,
-                    qty,
-                    price=order_price,
-                    order_type=order_type,
-                )
-                record(
-                    market=str(row["market"]),
-                    predicted_at=str(row["predicted_at"]),
-                    symbol=symbol,
-                    side=OrderSide.SHORT_COVER,
-                    qty=qty,
-                    signal_price=current_price,
-                    order_price=order_price,
-                    order_type=order_type,
-                    order_result=result,
-                    broker=broker,
-                    mode=mode,
-                    order_session=order_session,
-                    trade_diff_sink=trade_diff_sink,
-                )
-                if note_if_rejected(stats, symbol, "SHORT_COVER", result):
+                sent = send(row, symbol, OrderSide.SHORT_COVER, qty, current_price, "SHORT_COVER")
+                if sent is None:
                     continue
+                order_type, order_price, order_reason = sent
                 logger.info(
                     f"[exec] SHORT_COVER発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                     f"(統合スコア={row['multi_horizon_score']:.3%})"
@@ -499,39 +431,12 @@ def run_order_steps(
                 )
                 if qty <= 0:
                     continue
-                order_type, order_price, order_reason, order_session = _choose_order_params(
-                    market=str(row["market"]),
-                    symbol=symbol,
-                    side=OrderSide.SHORT,
-                    current_price=current_price,
-                    market_data=market_data,
+                sent = send(
+                    row, symbol, OrderSide.SHORT, qty, current_price, "ショート", short_split_ratio
                 )
-                result = broker.send_order(
-                    symbol,
-                    OrderSide.SHORT,
-                    qty,
-                    price=order_price,
-                    order_type=order_type,
-                )
-                record(
-                    market=str(row["market"]),
-                    predicted_at=str(row["predicted_at"]),
-                    symbol=symbol,
-                    side=OrderSide.SHORT,
-                    qty=qty,
-                    signal_price=current_price,
-                    order_price=order_price,
-                    order_type=order_type,
-                    order_result=result,
-                    broker=broker,
-                    mode=mode,
-                    order_session=order_session,
-                    split_ratio=short_split_ratio,
-                    horizon=_determine_entry_horizon(row),
-                    trade_diff_sink=trade_diff_sink,
-                )
-                if note_if_rejected(stats, symbol, "ショート", result):
+                if sent is None:
                     continue
+                order_type, order_price, order_reason = sent
                 logger.info(
                     f"[exec] ショート発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
                     f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
@@ -553,3 +458,55 @@ def run_order_steps(
         _sync_live_execution_diffs(broker, trade_diff_sink)
     save_order_run_summary(order_run_sink, stats, market=market, mode=mode)  # R-214
     return finish_order_run(stats, market=market, mode=mode, entry_error=entry_error)
+
+
+def _send_recorded(
+    broker: BrokerBase,
+    record: Callable[..., None],
+    stats: OrderExecutionStats,
+    row: pd.Series,
+    symbol: str,
+    side: OrderSide,
+    qty: int,
+    signal_price: float,
+    label: str,
+    split_ratio: float | None = None,
+    *,
+    mode: str,
+    market_data: MarketDataPort | None,
+    trade_diff_sink: TradeDiffSink,
+) -> tuple[OrderType, float, str] | None:
+    """値段を決めて送り、付帯を記録する。断りなら数えて None、通れば (種類, 値段, 理由) を返す。
+
+    split_ratio を渡す新規（買い・ショート）だけ、record に split_ratio と horizon を渡す。
+    ログ・note_order・回転・保有の数は呼び手が持つ（#3000）。
+    """
+    order_type, order_price, order_reason, order_session = _choose_order_params(
+        market=str(row["market"]),
+        symbol=symbol,
+        side=side,
+        current_price=signal_price,
+        market_data=market_data,
+    )
+    result = broker.send_order(symbol, side, qty, price=order_price, order_type=order_type)
+    kwargs: dict[str, Any] = {
+        "market": str(row["market"]),
+        "predicted_at": str(row["predicted_at"]),
+        "symbol": symbol,
+        "side": side,
+        "qty": qty,
+        "signal_price": signal_price,
+        "order_price": order_price,
+        "order_type": order_type,
+        "order_result": result,
+        "broker": broker,
+        "mode": mode,
+        "order_session": order_session,
+    }
+    if split_ratio is not None:
+        kwargs["split_ratio"] = split_ratio
+        kwargs["horizon"] = _determine_entry_horizon(row)
+    record(**kwargs, trade_diff_sink=trade_diff_sink)
+    if note_if_rejected(stats, symbol, label, result):
+        return None
+    return order_type, order_price, order_reason
