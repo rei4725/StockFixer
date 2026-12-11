@@ -16,10 +16,10 @@ from src.reporting.monthly_report_trend import parse_monthly_market_rows, parse_
 _SECTION = "## ホライズン決済"
 _SHADOW_SECTION = "## 影の比べの週"
 _HEADER = (
-    "| 記録の回数 | 記録の日数 | 対象の延べ数 | exited | zero_qty | pending | failed "
-    "| failed が1以上の日数 |"
+    "| 記録の回数 | 記録の日数 | 対象の延べ数 | exited | no_position | zero_qty | pending "
+    "| failed | failed が1以上の日数 |"
 )
-_SEPARATOR = "|---|---|---|---|---|---|---|---|"
+_SEPARATOR = "|---|---|---|---|---|---|---|---|---|"
 _NO_DATA = "ホライズン決済の記録データなし"
 _DIFF_SUMMARY = {
     "tracked_count": 0,
@@ -98,13 +98,14 @@ def test_lines_count_within_month(tmp_path):
 
     lines = horizon_exit_lines(str(record_dir), "2026-11")
 
-    # 回数 4、日数 3、対象 3+1+3+1=8、exited 2、zero_qty 1、pending 1、failed 3、failed の日 2
+    # 回数 4、日数 3、対象 3+1+3+1=8、exited 2、no_position 1、zero_qty 1、pending 1、
+    # failed 3、failed の日 2
     assert lines == [
         _SECTION,
         "",
         _HEADER,
         _SEPARATOR,
-        "| 4 | 3 | 8 | 2 | 1 | 1 | 3 | 2 |",
+        "| 4 | 3 | 8 | 2 | 1 | 1 | 1 | 3 | 2 |",
         "",
     ]
 
@@ -115,7 +116,32 @@ def test_lines_all_null_counts_as_zero(tmp_path):
 
     lines = horizon_exit_lines(str(record_dir), "2026-11")
 
-    assert lines[4] == "| 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |"
+    assert lines[4] == "| 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 | 0 |"
+
+
+def test_lines_no_position_only_month_sums_to_targets(tmp_path):
+    # #3048: 期限の過ぎた BUY の行が残るが保有が無い9銘柄。no_position の列が 9 で、
+    # 対象の延べ数と5列（exited・no_position・zero_qty・pending・failed）の和が合う
+    record_dir = tmp_path / "horizon_exit"
+    symbols = ["285A", "4272", "5711", "7186", "7453", "7735", "8354", "8766", "9104"]
+    _write(
+        record_dir,
+        "2026-12-07_085000_000000",
+        symbols,
+        [],
+        exited=0,
+        no_position=9,
+        zero_qty=0,
+        pending=0,
+        failed=0,
+    )
+
+    lines = horizon_exit_lines(str(record_dir), "2026-12")
+
+    assert lines[2] == _HEADER
+    cells = [int(cell) for cell in lines[4].strip("|").split("|")]
+    assert cells == [1, 1, 9, 0, 9, 0, 0, 0, 0]
+    assert cells[2] == sum(cells[3:8])
 
 
 def test_lines_no_data_when_no_records(tmp_path):
@@ -164,7 +190,7 @@ def test_report_appends_section_after_shadow_weeks(tmp_path):
         len(lines),
     )
     section = [line for line in lines[start:end] if line.strip()]
-    assert section[-1] == "| 4 | 3 | 8 | 2 | 1 | 1 | 3 | 2 |"
+    assert section[-1] == "| 4 | 3 | 8 | 2 | 1 | 1 | 1 | 3 | 2 |"
 
 
 def test_report_trend_ignores_new_section(tmp_path):

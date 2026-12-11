@@ -10,6 +10,8 @@ DB に無い銘柄だけ、窓の頭の5年前から DB の最古の足の前日
 取得の関数は一時の失敗でも例外を出さず空の足を返すことがあるため、取れた足が空（または None）の
 ときも同じく失敗の控えに回し、空だった日の数を data/raw_history_backfill_empty.json に数える。
 別の日に EMPTY_FETCH_LIMIT 回空だったら、本当に古い足が無いとみて「0本」で済みにする（#2692）。
+四本値の欠けた行は控えを書く前に落とし、控えの本数は落とした後の本数にする。全部の行が
+欠けたときは空の取得と同じく数え、済みにせず翌日以後に取り直す（#3054）。
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from typing import Callable, Optional
 
 import pandas as pd
 
+from src.market_data.bar_close import drop_nan_ohlc_bars
 from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_data_dir
 from src.utils.logger import get_logger
@@ -37,6 +40,9 @@ EMPTY_FETCH_LIMIT = 3
 _LEDGER_NAME = "raw_history_backfill.json"
 _FAILED_NAME = "raw_history_backfill_failed.json"
 _EMPTY_NAME = "raw_history_backfill_empty.json"
+# 埋め戻しの古い足は差分の道で取り直されない。一部の欠けは済みの控えのまま取り直さず、
+# 全部の行が欠けたときだけ済みにせず翌日以後に取り直す（#3054）
+_NAN_RETRY_NOTE = "埋め戻しの古い足。一部の欠けは取り直さず、全部欠けたら翌日以後に取り直す"
 _lock = threading.Lock()
 
 
@@ -198,6 +204,18 @@ def backfill_old_bars(
     if bars is not None and not bars.empty and isinstance(bars.index, pd.DatetimeIndex):
         days = bars.index.tz_localize(None) if bars.index.tz is not None else bars.index
         bars = bars[days.normalize() < oldest.normalize()]
+        # 四本値の欠けた行は控えを書く前に落とし、控えの本数を落とした後の本数にする（#3054）
+        had_bars = not bars.empty
+        bars = drop_nan_ohlc_bars(bars, market, symbol, retry_note=_NAN_RETRY_NOTE)
+        if had_bars and (bars is None or bars.empty):
+            # 全部の行が欠けたときは取れなかったのと同じく済みにせず、翌日以後に取り直す
+            count = _count_empty(key, today)
+            if count < EMPTY_FETCH_LIMIT:
+                logger.warning(
+                    "窓より前の足が全部四本値の欠けた行"
+                    f"（翌日以後に取り直す {count}/{EMPTY_FETCH_LIMIT}）: {key}"
+                )
+                return None
     else:
         bars = None
     got = 0 if bars is None else len(bars)
