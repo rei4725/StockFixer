@@ -55,18 +55,25 @@ def drop_unclosed_bars(df: pd.DataFrame | None, market: str) -> pd.DataFrame | N
     return df[~unclosed]
 
 
-def drop_nan_ohlc_bars(df: pd.DataFrame | None, market: str, symbol: str) -> pd.DataFrame | None:
+def drop_nan_ohlc_bars(
+    df: pd.DataFrame | None,
+    market: str,
+    symbol: str,
+    retry_note: str = "次の回の差分で取り直す",
+) -> pd.DataFrame | None:
     """
     四本値（Open・High・Low・Close）のどれかが欠けた足を落とし、落とした日を WARNING に出す（#3030）。
 
     yfinance は出来高だけある行を返すことがある。そのまま足すと特徴量では前の日の値で
-    埋めた作り物の足になり、market_data_raw の保存は四本値の列が無くて落ちる。落とした日は
-    DB の最新の日付にならないため、次の回の重ねて取る差分で取り直される。
+    埋めた作り物の足になり、market_data_raw の保存は四本値の列が無くて落ちる。差分の道で
+    落とした日は DB の最新の日付にならないため、次の回の重ねて取る差分で取り直される。
+    埋め戻しの道は取り直し方が違うので、WARNING の言い方を retry_note で渡す（#3054）。
 
     Args:
         df: 取得した OHLCV（日付の index）
         market: マーケット識別子 (例: "us", "jp")
         symbol: 銘柄シンボル
+        retry_note: 落とした日をどう取り直すかの WARNING の文
 
     Returns:
         四本値のそろった足だけの DataFrame。df が None か空、四本値の列が無ければそのまま返す。
@@ -82,6 +89,6 @@ def drop_nan_ohlc_bars(df: pd.DataFrame | None, market: str, symbol: str) -> pd.
     days = sorted({pd.Timestamp(ts).strftime("%Y-%m-%d") for ts in df.index[missing]})
     logger.warning(
         f"四本値の欠けた足を落とす: {market}/{symbol} {int(missing.sum())}行 "
-        f"（{', '.join(days)}。次の回の差分で取り直す）"
+        f"（{', '.join(days)}。{retry_note}）"
     )
     return df[~missing]

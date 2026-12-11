@@ -70,10 +70,19 @@ class YFinanceMarketDataAdapter(MarketDataPort):
         return splits
 
     def get_ohlcv_with_indicators(self, ticker: str, lookback_days: int) -> pd.DataFrame | None:
-        """OHLCV を取得しテクニカル指標を付与して返す。データなし時は None。"""
+        """OHLCV を取得しテクニカル指標を付与して返す。データなし時は None。
+
+        最後の足より前の、四本値の欠けた足は指標の前に落とす（#3055）。前の日の欠けで
+        ルールのシグナルが黙って HOLD になるのを防ぐ。最後の足は欠けていても残し、
+        呼び手がその日を「終値の欠け」として出さないようにする（前の日の足で代えない）。
+        """
+        from src.market_data.bar_close import drop_nan_ohlc_bars
         from src.market_data.technical import add_technical_indicators
 
         df = yf_client.download(ticker, period=f"{lookback_days}d")
         if df is None or df.empty:
             return None
+        earlier = drop_nan_ohlc_bars(df.iloc[:-1], "rule_signal", ticker)
+        if earlier is not None and len(earlier) < len(df) - 1:
+            df = pd.concat([earlier, df.iloc[-1:]])
         return add_technical_indicators(df)

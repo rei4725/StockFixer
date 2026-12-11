@@ -213,6 +213,64 @@ def test_broken_ledger_json_is_read_as_empty_and_fetches():
     assert "us/AAPL" in hb._load_ledger()
 
 
+def _with_nan_rows(bars: pd.DataFrame, rows: list) -> pd.DataFrame:
+    out = bars.copy()
+    for i, col in rows:
+        out.loc[out.index[i], col] = float("nan")
+    return out
+
+
+def test_nan_ohlc_rows_are_dropped_before_ledger_counts_bars():
+    # 四本値の欠けた行は控えを書く前に落とし、控えの本数は落とした後の本数にする（#3054）
+    db_before = _bars("2021-03-22", "2021-11-30")
+    fetched = _with_nan_rows(_bars("2016-12-01", "2021-03-19"), [(3, "Close"), (10, "Open")])
+    fetch = MagicMock(return_value=fetched)
+    with patch("src.market_data.bar_close.logger") as bar_logger:
+        out = _run_on("2026-12-06", db_before, fetch)
+    assert out is not None
+    assert len(out) == len(fetched) - 2
+    assert not out[["Open", "High", "Low", "Close"]].isna().any().any()
+    assert hb._load_ledger()["us/AAPL"].endswith(f" {len(fetched) - 2}本")
+    # WARNING は埋め戻しの道に合う言い方にする（差分の道では取り直されない）
+    message = bar_logger.warning.call_args[0][0]
+    assert "us/AAPL" in message
+    assert "差分で取り直す" not in message
+    assert "埋め戻し" in message
+
+
+def test_backfill_output_is_unchanged_by_second_nan_drop_in_pipeline():
+    # pipeline.py の側でもう一度 drop_nan_ohlc_bars を当てても結果は変わらない
+    from src.market_data.bar_close import drop_nan_ohlc_bars
+
+    db_before = _bars("2021-03-22", "2021-11-30")
+    fetched = _with_nan_rows(_bars("2016-12-01", "2021-03-19"), [(5, "Low")])
+    out = _run_on("2026-12-06", db_before, MagicMock(return_value=fetched))
+    with patch("src.market_data.bar_close.logger") as bar_logger:
+        again = drop_nan_ohlc_bars(out, "us", "AAPL")
+    pd.testing.assert_frame_equal(again, out)
+    assert bar_logger.warning.call_count == 0
+
+
+def test_all_nan_ohlc_rows_are_not_marked_done_and_retried_next_day():
+    # 全部の行が欠けたときは済みにせず、取れなかったのと同じく翌日以後に取り直す（#3054）
+    db_before = _bars("2021-03-22", "2021-11-30")
+    all_nan = _bars("2016-12-01", "2021-03-19")
+    all_nan[["Open", "High", "Low", "Close"]] = float("nan")
+    first = MagicMock(return_value=all_nan)
+    assert _run_on("2026-12-06", db_before, first) is None
+    assert first.call_count == 1
+    assert "us/AAPL" not in hb._load_ledger()
+    assert hb._load_failed()["us/AAPL"] == "2026-12-06"
+
+    # 翌日はもう一度取りに行き、そろった足が取れたら済みにする
+    next_day = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = _run_on("2026-12-07", db_before, next_day)
+    assert next_day.call_count == 1
+    assert out is not None and not out.empty
+    assert "us/AAPL" in hb._load_ledger()
+    assert "us/AAPL" not in hb._load_empty()
+
+
 def test_non_dict_ledger_is_read_as_empty_and_fetches():
     with open(hb._ledger_path(), "w", encoding="utf-8") as file:
         file.write('["us/AAPL"]')
