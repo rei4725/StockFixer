@@ -159,23 +159,31 @@ def _load_weekly_hit_rates_by_market(n_weeks: int, horizon: int) -> pd.DataFrame
     return _load_weekly_hit_rates_direct(n_weeks, horizon, by_market=True)
 
 
-def _compare_weeks(weekly: pd.DataFrame, weeks: int) -> Optional[tuple[str, float, float, float]]:
+def _compare_weeks(
+    weekly: pd.DataFrame, weeks: int
+) -> Optional[tuple[str, float, float, float, int, str]]:
     """当週と過去 weeks 週の平均を比べる。2週に満たなければ None。
 
+    平均に実際に入った週の数と最も古い週も返す。表が weeks + 1 行より短いと
+    weeks より少なく、保存の欠けた週を飛ばすと暦の上で weeks 週より前に広がる（#3031）。
+
     Returns:
-        (current_week, current_hit_rate, avg_hit_rate, drop_ratio)
+        (current_week, current_hit_rate, avg_hit_rate, drop_ratio,
+         avg_weeks_used, avg_oldest_week)
     """
     if weekly.empty or len(weekly) < 2:
         return None
     weekly = weekly.sort_values("week_start", ascending=False).reset_index(drop=True)
     current_week = str(weekly.iloc[0]["week_start"])
     current_hit_rate = float(weekly.iloc[0]["hit_rate"])
-    avg_hit_rate = float(weekly.iloc[1 : weeks + 1]["hit_rate"].mean())
+    past = weekly.iloc[1 : weeks + 1]
+    avg_hit_rate = float(past["hit_rate"].mean())
     if avg_hit_rate > 0:
         drop_ratio = (avg_hit_rate - current_hit_rate) / avg_hit_rate
     else:
         drop_ratio = 0.0
-    return current_week, current_hit_rate, avg_hit_rate, drop_ratio
+    avg_oldest_week = str(past.iloc[-1]["week_start"])
+    return current_week, current_hit_rate, avg_hit_rate, drop_ratio, len(past), avg_oldest_week
 
 
 def _market_drifts(
@@ -194,7 +202,7 @@ def _market_drifts(
         if compared is None:
             results.append(MarketDriftResult(market=market))
             continue
-        current_week, current_hit_rate, avg_hit_rate, drop_ratio = compared
+        current_week, current_hit_rate, avg_hit_rate, drop_ratio, used, oldest = compared
         results.append(
             MarketDriftResult(
                 market=market,
@@ -203,6 +211,8 @@ def _market_drifts(
                 avg_hit_rate=avg_hit_rate,
                 drop_ratio=drop_ratio,
                 is_drifted=drop_ratio >= threshold,
+                avg_weeks_used=used,
+                avg_oldest_week=oldest,
             )
         )
         logger.info(
@@ -259,7 +269,7 @@ def check_weekly_hit_rate_drift(
             alert_threshold=threshold,
         )
 
-    current_week, current_hit_rate, avg_hit_rate, drop_ratio = compared
+    current_week, current_hit_rate, avg_hit_rate, drop_ratio, used, oldest = compared
 
     is_drifted = drop_ratio >= threshold
 
@@ -288,6 +298,8 @@ def check_weekly_hit_rate_drift(
             weeks,
             threshold,
         ),
+        avg_weeks_used=used,
+        avg_oldest_week=oldest,
     )
 
 
