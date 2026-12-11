@@ -6,6 +6,8 @@
 reporting/horizon_exit_trend.py の load_horizon_exit_trend で、値は変えない。
 欠け（null）はどの数にも数えない。monthly_report_trend.py は知らない節を読み飛ばすので、
 月報の読み返しの値は変わらない。
+no_position は、期限の過ぎた BUY の行が残るが保有が無い（多くは先に閉じた）銘柄の数（#3048）。
+対象の延べ数は exited・no_position・zero_qty・pending・failed の和と合う。
 """
 
 from __future__ import annotations
@@ -17,11 +19,11 @@ from src.reporting.horizon_exit_trend import load_horizon_exit_trend
 HORIZON_EXIT_SECTION = "## ホライズン決済"
 _NO_DATA = "ホライズン決済の記録データなし"
 _HEADER = (
-    "| 記録の回数 | 記録の日数 | 対象の延べ数 | exited | zero_qty | pending | failed "
-    "| failed が1以上の日数 |"
+    "| 記録の回数 | 記録の日数 | 対象の延べ数 | exited | no_position | zero_qty | pending "
+    "| failed | failed が1以上の日数 |"
 )
-_SEPARATOR = "|---|---|---|---|---|---|---|---|"
-_SUM_COLUMNS = ["exited", "zero_qty", "pending", "failed"]
+_SEPARATOR = "|---|---|---|---|---|---|---|---|---|"
+_SUM_COLUMNS = ["exited", "no_position", "zero_qty", "pending", "failed"]
 
 
 def _total(df: pd.DataFrame, column: str) -> int:
