@@ -16,6 +16,9 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# 1つでも欠けた足は落とす四本値の列（yfinance の列名）
+_PRICE_COLUMNS = ("Open", "High", "Low", "Close")
+
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
@@ -50,3 +53,35 @@ def drop_unclosed_bars(df: pd.DataFrame | None, market: str) -> pd.DataFrame | N
             f"（現地 {local_now.strftime('%H:%M')} < 引け {close_time.strftime('%H:%M')}）"
         )
     return df[~unclosed]
+
+
+def drop_nan_ohlc_bars(df: pd.DataFrame | None, market: str, symbol: str) -> pd.DataFrame | None:
+    """
+    四本値（Open・High・Low・Close）のどれかが欠けた足を落とし、落とした日を WARNING に出す（#3030）。
+
+    yfinance は出来高だけある行を返すことがある。そのまま足すと特徴量では前の日の値で
+    埋めた作り物の足になり、market_data_raw の保存は四本値の列が無くて落ちる。落とした日は
+    DB の最新の日付にならないため、次の回の重ねて取る差分で取り直される。
+
+    Args:
+        df: 取得した OHLCV（日付の index）
+        market: マーケット識別子 (例: "us", "jp")
+        symbol: 銘柄シンボル
+
+    Returns:
+        四本値のそろった足だけの DataFrame。df が None か空、四本値の列が無ければそのまま返す。
+    """
+    if df is None or df.empty:
+        return df
+    price_cols = [c for c in _PRICE_COLUMNS if c in df.columns]
+    if not price_cols:
+        return df
+    missing = df[price_cols].isna().any(axis=1)
+    if not missing.any():
+        return df
+    days = sorted({pd.Timestamp(ts).strftime("%Y-%m-%d") for ts in df.index[missing]})
+    logger.warning(
+        f"四本値の欠けた足を落とす: {market}/{symbol} {int(missing.sum())}行 "
+        f"（{', '.join(days)}。次の回の差分で取り直す）"
+    )
+    return df[~missing]
