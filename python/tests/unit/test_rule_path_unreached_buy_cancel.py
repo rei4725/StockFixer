@@ -15,9 +15,10 @@ import pytest
 from tests.unit.test_order_execution_pipeline import _make_broker
 
 from src.infrastructure.in_memory import InMemoryTradeDiffSink
-from src.trading.brokers.base import OrderSide, OrderType
+from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper.paper_broker import PaperBroker
 from src.trading.execution.selection import _drop_unreached_held_buys
+from src.trading.rule_execution import execute_rule_paper_trades
 from src.utils.db._connection import _db_connection
 
 _NOW = datetime(2026, 12, 10, 16, 30, tzinfo=ZoneInfo("Asia/Tokyo"))
@@ -177,3 +178,120 @@ def test_non_paper_broker_is_kept():
     assert _drop(broker, {"7200"}) == {"7200"}
     broker.cancel_order.assert_not_called()
     assert _status("lim-7200") == "pending"
+
+
+# --- 16:30 の道（execute_rule_paper_trades）を通す -------------------------------
+
+
+def _long(symbol: str) -> dict:
+    return {"symbol": symbol, "qty": 100, "avg_price": 1000.0, "current_price": 1000.0}
+
+
+def _rule_broker(positions: list[dict], hist: pd.DataFrame) -> MagicMock:
+    """紙の broker。約定待ちの読み込み・取り消し・引けた足の判定は本物の PaperBroker を使う。"""
+    market_data = MagicMock()
+    market_data.get_ohlcv.return_value = hist
+    paper = PaperBroker(market_data, InMemoryTradeDiffSink())
+    broker = MagicMock(spec=BrokerBase)
+    broker.broker_name = "paper"
+    broker.get_positions.return_value = positions
+    broker.get_short_positions.return_value = []
+    broker.send_order.return_value = {"order_id": "ord-3049", "status": "pending"}
+    broker.get_pending_buy_symbols = MagicMock(side_effect=paper.get_pending_buy_symbols)
+    broker.cancel_order = MagicMock(side_effect=paper.cancel_order)
+    broker.held_limit_reached = paper.held_limit_reached
+    return broker
+
+
+def _run_rule(
+    broker: MagicMock, signals: list[dict], *, max_sector: int = 10, sectors: dict | None = None
+) -> dict:
+    risk = MagicMock()
+    risk.evaluate_trading_gate.return_value = MagicMock(is_allowed=True, reason=None)
+    risk.calc_position_size.return_value = 100
+    corr = MagicMock(return_value=MagicMock(is_allowed=True, reason=None))
+    sector_map = sectors or {}
+    with (
+        patch("src.trading.rule_execution.RiskManager", return_value=risk),
+        patch("src.trading.rule_execution.evaluate_correlation_gate", corr),
+        patch(
+            "src.trading.rule_execution.get_symbol_sector",
+            side_effect=lambda market, s: sector_map.get(s, f"sec-{s}"),
+        ),
+        patch("src.trading.rule_execution.MAX_POSITIONS", 10),
+        patch("src.trading.rule_execution.MAX_SECTOR_POSITIONS", max_sector),
+        patch("src.trading.rule_execution.MAX_ORDERS_PER_RUN", 10),
+        patch(
+            "src.trading.rule_execution.get_ticker",
+            side_effect=lambda market, symbol: f"{symbol}.T",
+        ),
+    ):
+        return execute_rule_paper_trades(
+            signals, "jp", trade_diff_sink=InMemoryTradeDiffSink(), broker=broker
+        )
+
+
+def _bought(broker: MagicMock) -> list[str]:
+    return [
+        c.kwargs["symbol"]
+        for c in broker.send_order.call_args_list
+        if c.kwargs["side"] == OrderSide.BUY
+    ]
+
+
+_NINE_HELD = [_long(str(1000 + i)) for i in range(9)]
+
+
+def test_rule_path_unreached_buy_is_not_counted_in_position_cap():
+    """保有9件＋今朝の届かなかった指値1件なら、取り消して position_count を9にし、新しく買う"""
+    _insert("lim-7200", "7200")
+    broker = _rule_broker(_NINE_HELD, _NOT_REACHED)
+
+    result = _run_rule(broker, [{"symbol": "7300", "signal": 1, "price": 1000.0}])
+
+    assert _status("lim-7200") == "cancelled"
+    assert _bought(broker) == ["7300.T"]
+    assert result["buy_orders"] == 1
+
+
+def test_rule_path_unreached_buy_is_not_counted_in_sector_cap():
+    """取り消した銘柄の業種は数えず、同じ業種の候補を買う"""
+    _insert("lim-7200", "7200")
+    broker = _rule_broker([], _NOT_REACHED)
+    sectors = {"7200": "Auto", "7300": "Auto"}
+
+    result = _run_rule(
+        broker, [{"symbol": "7300", "signal": 1, "price": 1000.0}], max_sector=1, sectors=sectors
+    )
+
+    assert _bought(broker) == ["7300.T"]
+    assert result["buy_orders"] == 1
+
+
+def test_rule_path_unreached_buy_symbol_returns_to_candidates():
+    """取り消した銘柄にルールの買いシグナルがあれば、買いを出す"""
+    _insert("lim-7200", "7200")
+    broker = _rule_broker(_NINE_HELD, _NOT_REACHED)
+
+    result = _run_rule(broker, [{"symbol": "7200", "signal": 1, "price": 1000.0}])
+
+    assert _status("lim-7200") == "cancelled"
+    assert _bought(broker) == ["7200.T"]
+    assert result["buy_orders"] == 1
+
+
+def test_rule_path_reached_buy_is_still_counted():
+    """届いた銘柄は約定待ちと数え、保有の上限と同じ銘柄の買い直しを止める"""
+    _insert("lim-7200", "7200")
+    broker = _rule_broker(_NINE_HELD, _REACHED)
+    signals = [
+        {"symbol": "7200", "signal": 1, "price": 1000.0},
+        {"symbol": "7300", "signal": 1, "price": 1000.0},
+    ]
+
+    result = _run_rule(broker, signals)
+
+    assert _status("lim-7200") == "pending"
+    broker.cancel_order.assert_not_called()
+    assert _bought(broker) == []
+    assert result["buy_orders"] == 0
