@@ -8,6 +8,7 @@ import pandas as pd
 from config.settings import DEFAULT_STOP_LOSS_PCT
 from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
+from src.trading.brokers.paper.held_limit import HeldLimitBarNotClosedError
 from src.trading.position_valuation import (
     coverable_short_qty,
     is_failed_short_row,
@@ -19,6 +20,7 @@ from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 from src.utils.optimal_params_loader import OptimalParamsUnreadableError
 
+from .held_bar_due import held_bar_should_be_closed
 from .pending import PendingExits, _load_pending_exits, note_pending_skips
 from .recording import _record_order, _recorder
 from .rejection import _is_rejected
@@ -79,6 +81,10 @@ def _held_limit_may_fill(
     order = pending.limit_sell_order(order_id)
     if order is None or not _created_before_today(order.created_at):
         return False
+    # 有効な日の引けた足があるはずの注文は、足の欠けを届かないと読まない（#3029）
+    require_closed_bar = held_bar_should_be_closed(
+        order.predicted_at, order.created_at, now_jst().date()
+    )
     try:
         reached = bool(
             getattr(broker, "held_limit_reached")(
@@ -88,8 +94,18 @@ def _held_limit_may_fill(
                 order.market,
                 order.predicted_at,
                 order.created_at,
+                require_closed_bar=require_closed_bar,
             )
         )
+    except HeldLimitBarNotClosedError:
+        logger.warning(
+            "[exec] %s: 約定待ちの指値の SELL（%s）の有効な日の引けた足が足に無い。"
+            "判定できないので取り消さず%sを飛ばす",
+            symbol,
+            order_id,
+            label,
+        )
+        return True
     except Exception:
         logger.error(
             "[exec] %s: 約定待ちの指値の SELL（%s）が引けた足で届いたかを読めない。%sを飛ばす",

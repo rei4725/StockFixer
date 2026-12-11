@@ -203,14 +203,25 @@ class PaperBroker(BrokerBase):
         market: str | None,
         predicted_at: Any,
         created_at: Any,
+        *,
+        require_closed_bar: bool = False,
     ) -> bool:
         """据え置いた指値が、注文が有効だった日の引けた足で届いたか（#2992）
 
         settle_pending_orders と同じ足（"2d"）と判定を使う。足を読めないときは投げる。
+        require_closed_bar のときは、引けた足が足に無いと投げる（#3029）。
         """
         hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", "2d")
         return closed_bar_reaches_limit(
-            hist, market, side, limit_price, predicted_at, created_at, _today_jst(), _now_jst()
+            hist,
+            market,
+            side,
+            limit_price,
+            predicted_at,
+            created_at,
+            _today_jst(),
+            _now_jst(),
+            require_closed_bar=require_closed_bar,
         )
 
     def settle_pending_orders(self) -> list[dict[str, Any]]:
