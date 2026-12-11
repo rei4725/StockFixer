@@ -695,8 +695,17 @@ class TestSaveFeaturesDb(_TmpDbTestCase):
 class TestSaveStockDataWithFeatures(_TmpDbTestCase):
     """save_stock_data_with_features 関数のテスト"""
 
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
+    @patch("src.market_data.pipeline.fetch_cross_asset_features", side_effect=cross_asset_frame)
     @patch("src.market_data.pipeline.get_stock_data")
-    def test_saves_features_and_y_column_to_db(self, mock_get_data):
+    def test_saves_features_and_y_column_to_db(
+        self, mock_get_data, _mock_cross, _mock_macro, _mock_sentiment, _mock_pageview
+    ):
         """株価データからDB保存まで正常に完了し、y列が存在することを確認"""
         mock_get_data.return_value = self._make_ohlcv(60)
 
@@ -741,8 +750,17 @@ class TestSaveStockDataWithFeatures(_TmpDbTestCase):
         result = load_stock_features("us", "NONE")
         self.assertTrue(result is None or result.empty)
 
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
+    @patch("src.market_data.pipeline.fetch_cross_asset_features", side_effect=cross_asset_frame)
     @patch("src.market_data.pipeline.get_stock_data")
-    def test_us_market_encoded_is_zero(self, mock_get_data):
+    def test_us_market_encoded_is_zero(
+        self, mock_get_data, _mock_cross, _mock_macro, _mock_sentiment, _mock_pageview
+    ):
         """US市場のmarket_encoded列が全行0であることを確認"""
         mock_get_data.return_value = self._make_ohlcv(60)
 
@@ -758,8 +776,17 @@ class TestSaveStockDataWithFeatures(_TmpDbTestCase):
         self.assertIn("market_encoded", result.columns)
         self.assertTrue((result["market_encoded"] == 0).all())
 
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
+    @patch("src.market_data.pipeline.fetch_cross_asset_features", side_effect=cross_asset_frame)
     @patch("src.market_data.pipeline.get_stock_data")
-    def test_jp_market_encoded_is_one(self, mock_get_data):
+    def test_jp_market_encoded_is_one(
+        self, mock_get_data, _mock_cross, _mock_macro, _mock_sentiment, _mock_pageview
+    ):
         """JP市場のmarket_encoded列が全行1であることを確認"""
         mock_get_data.return_value = self._make_ohlcv(60)
 
@@ -775,8 +802,17 @@ class TestSaveStockDataWithFeatures(_TmpDbTestCase):
         self.assertIn("market_encoded", result.columns)
         self.assertTrue((result["market_encoded"] == 1).all())
 
+    @patch("src.market_data.pipeline.fetch_pageview_features", return_value=None)
+    @patch("src.market_data.pipeline.fetch_news_sentiment_with_llm", return_value=None)
+    @patch(
+        "src.market_data.pipeline.fetch_additional_macro_features",
+        side_effect=additional_macro_frame,
+    )
+    @patch("src.market_data.pipeline.fetch_cross_asset_features", side_effect=cross_asset_frame)
     @patch("src.market_data.pipeline.get_stock_data")
-    def test_rerun_overwrites_without_duplicating_rows(self, mock_get_data):
+    def test_rerun_overwrites_without_duplicating_rows(
+        self, mock_get_data, _mock_cross, _mock_macro, _mock_sentiment, _mock_pageview
+    ):
         """同じ銘柄で再実行すると行数が変わらない（追記なし）ことを確認"""
         mock_get_data.return_value = self._make_ohlcv(60)
 
