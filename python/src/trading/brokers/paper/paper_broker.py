@@ -24,9 +24,8 @@ from src.trading.brokers.paper import split_adjust as sa
 from src.trading.brokers.paper.bar_timing import bar_close_utc as _bar_close_utc
 from src.trading.brokers.paper.bar_timing import bar_closed as _bar_closed
 from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
+from src.trading.brokers.paper.bar_timing import choose_settle_bar as _choose_settle_bar
 from src.trading.brokers.paper.bar_timing import created_after_bar_close as _created_after_bar_close
-from src.trading.brokers.paper.bar_timing import held_limit_bar_position as _held_limit_bar_position
-from src.trading.brokers.paper.bar_timing import parse_predicted_date as _parse_predicted_date
 from src.trading.brokers.paper.fill import (
     apply_fill,
     claim_pending,
@@ -267,51 +266,20 @@ class PaperBroker(BrokerBase):
                     note(so.PRICE_UNAVAILABLE, "株価取得失敗")
                     continue
 
-                # 9:05 時点で当日の行がまだ無いと、最後の行はシグナルを作った日以前の行になる。
-                # その行で約定させると前営業日の値段で約定してしまうため、pending のまま
-                # 据え置いて次回リトライさせる（当日の値を見ていないので指値の失効も判断しない）。
-                signal_date = _parse_predicted_date(predicted_at)
-                bar_date = _bar_date_jst(hist.index[-1])
-                today = _today_jst()
+                # 約定に使う足を選び、当日の行が無い・引けの後の注文なら据え置く（bar_timing）
                 is_limit = order_type_val != int(OrderType.MARKET)
-                # 場中の足で据え置いた指値は、次の回で前の日の引けた足で判定する（#2108）
-                held_pos = None
-                if is_limit and market != "us":
-                    held_pos = _held_limit_bar_position(
-                        hist, signal_date, created_at, today, _now_jst()
-                    )
-                if held_pos is not None:
-                    bar_date = _bar_date_jst(hist.index[held_pos])
-                    logger.info(
-                        f"[paper] {symbol}: 据え置いた指値を引けた足（足={bar_date}）で判定する"
-                    )
-                elif signal_date is not None and bar_date <= signal_date:
-                    logger.warning(
-                        f"[paper] {symbol}: 当日の行が未取得（最後の行={bar_date} "
-                        f"シグナル日={signal_date}）のため約定スキップ（pending 据え置き）"
-                    )
-                    note(
-                        so.HELD_NO_BAR,
-                        f"当日の行が未取得（最後の行={bar_date} シグナル日={signal_date}）",
-                    )
-                    continue
-                # predicted_at を持たない注文（SL/TP・ルール・期限の手じまい）と、何日か据え置かれた
-                # 注文も、今日（JST）の行でだけ約定させる。東証の休みの日は最後の行が前の営業日になる（#805）
-                elif bar_date < today:
-                    logger.warning(
-                        f"[paper] {symbol}: 今日の行が未取得（最後の行={bar_date} "
-                        f"今日={today}）のため約定スキップ（pending 据え置き）"
-                    )
-                    note(so.HELD_NO_BAR, f"今日の行が未取得（最後の行={bar_date} 今日={today}）")
-                    continue
-                # 引けの後に出た注文（遅れた 9:05 の約定が 16:30 のルールの発注の後に走ったときなど）を、
-                # 注文より前の始値で約定させない。翌営業日の足で約定させる。us は東証の引けで区切らない
-                elif market != "us" and _created_after_bar_close(created_at, bar_date):
-                    logger.warning(
-                        f"[paper] {symbol}: 注文が足の日の引けの後（created_at={created_at}、"
-                        f"足={bar_date}）のため約定スキップ（pending 据え置き）"
-                    )
-                    note(so.HELD_AFTER_CLOSE, f"注文が足の日の引けの後（足={bar_date}）")
+                held_pos, bar_date, hold = _choose_settle_bar(
+                    hist,
+                    symbol,
+                    market,
+                    predicted_at,
+                    created_at,
+                    is_limit,
+                    _today_jst(),
+                    _now_jst(),
+                )
+                if hold is not None:
+                    note(*hold)
                     continue
 
                 today_row = hist.iloc[-1 if held_pos is None else held_pos]

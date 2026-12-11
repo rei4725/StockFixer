@@ -96,9 +96,13 @@ class TestBuildMonthlyEquitySeries(unittest.TestCase):
 
 
 class TestRunRegimeLeverageWeeklyJob(unittest.TestCase):
+    # 外へ送らないため、知らせの関数を差し替える（#3078）
+    @patch("src.reporting.discord.notifications_regime_leverage.send_regime_leverage_report")
     @patch("src.trading.regime_leverage_strategy.service.run_regime_leverage_weekly_check")
     @patch("src.infrastructure.yfinance_market_data_adapter.YFinanceMarketDataAdapter")
-    def test_calls_service_with_adapter_and_logs_decision(self, mock_adapter_cls, mock_run):
+    def test_calls_service_with_adapter_and_logs_decision(
+        self, mock_adapter_cls, mock_run, _mock_notify
+    ):
         from src.orchestration.jobs.periodic import run_regime_leverage_weekly_job
         from src.trading.regime_leverage_strategy.types import RegimeLeverageDecision
 
@@ -146,9 +150,13 @@ class TestRunRegimeLeverageWeeklyJob(unittest.TestCase):
 
 
 class TestRunRegimeLeverageDailyMarginJob(unittest.TestCase):
+    # 外へ送らないため、知らせの関数を差し替える（#3078）
+    @patch("src.reporting.discord.notifications_regime_leverage.send_regime_leverage_report")
     @patch("src.trading.regime_leverage_strategy.service.run_regime_leverage_daily_margin_check")
     @patch("src.infrastructure.yfinance_market_data_adapter.YFinanceMarketDataAdapter")
-    def test_calls_service_and_logs_when_decision_present(self, mock_adapter_cls, mock_run):
+    def test_calls_service_and_logs_when_decision_present(
+        self, mock_adapter_cls, mock_run, _mock_notify
+    ):
         from src.orchestration.jobs.periodic import run_regime_leverage_daily_margin_job
         from src.trading.regime_leverage_strategy.types import RegimeLeverageDecision
 
