@@ -10,14 +10,13 @@ from typing import Optional
 
 import pandas as pd
 
+from src.domain.market_codes import MARKET_CODES
 from src.prediction.unified_ensemble import resolve_expected_features
 from src.prediction.unified_model_pipeline import load_unified_model
 from src.utils.data_path_utils import normalize_col
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-_MARKET_CODES = {"us": 0, "jp": 1}
 
 
 def is_unified_model_name(model_name: str) -> bool:
@@ -98,7 +97,7 @@ def _build_matrix(
     X = miss_rows.copy()
     X.columns = [normalize_col(str(c)) for c in X.columns]
     X = X.loc[:, ~X.columns.duplicated()]
-    X["market_encoded"] = _MARKET_CODES.get(market, -1)
+    X["market_encoded"] = MARKET_CODES.get(market, -1)
     present = [c for c in expected if c in X.columns and c != "market_encoded"]
     if not present:
         logger.warning("外れの日の行に統合モデルの特徴量が1つも無い")

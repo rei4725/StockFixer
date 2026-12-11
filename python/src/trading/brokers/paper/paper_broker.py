@@ -208,7 +208,7 @@ class PaperBroker(BrokerBase):
         """据え置いた指値が、注文が有効だった日の引けた足で届いたか（#2992）
 
         settle_pending_orders と同じ足（"2d"）と判定を使う。足を読めないときは投げる。
-        require_closed_bar のときは、引けた足がまだ無い注文にも投げる（#3008）。
+        require_closed_bar のときは、引けた足がまだ無い注文にも投げる（#3008、#3029）。
         """
         hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", "2d")
         return closed_bar_reaches_limit(
