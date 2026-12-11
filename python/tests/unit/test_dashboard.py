@@ -20,6 +20,7 @@ from src.reporting.dashboard import (
     _section_paper_real_diff,
     run_dashboard,
 )
+from src.reporting.drift_thresholds import DriftThresholds
 from src.reporting.types import MonthlyReportSummary
 from src.trading.brokers.paper import paper_broker
 from src.trading.brokers.paper.paper_broker import PaperBroker
@@ -76,7 +77,7 @@ class TestSectionMonthlyKpi(unittest.TestCase):
 class TestSectionDrift(unittest.TestCase):
     def test_returns_empty_when_no_data(self):
         analytics = InMemoryAnalyticsQuery(drift=pd.DataFrame())
-        rows, count = _section_drift(analytics, 20)
+        rows, count, _ = _section_drift(analytics, 20)
         self.assertEqual(rows, [])
         self.assertEqual(count, 0)
 
@@ -107,8 +108,8 @@ class TestSectionDrift(unittest.TestCase):
                 ]
             )
         )
-        rows, count = _section_drift(analytics, 20)
-        # 7203 のみ閾値超過（mean_abs_error>=0.02 かつ direction_accuracy<=0.45）
+        rows, count, _ = _section_drift(analytics, 20, thresholds=DriftThresholds())
+        # 7203 のみ閾値超過（実効の MAE の線は max(0.02, 中央値0.03×1.5)=0.045、#3028）
         self.assertEqual(count, 1)
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], "7203")
@@ -127,7 +128,7 @@ class TestSectionDrift(unittest.TestCase):
                 ]
             )
         )
-        rows, count = _section_drift(analytics, 20)
+        rows, count, _ = _section_drift(analytics, 20, thresholds=DriftThresholds())
         self.assertEqual(count, 0)
         self.assertEqual(rows, [])
 
@@ -399,7 +400,7 @@ class TestRunDashboard(unittest.TestCase):
         "src.reporting.dashboard._section_paper_real_diff",
         return_value=[["追跡件数", "0"]],
     )
-    @patch("src.reporting.dashboard._section_drift", return_value=([], 0))
+    @patch("src.reporting.dashboard._section_drift", return_value=([], 0, None))
     @patch(
         "src.reporting.dashboard._section_monthly_kpi",
         return_value=[["Net Return", "N/A"]],
