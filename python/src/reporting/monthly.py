@@ -31,6 +31,11 @@ from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_horizon_exit import horizon_exit_lines
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
 from src.reporting.monthly_order_gate import order_gate_lines
+from src.reporting.monthly_paper_roundtrips import (
+    OrdersLoader,
+    SplitLoaderFactory,
+    paper_roundtrip_lines,
+)
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
 from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
@@ -239,6 +244,8 @@ def save_monthly_report_to_file(
     analytics: AnalyticsQuery,
     baseline_fn: Optional[BaselineFn] = None,
     drift_since: Optional[datetime] = None,
+    roundtrip_orders_loader: Optional[OrdersLoader] = None,
+    roundtrip_split_loader: Optional[SplitLoaderFactory] = None,
 ) -> str:
     """
     月次KPIサマリーを Markdown ファイルとして保存する（R-203）。
@@ -252,6 +259,10 @@ def save_monthly_report_to_file(
         baseline_fn: 基準の物差し（prediction.baseline_metrics）。合成ルートが渡す（#1816）
         drift_since: production の版の境。閾値超過銘柄数をこれより後の採点だけで数える。
             合成ルートが渡す。None なら絞らない（#2576）
+        roundtrip_orders_loader: 紙の約定した買いと売りの読み手。合成ルートが渡す。
+            None なら紙の往復の節は「データなし」（#3012）
+        roundtrip_split_loader: 分割を直せなかった銘柄のリストを受け取り、分割の読み手を
+            返す作り手。合成ルートが渡す（#3012）
 
     Returns:
         保存先ファイルパス
@@ -355,6 +366,9 @@ def save_monthly_report_to_file(
             str(Path(get_results_dir()) / "accuracy" / "shadow"), summary.target_month
         ),
         *horizon_exit_lines(str(Path(get_results_dir()) / "horizon_exit"), summary.target_month),
+        *paper_roundtrip_lines(
+            summary.target_month, roundtrip_orders_loader, roundtrip_split_loader
+        ),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
