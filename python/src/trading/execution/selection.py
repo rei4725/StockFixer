@@ -2,6 +2,7 @@
 
 import os
 from collections import Counter
+from datetime import date, timedelta
 from typing import Any, Iterable
 
 import pandas as pd
@@ -12,6 +13,7 @@ from src.domain.trading_rules import ML_EXIT_PROB_THRESHOLD as _ML_EXIT_PROB_THR
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.models.exit_model import ExitModel
 from src.utils.db import db_connection
+from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 from src.utils.sector_constraints import get_symbol_sector
 
@@ -143,22 +145,40 @@ def _get_pending_buy_symbols(broker: BrokerBase) -> set[str]:
         raise
 
 
-def _drop_unreached_held_buys(broker: BrokerBase, symbols: set[str]) -> set[str]:
+def _drop_unreached_held_buys(
+    broker: BrokerBase, symbols: set[str], after_close: bool = False
+) -> set[str]:
     """約定待ちの BUY の銘柄から、届かなかった前の日の指値を取り消した銘柄を除いて返す（#3008）。
 
     前の朝の場中の足で据え置いた指値の BUY は、9:05 に前の日の引けた足で判定され、届かなければ
     失効する。8:50 には足が引けているので、届かなかった銘柄は取り消して今朝の買いの候補に戻し、
     保有の上限にも数えない。symbols は _get_pending_buy_symbols が読んだ銘柄。紙でなければそのまま返す。
+    after_close は 16:30 の道が使い、判定の日を翌日にして今朝の注文も今日の引けた足で見る（#3049）。
     """
     if not symbols or broker.broker_name != "paper":
         return symbols
-    return symbols - _cancel_unreached_held_buys(broker, symbols)
+    judge_day = now_jst().date() + timedelta(days=1) if after_close else None
+    return symbols - _cancel_unreached_held_buys(broker, symbols, judge_day)
 
 
-def _cancel_unreached_held_buys(broker: BrokerBase, symbols: set[str]) -> set[str]:
-    """約定待ちの BUY がどれも今日より前の指値で、引けた足で届いていない銘柄を取り消して返す。
+def _created_before(created_at: Any, judge_day: date | None) -> bool:
+    """注文が判定の日（None なら今日）より前に出たか。"""
+    if judge_day is None:
+        return _created_before_today(created_at)
+    if created_at is None:
+        return False
+    ts = pd.Timestamp(created_at)
+    if ts.tzinfo is None:
+        ts = ts.tz_localize("UTC")  # created_at の列は tz 無しの UTC
+    return bool(ts.tz_convert("Asia/Tokyo").date() < judge_day)
 
-    成行が混じる・今日の注文・足を読めない・引けた足がまだ無い・届いた・取り消しが落ちた
+
+def _cancel_unreached_held_buys(
+    broker: BrokerBase, symbols: set[str], judge_day: date | None = None
+) -> set[str]:
+    """約定待ちの BUY がどれも判定の日より前の指値で、引けた足で届いていない銘柄を取り消して返す。
+
+    成行が混じる・判定の日の注文・足を読めない・引けた足がまだ無い・届いた・取り消しが落ちた
     銘柄は返さず、今までどおり約定待ちと数える。判定を持たない broker は空を返す。
     """
     judge = getattr(broker, "held_limit_reached", None)
@@ -176,7 +196,9 @@ def _cancel_unreached_held_buys(broker: BrokerBase, symbols: set[str]) -> set[st
             by_symbol.setdefault(code, []).append(row)
     cancelled: set[str] = set()
     for code, orders in sorted(by_symbol.items()):
-        if _all_held_buys_unreached(judge, code, orders) and _cancel_buys(broker, code, orders):
+        if _all_held_buys_unreached(judge, code, orders, judge_day) and _cancel_buys(
+            broker, code, orders
+        ):
             cancelled.add(code)
     return cancelled
 
@@ -192,12 +214,15 @@ def _read_pending_buy_orders() -> list[tuple[Any, ...]]:
     return [tuple(r) for r in rows]
 
 
-def _all_held_buys_unreached(judge: Any, code: str, orders: list[tuple[Any, ...]]) -> bool:
-    """銘柄の約定待ちの BUY がどれも、前の日の引けた足で届かなかった指値か。"""
+def _all_held_buys_unreached(
+    judge: Any, code: str, orders: list[tuple[Any, ...]], judge_day: date | None = None
+) -> bool:
+    """銘柄の約定待ちの BUY がどれも、判定の日より前の引けた足で届かなかった指値か。"""
+    extra: dict[str, Any] = {} if judge_day is None else {"today": judge_day}
     for order_id, _, order_type, market, predicted_at, created_at, price in orders:
         if order_type is None or int(order_type) != int(OrderType.LIMIT):
             return False
-        if market == "us" or price is None or not _created_before_today(created_at):
+        if market == "us" or price is None or not _created_before(created_at, judge_day):
             return False
         try:
             reached = bool(
@@ -209,6 +234,7 @@ def _all_held_buys_unreached(judge: Any, code: str, orders: list[tuple[Any, ...]
                     predicted_at,
                     created_at,
                     require_closed_bar=True,
+                    **extra,
                 )
             )
         except Exception:
