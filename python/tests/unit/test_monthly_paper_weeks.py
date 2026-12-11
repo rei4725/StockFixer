@@ -125,6 +125,89 @@ def test_no_week_in_target_month_shows_no_data(tmp_path):
     assert lines == [_SECTION, "", _NO_DATA, ""]
 
 
+def _write_raw_week(paper_dir, week: str, report: dict) -> None:
+    """start・end の鍵を欠けさせられるよう、渡した dict をそのまま書く。"""
+    paper_dir.mkdir(parents=True, exist_ok=True)
+    (paper_dir / f"{week}.json").write_text(json.dumps(report), encoding="utf-8")
+
+
+def test_missing_start_shows_na(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _write_raw_week(
+        paper_dir,
+        "2026-W46",
+        {
+            "week": "2026-W46",
+            "end": "2026-11-13",
+            "markets": {"jp": _section(0.01, 0.02, -0.01, 0.5, 3)},
+        },
+    )
+
+    rows = _table_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
+
+    # start の鍵が無い週の開始の欄は N/A（None や nan を書かない）
+    assert rows == ["| 2026-W46 | jp | N/A | 2026-11-13 | 1.00% | 2.00% | -1.00% | 50.00% | 3 |"]
+
+
+def test_missing_or_null_fills_shows_na(tmp_path):
+    paper_dir = tmp_path / "paper"
+    no_fills = _section(0.01, 0.02, -0.01, 0.5, 0)
+    del no_fills["fills"]
+    null_fills = _section(0.002, 0.01, -0.001, 0.3, 0)
+    null_fills["fills"] = None
+    _write_week(
+        paper_dir,
+        "2026-W46",
+        "2026-11-09",
+        "2026-11-13",
+        {"jp": no_fills, "us": null_fills},
+    )
+
+    rows = _table_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
+
+    # 市場の節に fills が無い・null の週の約定数の欄は N/A
+    assert rows == [
+        "| 2026-W46 | jp | 2026-11-09 | 2026-11-13 | 1.00% | 2.00% | -1.00% | 50.00% | N/A |",
+        "| 2026-W46 | us | 2026-11-09 | 2026-11-13 | 0.20% | 1.00% | -0.10% | 30.00% | N/A |",
+    ]
+
+
+def test_missing_end_week_is_excluded(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _write_raw_week(
+        paper_dir,
+        "2026-W46",
+        {
+            "week": "2026-W46",
+            "start": "2026-11-09",
+            "markets": {"jp": _section(0.01, 0.02, -0.01, 0.5, 3)},
+        },
+    )
+
+    # end の欠けた週しか無ければ、どの月にも行は出ず「データなし」
+    for month in ("2026-11", "2026-10", "2026-12"):
+        assert paper_weeks_lines(str(paper_dir), month) == [_SECTION, "", _NO_DATA, ""]
+
+
+def test_missing_end_week_does_not_hide_other_weeks(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _three_months(paper_dir)
+    _write_raw_week(
+        paper_dir,
+        "2026-W46",
+        {
+            "week": "2026-W46",
+            "start": "2026-11-09",
+            "markets": {"jp": _section(0.01, 0.02, -0.01, 0.5, 3)},
+        },
+    )
+
+    rows = _table_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
+
+    # end の欠けた W46 だけが外れ、ほかの11月の週はそのまま
+    assert [row.split("|")[1].strip() for row in rows] == ["2026-W45", "2026-W45", "2026-W48"]
+
+
 def _report(tmp_path) -> str:
     with (
         patch("src.reporting.monthly._load_latest_wf_summary", return_value=(pd.DataFrame(), None)),
