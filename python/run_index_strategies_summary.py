@@ -2,7 +2,7 @@
 指数の流れの戦略の長い期間のバックテストの結果を表にするスクリプト（#3094。CLI ラッパー）
 
 週の段が書いた results/backtest/index_strategies/YYYY-MM-DD.json を読み、戦略ごと
-（strategies）・レバレッジごと（leverage）・判定の組ごと（variants）の表を CSV か Markdown で
+（strategies）・レバレッジごと（leverage）・判定の組ごと（variants）・暦の年ごと（yearly）の表を CSV か Markdown で
 出す。既定はいちばん新しい日付のファイル。読むだけで、DB にも results にも書かない
 （--output を渡したときだけそのファイルに書く）。ファイルが無ければ「データなし」を出す。
 """
