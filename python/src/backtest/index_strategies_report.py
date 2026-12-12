@@ -25,6 +25,7 @@ from src.backtest.index_strategies import (
     DrawdownStats,
     buy_and_hold,
     drawdown_stats,
+    regime_exposure,
     simulate_allocation,
     simulate_regime_leverage,
     synthetic_leveraged_returns,
@@ -186,6 +187,32 @@ def regime_variant_sweep(close: pd.Series, annual_interest: float) -> list[dict[
     return rows
 
 
+def regime_exposure_stats(close: pd.Series, ma_window: int = 200) -> list[dict[str, Any]]:
+    """週と日の判定それぞれで、持った日の割合・入った回の数・出た回の数・1回の平均の保有日数を返す。
+
+    regime_exposure の列から数えるだけで、曲線や成績は変えない（#3158）。入るは 0→1、出るは
+    1→0 の日の数（初めの日の前は持たないとみなす）。平均の保有日数は持った営業日÷入った回の数で、
+    一度も入らなければ None。
+    """
+    rows = []
+    for speed in VARIANT_SPEEDS:
+        exposure = regime_exposure(close, ma_window, daily=speed == "daily")
+        held = exposure > 0
+        before = held.shift(1, fill_value=False)
+        entries = int((held & ~before).sum())
+        held_days = int(held.sum())
+        rows.append(
+            {
+                "speed": speed,
+                "exposure": float(exposure.mean()) if len(exposure) else 0.0,
+                "entries": entries,
+                "exits": int((~held & before).sum()),
+                "avg_holding_days": held_days / entries if entries else None,
+            }
+        )
+    return rows
+
+
 def _first_date(frame: pd.DataFrame) -> Optional[str]:
     return frame.index[0].date().isoformat() if not frame.empty else None
 
@@ -282,6 +309,7 @@ def build_index_strategies_report(
         "regime_variant_sweep": regime_variant_sweep(regime_ohlc["Close"], params.annual_interest),
         "yearly_returns": {key: yearly_returns(curves[key]) for key in STRATEGY_KEYS},
         "max_drawdown_period": {key: max_drawdown_period(curves[key]) for key in STRATEGY_KEYS},
+        "regime_exposure_stats": regime_exposure_stats(regime_ohlc["Close"]),
     }
 
 
