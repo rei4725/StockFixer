@@ -290,9 +290,11 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
             drift_since=None,
             roundtrip_orders_loader=None,
             roundtrip_split_loader=None,
+            regime_leverage_rows_loader=None,
         ):
             captured["save_monthly_report_to_file_analytics"] = analytics
             captured["baseline_fn"] = baseline_fn
+            captured["regime_leverage_rows_loader"] = regime_leverage_rows_loader
             return "results/monthly/2026-09_report.md"
 
         with patch(
@@ -317,6 +319,10 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
         from src.prediction.baseline_metrics import baseline_metrics
 
         self.assertIs(captured.get("baseline_fn"), baseline_metrics)
+        # 紙のレジームレバレッジ戦略の節の読み手も合成ルートが渡す（#3140）
+        from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
+
+        self.assertIs(captured.get("regime_leverage_rows_loader"), load_regime_leverage_log)
 
 
 class TestRunHorizonExitCheckCompositionRoot(unittest.TestCase):
