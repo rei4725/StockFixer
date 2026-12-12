@@ -207,36 +207,29 @@ def build_index_strategies_report(
     lev_returns = spliced_leveraged_returns(qqq, frames["TQQQ"]["Close"])
     bond_returns = spliced_bond_returns(index, frames["SHY"]["Close"], frames["^IRX"]["Close"])
 
-    def regime(leverage: float) -> DrawdownStats:
-        return drawdown_stats(
-            simulate_regime_leverage(regime_ohlc["Close"], leverage, params.annual_interest)
-        )
+    # 戦略の表と倍率の表は、この2つの関数だけで曲線を作る（同じ条件の曲線にするため。#3103）
+    def regime_curve(leverage: float) -> pd.Series:
+        return simulate_regime_leverage(regime_ohlc["Close"], leverage, params.annual_interest)
 
-    def regime_stop(leverage: float) -> DrawdownStats:
-        return drawdown_stats(
-            simulate_regime_leverage_with_stop(
-                regime_ohlc, leverage, params.atr_mult, params.annual_interest
-            )
+    def regime_stop_curve(leverage: float) -> pd.Series:
+        return simulate_regime_leverage_with_stop(
+            regime_ohlc, leverage, params.atr_mult, params.annual_interest
         )
 
     curves = {
         "allocation": simulate_allocation(
             lev_returns, bond_returns, params.lev_ratio, params.rebalance_days
         ),
-        "regime": simulate_regime_leverage(
-            regime_ohlc["Close"], params.regime_leverage, params.annual_interest
-        ),
-        "regime_atr_stop": simulate_regime_leverage_with_stop(
-            regime_ohlc, params.regime_leverage, params.atr_mult, params.annual_interest
-        ),
+        "regime": regime_curve(params.regime_leverage),
+        "regime_atr_stop": regime_stop_curve(params.regime_leverage),
         "buy_and_hold_qqq": buy_and_hold(qqq),
         "buy_and_hold_spy": buy_and_hold(spy),
     }
     strategies = {key: drawdown_stats(curve) for key, curve in curves.items()}
     sweep = []
     for leverage in LEVERAGE_SWEEP:
-        plain = regime(leverage)
-        stopped = regime_stop(leverage)
+        plain = drawdown_stats(regime_curve(leverage))
+        stopped = drawdown_stats(regime_stop_curve(leverage))
         sweep.append(
             {
                 "leverage": leverage,
