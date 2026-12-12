@@ -65,7 +65,7 @@ def test_note_gate_values_keeps_none_symbols_when_unevaluated():
     )
     note_gate_values(stats, gate, corr, _predictions(), set())
     assert stats["correlation_symbols"] is None
-    assert stats["correlation_blocked"] is False
+    assert stats["correlation_blocked"] is None  # 評価しなかった朝は None（#3100）
     assert stats["daily_loss"] is None
     assert stats["n_held_symbols"] == 0
     assert stats["held_symbols_list"] == []

@@ -1,7 +1,8 @@
 """レジームレバレッジ戦略に ATR の初期損切りを足した形の、純粋なバックテストの計算（#2227）。
 
 index_strategies.simulate_regime_leverage と同じ決め方（週の最後の営業日の終値と200日線、
-決めた次の営業日から持つ）に、本番の日次の判定と同じ初期損切りを足す。
+決めた次の営業日から持つ）に、本番の日次の判定と同じ初期損切りを足す。週の最後の営業日は
+index_strategies.week_end_flags を同じく使って決める。
 
 - 入る日（週の最後の営業日）の終値から「倍率 × ATR14」下に損切りの線を引く
 - 持っている日の安値が線以下なら、その日に線の値段（寄りが線より下なら始値）で出る
@@ -17,7 +18,7 @@ import math
 import numpy as np
 import pandas as pd
 
-from src.backtest.index_strategies import TRADING_DAYS_PER_YEAR
+from src.backtest.index_strategies import TRADING_DAYS_PER_YEAR, week_end_flags
 
 ATR_PERIOD = 14
 
@@ -64,8 +65,7 @@ def simulate_regime_leverage_with_stop(
     day_open = ohlc["Open"].to_numpy(dtype=float)
     ma = ohlc["Close"].rolling(ma_window, min_periods=ma_window).mean().to_numpy()
     atr = wilder_atr(ohlc).to_numpy()
-    week_key = ohlc.index.to_series().dt.to_period("W-FRI")
-    is_week_end = (week_key != week_key.shift(-1)).to_numpy()
+    is_week_end = week_end_flags(ohlc.index).to_numpy()
     borrow_cost = max(leverage - 1.0, 0.0) * annual_interest / TRADING_DAYS_PER_YEAR
 
     holding = False
