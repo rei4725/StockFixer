@@ -11,7 +11,7 @@ kabu STATION® API が利用できない環境（APIキー未取得・テスト�
 
 import math
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 import pandas as pd
@@ -74,6 +74,11 @@ def _today_jst() -> date:
 def _now_jst() -> datetime:
     """約定のジョブを回した時刻（JST、tz つき）。足が引けたかの判定に使う。テストで差し替える"""
     return now_jst()
+
+
+def _settled_at_utc() -> datetime:
+    """約定を書いた回の時刻を tz 無しの UTC で返す。日次損失と連続損失の窓に使う（#3123）"""
+    return _now_jst().astimezone(timezone.utc).replace(tzinfo=None)
 
 
 class PaperBroker(BrokerBase):
@@ -362,15 +367,23 @@ class PaperBroker(BrokerBase):
                     if held_pos is None:
                         con.execute(
                             "UPDATE paper_orders SET status='filled', qty=%s, "
-                            "fill_price=%s, filled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
+                            "fill_price=%s, filled_at=CURRENT_TIMESTAMP, "
+                            "settled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
                             [qty, fill_price, order_id],
                         )
                     else:
-                        # 前の日の引けた足で約定させた据え置きの指値は、足の日の引けで書く（#2999）
+                        # 前の日の引けた足で約定させた据え置きの指値は、足の日の引けで書く（#2999）。
+                        # 日次損失と連続損失の窓は書いた回の時刻で見る（#3123）
                         con.execute(
                             "UPDATE paper_orders SET status='filled', qty=%s, "
-                            "fill_price=%s, filled_at=%s WHERE order_id=%s",
-                            [qty, fill_price, _bar_close_utc(bar_date), order_id],
+                            "fill_price=%s, filled_at=%s, settled_at=%s WHERE order_id=%s",
+                            [
+                                qty,
+                                fill_price,
+                                _bar_close_utc(bar_date),
+                                _settled_at_utc(),
+                                order_id,
+                            ],
                         )
                 diff_key = (market, symbol, predicted_at, side, signal_price, order_id)
                 record_trade_diff(self._trade_diff_sink, diff_key, fill_price)
