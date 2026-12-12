@@ -65,6 +65,25 @@ _BENCHMARK_LOOKBACK_BDAYS = 10
 BenchmarkFetcher = Callable[[str, str, str], dict[str, Any]]
 
 
+def _daily_exposure(
+    equity: pd.Series,
+    gross: pd.Series,
+    base_day: pd.Timestamp,
+    week_end: pd.Timestamp,
+    deposits: Sequence[Deposit] = (),
+) -> pd.Series:
+    """週の各営業日の前日の引けの、保有の時価の絶対値の合計 ÷ 評価額 を日ごとに返す（#1792）。
+
+    月曜の前日は前週の最終営業日。評価額が 0 以下の日は数えない。
+    週の騰落率と元手をそろえ、まだ入っていない週の終わりまでの入金を評価額に足す（#2177）。
+    """
+    days = (equity.index >= base_day) & (equity.index < week_end)
+    value = equity[days]
+    value = value + [deposits_between(deposits, day, week_end) for day in value.index]
+    valid = value > 0
+    return gross[days][valid] / value[valid]
+
+
 def _weekly_exposure(
     equity: pd.Series,
     gross: pd.Series,
@@ -72,18 +91,21 @@ def _weekly_exposure(
     week_end: pd.Timestamp,
     deposits: Sequence[Deposit] = (),
 ) -> Optional[float]:
-    """週の各営業日の前日の引けの、保有の時価の絶対値の合計 ÷ 評価額 の平均を返す（#1792）。
+    """日ごとの投資比率の週の平均を返す。数える日が無ければ None（#1792）。"""
+    ratio = _daily_exposure(equity, gross, base_day, week_end, deposits)
+    return float(ratio.mean()) if not ratio.empty else None
 
-    月曜の前日は前週の最終営業日。評価額が 0 以下の日は数えず、数える日が無ければ None。
-    週の騰落率と元手をそろえ、まだ入っていない週の終わりまでの入金を評価額に足す（#2177）。
-    """
-    days = (equity.index >= base_day) & (equity.index < week_end)
-    value = equity[days]
-    value = value + [deposits_between(deposits, day, week_end) for day in value.index]
-    valid = value > 0
-    if not valid.any():
-        return None
-    return float((gross[days][valid] / value[valid]).mean())
+
+def _weekly_max_exposure(
+    equity: pd.Series,
+    gross: pd.Series,
+    base_day: pd.Timestamp,
+    week_end: pd.Timestamp,
+    deposits: Sequence[Deposit] = (),
+) -> Optional[float]:
+    """日ごとの投資比率の週の最大を返す。数える日が無ければ None（#3176）。"""
+    ratio = _daily_exposure(equity, gross, base_day, week_end, deposits)
+    return float(ratio.max()) if not ratio.empty else None
 
 
 def get_paper_equity_curve(days: int = 180) -> pd.Series:
@@ -180,7 +202,8 @@ def compute_weekly_results(
         valued_at_fill_price は、週の中に終値が分からず約定の値段で評価した日がある銘柄。
         missing_week_end_close は、週の終わりに保有しているのに金曜以降の終値がまだ無い銘柄で、
         1つでもあれば partial_week を true にする（週の終わりの評価が古い終値のままの部分の週）
-        exposure は週の投資比率、excess_return は weekly_return − exposure × benchmark_return、
+        exposure は週の投資比率の平均、max_exposure は日ごとの投資比率の週の最大（#3176）、
+        excess_return は weekly_return − exposure × benchmark_return、
         excess_return_unscaled は全額のベンチマークとの差、excess_basis は計算の印（#1792）。
         入金のある週だけ、投資比率を入金後の元手で割った印 exposure_deposit_basis を足す（#2177）
         split_fetch_failed は、週に持つのに分割の記録が取れない銘柄。あれば騰落率・投資比率・
@@ -202,6 +225,7 @@ def compute_weekly_results(
         fills = 0
         weekly_return: Optional[float] = 0.0
         exposure: Optional[float] = 0.0
+        max_exposure: Optional[float] = 0.0
         valued_at_fill_price: list[str] = []
         missing_week_end_close: list[str] = []
         curve: Optional[pd.Series] = None
@@ -221,6 +245,7 @@ def compute_weekly_results(
                 deposits,
             )
             exposure = _weekly_exposure(equity, gross, base_day, week_end, deposits)
+            max_exposure = _weekly_max_exposure(equity, gross, base_day, week_end, deposits)
             valued_at_fill_price = sorted(
                 symbol
                 for (_, symbol), days in fallbacks.items()
@@ -249,7 +274,7 @@ def compute_weekly_results(
                     market,
                     split_failed,
                 )
-                weekly_return = exposure = curve = None
+                weekly_return = exposure = max_exposure = curve = None
 
         benchmark_return = _fetch_benchmark_return(
             benchmark_fetcher,
@@ -277,6 +302,7 @@ def compute_weekly_results(
                 None if excess_unscaled is None else round(excess_unscaled, 6)
             ),
             "exposure": None if exposure is None else round(exposure, 6),
+            "max_exposure": None if max_exposure is None else round(max_exposure, 6),
             "excess_basis": EXCESS_BASIS,
             "fills": fills,
             "valued_at_fill_price": valued_at_fill_price,
