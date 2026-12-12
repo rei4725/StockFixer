@@ -244,6 +244,55 @@ class TestRunDailyRuleSignalsNoEffectiveRules(unittest.TestCase):
         self.assertNotIn("判定できず", body)
 
 
+class TestRunDailyRuleSignalsNotifyBeforeUnavailableRaise(unittest.TestCase):
+    """線を超えた日も、知らせと注文の失敗の確かめの後にジョブを失敗にする（#3107）。"""
+
+    def _run(self, stats: dict[str, int], order: MagicMock) -> None:
+        from src.orchestration.jobs import daily
+
+        order.execute.return_value = stats
+        with (
+            patch(
+                "src.rule_engine.pipeline.generate_rule_signals",
+                return_value=_batch(n_ok=1, n_unavailable=2),
+            ),
+            patch("src.trading.rule_execution.execute_rule_paper_trades", order.execute),
+            patch("src.trading.brokers.account.factory.make_order_broker"),
+            patch("src.infrastructure.discord_notification_adapter.DiscordNotificationAdapter"),
+            patch("src.infrastructure.yfinance_market_data_adapter.YFinanceMarketDataAdapter"),
+            patch("src.infrastructure.persistence.trade_diff_repository.PostgresTradeDiffSink"),
+            patch("src.orchestration.jobs.daily._skip_if_jp_market_closed", return_value=False),
+            patch("src.reporting.discord.discord_utils.send_rule_daily_signals", order.notify),
+        ):
+            daily.run_daily_rule_signals()
+
+    def test_notifies_once_then_raises_when_mostly_unavailable(self):
+        order = MagicMock()
+        stats = {"buy_orders": 0, "sell_orders": 1, "skipped": 0, "errors": 0}
+        with (
+            self.assertLogs("src.orchestration.jobs.daily", level="ERROR"),
+            self.assertRaisesRegex(RuntimeError, "多すぎる"),
+        ):
+            self._run(stats, order)
+        order.notify.assert_called_once()
+        self.assertEqual(order.notify.call_args.kwargs["sell_orders"], 1)
+        self.assertEqual([c[0] for c in order.mock_calls], ["execute", "notify"])
+        self.assertFalse(order.execute.call_args.kwargs["allow_new_buys"])
+
+    def test_failure_message_has_order_error_count_when_mostly_unavailable(self):
+        order = MagicMock()
+        stats = {"buy_orders": 0, "sell_orders": 1, "skipped": 0, "errors": 2}
+        with (
+            self.assertLogs("src.orchestration.jobs.daily", level="ERROR"),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            self._run(stats, order)
+        message = str(ctx.exception)
+        self.assertIn("多すぎる", message)
+        self.assertIn("注文の失敗が 2 件", message)
+        order.notify.assert_called_once()
+
+
 class TestDailyRuleSignalsScheduleIsNotRetried(unittest.TestCase):
     def test_daily_rule_signals_has_no_retry(self):
         """同じ回の中では呼び直しを付けない（#836・#1075）。"""
