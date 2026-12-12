@@ -12,7 +12,7 @@ import os
 import sys
 from typing import Optional
 
-from src.backtest.index_strategies_report import latest_report_date
+from src.backtest.index_strategies_report import RESULTS_SUBDIR, latest_report_date
 from src.reporting.index_strategies_summary import (
     TABLE_BUILDERS,
     build_index_strategies_table,
@@ -47,7 +47,7 @@ def parse_args():
 def _resolve_path(file: Optional[str], directory: Optional[str]) -> Optional[str]:
     if file:
         return file
-    directory = directory or os.path.join(get_results_dir(), "backtest", "index_strategies")
+    directory = directory or os.path.join(get_results_dir(), RESULTS_SUBDIR)
     latest = latest_report_date(directory)
     return os.path.join(directory, f"{latest.isoformat()}.json") if latest else None
 

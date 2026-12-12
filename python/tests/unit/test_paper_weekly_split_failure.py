@@ -87,6 +87,41 @@ class TestWeeklySplitFetchFailure(unittest.TestCase):
         self.assertAlmostEqual(jp["weekly_return"], 0.0)
         self.assertIsNotNone(jp["excess_return"])
 
+    @patch(_TICKER, side_effect=RuntimeError("network"))
+    def test_oversold_symbol_does_not_mark_defect(self, _mock_ticker):
+        """売り切った後に持ち分を超える SELL がある銘柄でも、週を欠けにしない（#3131）"""
+        self.orders = pd.DataFrame(
+            [
+                ("jp", "8766", 1, 100, 100.0, pd.Timestamp("2026-10-01 01:00")),
+                ("jp", "8766", 2, 100, 100.0, pd.Timestamp("2026-10-05 01:00")),
+                ("jp", "8766", 2, 100, 100.0, pd.Timestamp("2026-10-05 02:00")),
+            ],
+            columns=_COLUMNS,
+        )
+
+        jp = self._compute()["markets"]["jp"]
+
+        self.assertEqual(jp["split_fetch_failed"], [])
+        self.assertAlmostEqual(jp["weekly_return"], 0.0)
+        self.assertIsNotNone(jp["excess_return"])
+
+    @patch(_TICKER, side_effect=RuntimeError("network"))
+    def test_held_before_week_without_fills_marks_defect(self, _mock_ticker):
+        """週の前の引けで本当に持つ銘柄は、週の中に約定が無くても欠けにする（#3131）"""
+        self.orders = pd.DataFrame(
+            [
+                ("jp", "7203", 1, 1000, 100.0, pd.Timestamp("2026-10-01 01:00")),
+                ("jp", "7203", 2, 400, 100.0, pd.Timestamp("2026-10-05 01:00")),
+            ],
+            columns=_COLUMNS,
+        )
+
+        jp = self._compute()["markets"]["jp"]
+
+        self.assertEqual(jp["split_fetch_failed"], ["7203"])
+        self.assertIsNone(jp["weekly_return"])
+        self.assertIsNone(jp["excess_return"])
+
     @patch(_TICKER)
     def test_no_split_events_keeps_weekly_values(self, mock_ticker):
         """取得が成功し分割が0件の銘柄は、今までどおり直さずに評価する"""

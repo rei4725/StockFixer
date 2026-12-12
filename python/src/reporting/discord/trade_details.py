@@ -9,13 +9,14 @@ import logging
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
+from src.reporting.discord.discord_text import DISCORD_EMBED_FIELD_VALUE_LIMIT
 from src.utils.db.symbol_master import symbol_label
 
 logger = logging.getLogger(__name__)
 
 TRADE_DETAIL_FIELD_NAME = "📋 明細"
 # Discord の embed の1欄の value の上限（文字数）
-FIELD_VALUE_LIMIT = 1024
+FIELD_VALUE_LIMIT = DISCORD_EMBED_FIELD_VALUE_LIMIT
 DEFAULT_MAX_LINES = 15
 
 # trading の OrderSide の値（BUY=1, SELL=2, SHORT=3, SHORT_COVER=4）。reporting は trading を読まない
