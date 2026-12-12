@@ -134,8 +134,16 @@ def run_monthly_report_job() -> None:
     except Exception as e:
         logger.error("月次レポート通知失敗: %s", e, exc_info=True)
 
-    # 損益曲線比較チャート（Paper Trading / 配分戦略Bot / S&P500）を生成して送信
-    # NON_CRITICAL: 失敗しても月次レポートは成立
+    _send_monthly_equity_chart(summary.target_month)
+
+    logger.info("=== 月次レポート完了 ===")
+
+
+def _send_monthly_equity_chart(target_month: str) -> None:
+    """損益曲線比較チャート（Paper Trading / 配分戦略Bot / S&P500）を生成して送信する。
+
+    NON_CRITICAL: 失敗しても月次レポートは成立するため、例外はここで飲んでログに残す。
+    """
     try:
         import os
 
@@ -151,7 +159,7 @@ def run_monthly_report_job() -> None:
         from src.utils.data_path_utils import get_results_dir
 
         equity = get_paper_equity_curve(days=180)
-        if len(equity.dropna()) < 5:
+        if len(equity.dropna()) < _MIN_EQUITY_POINTS:
             logger.info("エクイティ系列が不足のため損益曲線チャートをスキップ")
         else:
             start = equity.index[0].strftime("%Y-%m-%d")
@@ -183,7 +191,7 @@ def run_monthly_report_job() -> None:
 
             chart_dir = os.path.join(get_results_dir(), "monthly")
             os.makedirs(chart_dir, exist_ok=True)
-            chart_path = os.path.join(chart_dir, f"{summary.target_month}_equity.png")
+            chart_path = os.path.join(chart_dir, f"{target_month}_equity.png")
             # 評価額は入金を含むため、図の線は入金の段差を外す（#2039）
             series = _build_monthly_equity_series(
                 equity,
@@ -199,17 +207,13 @@ def run_monthly_report_job() -> None:
             )
             # 図と同じ系列を数字でも残す（#2647）。失敗しても図の送信は続ける
             try:
-                write_equity_csv(
-                    series, os.path.join(chart_dir, f"{summary.target_month}_equity.csv")
-                )
+                write_equity_csv(series, os.path.join(chart_dir, f"{target_month}_equity.csv"))
             except Exception as e:
                 logger.warning("損益曲線の系列の CSV 書き込み失敗: %s", e, exc_info=True)
             send_webhook_file(chart_path, title="📈 ペーパートレード損益曲線比較（直近180日）")
             logger.info("損益曲線チャート送信完了: %s", chart_path)
     except Exception as e:
         logger.error("損益曲線チャート生成失敗: %s", e, exc_info=True)
-
-    logger.info("=== 月次レポート完了 ===")
 
 
 def run_nightly_strategy_factory(
