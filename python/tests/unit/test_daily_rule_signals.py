@@ -293,6 +293,57 @@ class TestRunDailyRuleSignalsNotifyBeforeUnavailableRaise(unittest.TestCase):
         order.notify.assert_called_once()
 
 
+class TestRunDailyRuleSignalsNotifyBeforeBuyStepRaise(unittest.TestCase):
+    """新規買いの判定の手順が落ちた日も、出した保有の SELL を知らせてから落とす（#3122）。"""
+
+    def test_notifies_held_sell_then_raises_same_exception(self):
+        from src.orchestration.jobs import daily
+        from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
+
+        batch = RuleSignalBatch(
+            signals=[
+                {"symbol": "1000", "rule": "rsi_contrarian", "signal": -1, "price": 100.0},
+                {"symbol": "2000", "rule": "rsi_contrarian", "signal": 1, "price": 100.0},
+            ],
+            total=2,
+        )
+        broker = MagicMock(spec=BrokerBase)
+        broker.broker_name = "mock"
+        broker.get_positions.return_value = [
+            {"symbol": "1000", "qty": 100, "avg_price": 100.0, "current_price": 100.0}
+        ]
+        gate_error = RuntimeError("gate down")
+        risk = MagicMock()
+        risk.evaluate_trading_gate.side_effect = gate_error
+        order = MagicMock()
+        with (
+            patch("src.rule_engine.pipeline.generate_rule_signals", return_value=batch),
+            patch("src.trading.brokers.account.factory.make_order_broker", return_value=broker),
+            patch("src.trading.rule_execution.RiskManager", return_value=risk),
+            patch("src.trading.rule_execution.save_rule_gate_record", order.record),
+            patch(
+                "src.trading.rule_execution.get_ticker",
+                side_effect=lambda market, symbol: f"{symbol}.T",
+            ),
+            patch("src.infrastructure.discord_notification_adapter.DiscordNotificationAdapter"),
+            patch("src.infrastructure.yfinance_market_data_adapter.YFinanceMarketDataAdapter"),
+            patch("src.infrastructure.persistence.trade_diff_repository.PostgresTradeDiffSink"),
+            patch("src.orchestration.jobs.daily._skip_if_jp_market_closed", return_value=False),
+            patch("src.reporting.discord.discord_utils.send_rule_daily_signals", order.notify),
+            self.assertRaises(RuntimeError) as ctx,
+        ):
+            daily.run_daily_rule_signals()
+        self.assertIs(ctx.exception, gate_error)
+        broker.send_order.assert_called_once_with(
+            symbol="1000.T", side=OrderSide.SELL, qty=100, order_type=OrderType.MARKET
+        )
+        order.notify.assert_called_once()
+        self.assertEqual(order.notify.call_args.kwargs["sell_orders"], 1)
+        self.assertEqual(order.notify.call_args.kwargs["buy_orders"], 0)
+        # 記録は知らせの前に1回書く
+        self.assertEqual([c[0] for c in order.mock_calls], ["record", "notify"])
+
+
 class TestDailyRuleSignalsScheduleIsNotRetried(unittest.TestCase):
     def test_daily_rule_signals_has_no_retry(self):
         """同じ回の中では呼び直しを付けない（#836・#1075）。"""
