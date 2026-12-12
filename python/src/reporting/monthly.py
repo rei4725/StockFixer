@@ -38,6 +38,7 @@ from src.reporting.monthly_paper_roundtrips import (
     paper_roundtrip_lines,
 )
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
+from src.reporting.monthly_regime_leverage import RegimeLeverageRowsLoader, regime_leverage_lines
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
 from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
 from src.reporting.monthly_wf_market import wf_market_lines
@@ -264,6 +265,7 @@ def save_monthly_report_to_file(
     drift_since: Optional[datetime] = None,
     roundtrip_orders_loader: Optional[OrdersLoader] = None,
     roundtrip_split_loader: Optional[SplitLoaderFactory] = None,
+    regime_leverage_rows_loader: Optional[RegimeLeverageRowsLoader] = None,
 ) -> str:
     """
     月次KPIサマリーを Markdown ファイルとして保存する（R-203）。
@@ -281,6 +283,8 @@ def save_monthly_report_to_file(
             None なら紙の往復の節は「データなし」（#3012）
         roundtrip_split_loader: 分割を直せなかった銘柄のリストを受け取り、分割の読み手を
             返す作り手。合成ルートが渡す（#3012）
+        regime_leverage_rows_loader: 紙のレジームレバレッジ戦略の regime_leverage_log の行の
+            読み手。合成ルートが渡す。None ならその節は「データなし」（#3140）
 
     Returns:
         保存先ファイルパス
@@ -393,6 +397,7 @@ def save_monthly_report_to_file(
         *paper_roundtrip_lines(
             summary.target_month, roundtrip_orders_loader, roundtrip_split_loader
         ),
+        *regime_leverage_lines(summary.target_month, regime_leverage_rows_loader),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
