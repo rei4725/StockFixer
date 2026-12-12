@@ -40,6 +40,7 @@ from src.trading.paper_equity_loaders import (
 from src.trading.paper_equity_series import (
     _QTY_SIGN,
     _build_equity_parts,
+    _capped_qty,
     build_equity_series,
 )
 from src.trading.paper_weekly_backfill import (
@@ -311,15 +312,21 @@ def _held_in_week(
     """symbols のうち、base_day の引けで持つか、週の中に約定のある銘柄を返す（#2702）。
 
     売り切った後の銘柄（上場廃止で取得が空のままの銘柄など）で、週を欠けにし続けない。
+    持ち分を超える SELL は評価額の列と同じく持ち分までで切る（#3131）。symbols は分割の
+    記録が取れない銘柄なので、分割の比は 1 とみなす。
     """
     held: list[str] = []
     for symbol in sorted(set(symbols)):
         rows = orders[orders["symbol"].astype(str) == symbol]
-        before = rows[rows["filled_at"] <= base_day]
-        net = sum(
-            _QTY_SIGN.get(int(side), 0) * int(qty)
-            for side, qty in zip(before["side"], before["qty"])
-        )
+        before = rows[rows["filled_at"] <= base_day].sort_values("filled_at", kind="stable")
+        long_qty: dict[tuple[str, str], float] = {}
+        net = 0.0
+        for market, side, qty in zip(before["market"], before["side"], before["qty"]):
+            sign = _QTY_SIGN.get(int(side), 0)
+            if sign:
+                key = (str(market), symbol)
+                net += sign * _capped_qty(int(side), int(qty), 1.0, key, long_qty)
+        net = round(net, 6)
         if net != 0 or rows["filled_at"].between(base_day, week_end).any():
             held.append(symbol)
     return held
