@@ -1,0 +1,214 @@
+"""月次レポートの「紙のレジームレバレッジ戦略」の節のテスト（#3140）"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Optional
+from unittest.mock import patch
+
+import pandas as pd
+
+from src.infrastructure.in_memory import InMemoryAnalyticsQuery
+from src.reporting.kpi import MonthlyKPI
+from src.reporting.monthly import run_monthly_report, save_monthly_report_to_file
+from src.reporting.monthly_regime_leverage import regime_leverage_lines
+from src.reporting.monthly_report_trend import parse_monthly_market_rows, parse_monthly_report
+
+_SECTION = "## 紙のレジームレバレッジ戦略"
+_ROUNDTRIP_SECTION = "## 紙の往復（道別）"
+_NO_DATA = "紙のレジームレバレッジ戦略のデータなし"
+_FAILED = "紙のレジームレバレッジ戦略の取得失敗"
+_MONTH_HEADER = (
+    "| 月初の日 | 月初の評価額 | 月末の日 | 月末の評価額 | 月の騰落 "
+    "| 最高値の日 | 最高値からの落ち込み |"
+)
+_MONTH_SEPARATOR = "|---|---|---|---|---|---|---|"
+_TRIP_HEADER = (
+    "| entry_date | exit_date | exit_reason | equity_at_entry_jpy | equity_after_exit_jpy "
+    "| return_rate | holding_days |"
+)
+_TRIP_SEPARATOR = "| --- | --- | --- | --- | --- | --- | --- |"
+_DIFF_SUMMARY = {
+    "tracked_count": 0,
+    "comparable_count": 0,
+    "avg_abs_price_diff": 0.0,
+    "avg_abs_diff_ratio": 0.0,
+    "avg_paper_slippage": 0.0,
+    "avg_real_slippage": 0.0,
+}
+
+
+@dataclass(frozen=True)
+class _Row:
+    id: int
+    executed_at: datetime
+    action: str
+    reason: str
+    shares: float
+    equity_now_jpy: float
+    equity_at_entry_jpy: Optional[float]
+    stop_price_jpy: Optional[float] = None
+    maintenance_ratio: Optional[float] = None
+
+
+def _row(
+    rid: int, day: str, action: str, reason: str, equity: float, at_entry: Optional[float]
+) -> _Row:
+    # 01:00 UTC は日本時間の同じ日の 10:00
+    return _Row(
+        id=rid,
+        executed_at=datetime.fromisoformat(f"{day} 01:00"),
+        action=action,
+        reason=reason,
+        shares=0.0 if at_entry is None else 10.0,
+        equity_now_jpy=equity,
+        equity_at_entry_jpy=at_entry,
+    )
+
+
+def _rows() -> list[_Row]:
+    return [
+        # 10 月に建てて 10 月に決済した往復（11 月の表には出ない）
+        _row(1, "2026-10-01", "entry", "regime_entry", 900_000.0, 900_000.0),
+        _row(2, "2026-10-10", "exit", "regime_exit", 1_000_000.0, None),
+        # 10 月に建てて 11 月に決済した往復
+        _row(3, "2026-10-20", "entry", "regime_entry", 1_000_000.0, 1_000_000.0),
+        _row(4, "2026-10-30", "hold", "daily_noop", 1_050_000.0, 1_000_000.0),
+        _row(5, "2026-11-04", "exit", "regime_exit", 1_100_000.0, None),
+        # 11 月に建てて 11 月に決済した往復
+        _row(6, "2026-11-10", "entry", "regime_entry", 1_100_000.0, 1_100_000.0),
+        _row(7, "2026-11-16", "hold", "daily_noop", 1_250_000.0, 1_100_000.0),
+        _row(8, "2026-11-24", "exit", "stop_loss", 1_155_000.0, None),
+        # 11 月に建てて月末に未決済の往復（12 月の決済の行は月末より後なので見ない）
+        _row(9, "2026-11-27", "entry", "regime_entry", 1_155_000.0, 1_155_000.0),
+        _row(10, "2026-12-01", "exit", "regime_exit", 1_300_000.0, None),
+    ]
+
+
+def test_lines_month_row_and_trips():
+    lines = regime_leverage_lines("2026-11", _rows)
+
+    assert lines == [
+        _SECTION,
+        "",
+        "月の成績（最高値からの落ち込みは月末までの全期間で測る。日次の回の評価額はその日の安値で測った値）:",
+        "",
+        _MONTH_HEADER,
+        _MONTH_SEPARATOR,
+        "| 2026-11-04 | 1,100,000 | 2026-11-27 | 1,155,000 | 5.00% | 2026-11-16 | 7.60% |",
+        "",
+        "対象の月に建てたか決済した往復:",
+        "",
+        _TRIP_HEADER,
+        _TRIP_SEPARATOR,
+        "| 2026-10-20 | 2026-11-04 | regime_exit | 1000000.0000 | 1100000.0000 | 0.1000 | 15 |",
+        "| 2026-11-10 | 2026-11-24 | stop_loss | 1100000.0000 | 1155000.0000 | 0.0500 | 14 |",
+        "| 2026-11-27 |  |  | 1155000.0000 |  |  |  |",
+        "",
+    ]
+
+
+def test_lines_no_trips_in_month():
+    rows = [
+        _row(1, "2026-10-01", "entry", "regime_entry", 900_000.0, 900_000.0),
+        _row(2, "2026-10-10", "exit", "regime_exit", 1_000_000.0, None),
+        _row(3, "2026-11-05", "hold", "weekly_noop", 1_000_000.0, None),
+    ]
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    # 最高値は 10 月から並ぶ 1,000,000 で、最高値の日はそのうち最後の日
+    assert lines[6] == (
+        "| 2026-11-05 | 1,000,000 | 2026-11-05 | 1,000,000 | 0.00% | 2026-11-05 | 0.00% |"
+    )
+    assert lines[-4:] == [
+        "対象の月に建てたか決済した往復:",
+        "",
+        "対象の月に建てたか決済した往復なし",
+        "",
+    ]
+
+
+def test_lines_no_data_when_no_rows_in_month():
+    assert regime_leverage_lines("2026-09", _rows) == [_SECTION, "", _NO_DATA, ""]
+    assert regime_leverage_lines("2026-11", lambda: []) == [_SECTION, "", _NO_DATA, ""]
+
+
+def test_lines_no_data_without_loader():
+    assert regime_leverage_lines("2026-11", None) == [_SECTION, "", _NO_DATA, ""]
+
+
+def test_lines_failed_when_loader_raises():
+    def broken() -> list[_Row]:
+        raise RuntimeError("db down")
+
+    with patch("src.reporting.monthly_regime_leverage.logger") as logger:
+        lines = regime_leverage_lines("2026-11", broken)
+
+    assert lines == [_SECTION, "", _FAILED, ""]
+    logger.error.assert_called_once()
+
+
+def _report(tmp_path, **kwargs) -> str:
+    with (
+        patch("src.reporting.monthly._load_latest_wf_summary", return_value=(pd.DataFrame(), None)),
+        patch(
+            "src.reporting.monthly.get_monthly_kpis",
+            return_value=MonthlyKPI(
+                hit_rate=0.55,
+                avg_slippage=0.001,
+                drift_count=3,
+                diff_summary=_DIFF_SUMMARY,
+            ),
+        ),
+        patch("src.reporting.monthly.get_results_dir", return_value=str(tmp_path)),
+    ):
+        analytics = InMemoryAnalyticsQuery()
+        summary = run_monthly_report(target_month="2026-11", analytics=analytics)
+        path = save_monthly_report_to_file(summary, analytics=analytics, **kwargs)
+    return open(path, encoding="utf-8").read()
+
+
+def test_report_appends_section_after_paper_roundtrips(tmp_path):
+    text = _report(tmp_path, regime_leverage_rows_loader=_rows)
+    lines = text.splitlines()
+
+    assert text.index(_ROUNDTRIP_SECTION) < text.index(_SECTION)
+    start = lines.index(_SECTION)
+    assert "| 2026-11-04 | 1,100,000 | 2026-11-27 | 1,155,000 | 5.00% | 2026-11-16 | 7.60% |" in (
+        lines[start:]
+    )
+
+
+def test_report_without_loader_adds_only_no_data_section(tmp_path):
+    text = _report(tmp_path)
+    lines = text.splitlines()
+
+    start = lines.index(_SECTION)
+    assert [line for line in lines[start:] if line.strip()] == [_SECTION, _NO_DATA]
+    # 新しい節を除いた本文は、紙の往復の節で終わる今までの形のまま
+    assert lines[start - 4 : start] == [_ROUNDTRIP_SECTION, "", "紙の往復データなし", ""]
+
+
+def test_report_saved_when_loader_raises(tmp_path):
+    def broken() -> list[_Row]:
+        raise RuntimeError("db down")
+
+    lines = _report(tmp_path, regime_leverage_rows_loader=broken).splitlines()
+
+    start = lines.index(_SECTION)
+    assert [line for line in lines[start:] if line.strip()] == [_SECTION, _FAILED]
+
+
+def test_report_trend_ignores_new_section(tmp_path):
+    text = _report(tmp_path, regime_leverage_rows_loader=_rows)
+    without = _report(tmp_path / "empty")
+
+    assert "| 2026-11-27 |  |  | 1155000.0000 |  |  |  |" in text
+    row = parse_monthly_report(text, "2026-11")
+    assert row is not None
+    assert row == parse_monthly_report(without, "2026-11")
+    assert parse_monthly_market_rows(text, "2026-11") == parse_monthly_market_rows(
+        without, "2026-11"
+    )

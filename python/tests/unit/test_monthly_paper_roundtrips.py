@@ -185,11 +185,17 @@ def test_report_appends_section_after_horizon_exit(tmp_path):
     )
 
 
+def _section_lines(lines: list[str], start: int) -> list[str]:
+    """start の見出しから次の `## ` の見出しの前までの空でない行。"""
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return [line for line in lines[start:end] if line.strip()]
+
+
 def test_report_without_loader_says_no_data(tmp_path):
     lines = _report(tmp_path).splitlines()
 
     start = lines.index(_SECTION)
-    assert [line for line in lines[start:] if line.strip()] == [_SECTION, _NO_DATA]
+    assert _section_lines(lines, start) == [_SECTION, _NO_DATA]
 
 
 def test_report_saved_when_loader_raises(tmp_path):
@@ -201,7 +207,7 @@ def test_report_saved_when_loader_raises(tmp_path):
     ).splitlines()
 
     start = lines.index(_SECTION)
-    assert [line for line in lines[start:] if line.strip()] == [_SECTION, _FAILED]
+    assert _section_lines(lines, start) == [_SECTION, _FAILED]
 
 
 def test_report_trend_ignores_new_section(tmp_path):

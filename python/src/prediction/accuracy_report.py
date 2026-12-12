@@ -308,6 +308,29 @@ def _today_rows(model_rows: pd.DataFrame, snapshot: pd.DataFrame, model: str) ->
     return model_rows.merge(keys[is_latest], on=_KEY, how="inner")
 
 
+def _earlier_runs_today(model_rows: pd.DataFrame, snapshot: pd.DataFrame) -> dict | None:
+    """スナップショットの前の回の行のうち採点のある行を、今日の欄とは別に返す（#3145）。
+
+    足が遅れて次の朝に採点された前の回の予想は、4週の窓にだけ入り今日の欄に残らない。
+    model_rows は版の境で絞った後の行を渡し、境より前の行（previous_version_today）と
+    重ねない。採点のある行が無ければ None。今日の欄と4週の窓の数え方は変えない。
+    """
+    if model_rows.empty or snapshot is None or snapshot.empty:
+        return None
+    keys = snapshot[_KEY].drop_duplicates().astype(str)
+    earlier_keys = keys[keys["predicted_at"] != keys["predicted_at"].max()]
+    earlier = _with_abs_error(model_rows.merge(earlier_keys, on=_KEY, how="inner"))
+    if earlier.empty:
+        return None
+    section = _summary(earlier)
+    section["by_market"] = _breakdown(earlier, earlier["market"])
+    section["rows"] = [
+        {"market": str(m), "symbol": str(s), "predicted_at": str(p)}
+        for m, s, p in sorted(earlier[_KEY].itertuples(index=False, name=None))
+    ]
+    return section
+
+
 def _previous_version_today(
     all_rows: pd.DataFrame,
     kept_rows: pd.DataFrame,
@@ -501,6 +524,10 @@ def prepare_daily_accuracy_report(
                 if previous is not None:
                     # 境より前の予想の今日の採点を残す（#2907）
                     section["previous_version_today"] = previous
+                earlier = _earlier_runs_today(model_rows, snapshots[model])
+                if earlier is not None:
+                    # 足が遅れて今日採点された前の回の予想を残す（#3145）
+                    section["earlier_runs_today"] = earlier
             sections[model][str(horizon)] = section
             today_by_key[(model, str(horizon))] = today_rows
 
