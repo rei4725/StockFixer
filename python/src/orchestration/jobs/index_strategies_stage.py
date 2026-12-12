@@ -13,11 +13,10 @@ from typing import Optional
 
 import pandas as pd
 
+from src.backtest.index_strategies_report import RESULTS_SUBDIR
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-RESULTS_SUBDIR = os.path.join("backtest", "index_strategies")
 
 
 def _fetch_daily(ticker: str, start: str, end: str) -> pd.DataFrame:
