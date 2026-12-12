@@ -103,6 +103,7 @@ class TestMonthlyJobPassesBoundary(unittest.TestCase):
             drift_since,
             roundtrip_orders_loader=None,
             roundtrip_split_loader=None,
+            regime_leverage_rows_loader=None,
         ):
             captured["drift_since"] = drift_since
             return "results/monthly/2026-11_report.md"
