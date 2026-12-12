@@ -281,3 +281,30 @@ def test_cli_empty_or_missing_dir_prints_no_data(tmp_path, monkeypatch, capsys, 
 def test_cli_missing_file_prints_no_data(tmp_path, monkeypatch, capsys):
     _run_cli(monkeypatch, ["--file", str(tmp_path / "missing.json")])
     assert capsys.readouterr().out.strip() == "データなし"
+
+
+def test_cli_without_dir_reads_weekly_stage_folder(tmp_path, monkeypatch, capsys):
+    """--dir を省くと、週の段が書くフォルダ results/backtest/index_strategies を読む（#3125）。"""
+    import run_index_strategies_summary as cli
+
+    folder = tmp_path / "backtest" / "index_strategies"
+    folder.mkdir(parents=True)
+    (folder / "2026-12-05.json").write_text(json.dumps(_report()), encoding="utf-8")
+    monkeypatch.setattr(cli, "get_results_dir", lambda: str(tmp_path))
+
+    _run_cli(monkeypatch, ["--table", "strategies", "--format", "csv"])
+
+    out = capsys.readouterr().out
+    assert out.splitlines()[0] == ",".join(STRATEGY_COLUMNS)
+    assert "buy_and_hold_spy" in out
+
+
+def test_results_subdir_is_shared_by_stage_and_report():
+    """週の段と結果のモジュールのフォルダの相対パスは同じ値（#3125）。"""
+    import os
+
+    from src.backtest import index_strategies_report
+    from src.orchestration.jobs import index_strategies_stage
+
+    assert index_strategies_stage.RESULTS_SUBDIR == index_strategies_report.RESULTS_SUBDIR
+    assert index_strategies_report.RESULTS_SUBDIR == os.path.join("backtest", "index_strategies")
