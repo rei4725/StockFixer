@@ -11,6 +11,7 @@
   無い（または 0 の）日は空にする
 
 build_regime_leverage_round_trips は、建てた行と次の決済の行を組にした1往復ごとの表を作る（#2222）。
+build_regime_leverage_summary は、期間を通した騰落・落ち込み・年率・Calmar・往復の数を1行にする（#3095）。
 
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
@@ -47,6 +48,20 @@ _TRADE_COLUMNS = [
     "equity_after_exit_jpy",
     "return_rate",
     "holding_days",
+]
+_SUMMARY_COLUMNS = [
+    "first_date",
+    "last_date",
+    "days",
+    "equity_first_jpy",
+    "equity_last_jpy",
+    "total_return",
+    "max_drawdown",
+    "annualized_return",
+    "calmar",
+    "round_trips",
+    "closed_trips",
+    "wins",
 ]
 
 logger = get_logger(__name__)
@@ -211,6 +226,42 @@ def build_regime_leverage_round_trips(rows: Iterable[RegimeLeverageLogRow]) -> p
         [r["holding_days"] for r in records], index=df.index, dtype=object
     )
     return df
+
+
+def build_regime_leverage_summary(
+    equity: pd.Series,
+    round_trips: pd.DataFrame,
+    max_drawdown: Optional[float],
+    annualized_return: Optional[float],
+    calmar: Optional[float],
+) -> pd.DataFrame:
+    """期間を通した成績を1行にした表を返す（#3095）。系列が空なら列だけの空の表。
+
+    equity は build_regime_leverage_equity_series の日次の系列、round_trips は
+    build_regime_leverage_round_trips の表。落ち込み・年率・Calmar は呼ぶ側が計算した値を受け取る。
+    日次の回の行の評価額は安値で測った値なので、max_drawdown は終値で測るより深めに出る。
+    wins は決済した往復のうち return_rate > 0 の数。
+    """
+    if equity.empty:
+        return pd.DataFrame(columns=_SUMMARY_COLUMNS)
+    first = float(equity.iloc[0])
+    last = float(equity.iloc[-1])
+    closed = round_trips["return_rate"].dropna()
+    record = {
+        "first_date": equity.index[0].date().isoformat(),
+        "last_date": equity.index[-1].date().isoformat(),
+        "days": len(equity),
+        "equity_first_jpy": first,
+        "equity_last_jpy": last,
+        "total_return": _change_from_entry(last, first),
+        "max_drawdown": max_drawdown,
+        "annualized_return": annualized_return,
+        "calmar": calmar,
+        "round_trips": len(round_trips),
+        "closed_trips": len(closed),
+        "wins": int((closed > 0).sum()),
+    }
+    return pd.DataFrame([record], columns=_SUMMARY_COLUMNS, dtype=object)
 
 
 def format_regime_leverage_trend_markdown(df: pd.DataFrame) -> str:
