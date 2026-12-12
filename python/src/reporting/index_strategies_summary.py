@@ -34,6 +34,8 @@ STRATEGY_KEYS = (
     "buy_and_hold_spy",
 )
 YEARLY_COLUMNS = ("year",) + STRATEGY_KEYS
+# index_strategies_report.regime_exposure_stats の行の欄の写し（#3158）
+EXPOSURE_COLUMNS = ("speed", "exposure", "entries", "exits", "avg_holding_days")
 
 
 def build_strategies_table(report: dict[str, Any]) -> pd.DataFrame:
@@ -80,16 +82,27 @@ def build_yearly_table(report: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(YEARLY_COLUMNS))
 
 
+def build_exposure_table(report: dict[str, Any]) -> pd.DataFrame:
+    """regime_exposure_stats の判定の速さごと（行）の、持った日の割合・入った回の数・出た回の数・
+    平均の保有日数の表。鍵の無い古い結果では列だけの空の表（#3158）。"""
+    rows = [
+        {key: (entry or {}).get(key) for key in EXPOSURE_COLUMNS}
+        for entry in report.get("regime_exposure_stats") or []
+    ]
+    return pd.DataFrame(rows, columns=list(EXPOSURE_COLUMNS))
+
+
 TABLE_BUILDERS: dict[str, Callable[[dict[str, Any]], pd.DataFrame]] = {
     "strategies": build_strategies_table,
     "leverage": build_leverage_table,
     "variants": build_variants_table,
     "yearly": build_yearly_table,
+    "exposure": build_exposure_table,
 }
 
 
 def build_index_strategies_table(report: dict[str, Any], table: str) -> pd.DataFrame:
-    """table（strategies・leverage・variants・yearly）の表を返す。
+    """table（strategies・leverage・variants・yearly・exposure）の表を返す。
 
     Raises:
         ValueError: table が知らない名前のとき
