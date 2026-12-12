@@ -21,10 +21,19 @@ STAT_KEYS = ("cagr", "max_drawdown", "max_recovery_days", "calmar")
 PERIOD_KEYS = ("peak", "trough", "recovered")
 STRATEGY_COLUMNS = ("strategy",) + STAT_KEYS + PERIOD_KEYS
 LEVERAGE_VARIANTS = ("regime", "regime_atr_stop")
-LEVERAGE_STAT_KEYS = ("cagr", "max_drawdown", "calmar")
+LEVERAGE_STAT_KEYS = ("cagr", "max_drawdown", "calmar", "max_recovery_days")
 LEVERAGE_COLUMNS = ("leverage",) + tuple(
     f"{variant}_{key}" for variant in LEVERAGE_VARIANTS for key in LEVERAGE_STAT_KEYS
 )
+# index_strategies_report.STRATEGY_KEYS の写し（reporting から backtest は import しない）
+STRATEGY_KEYS = (
+    "allocation",
+    "regime",
+    "regime_atr_stop",
+    "buy_and_hold_qqq",
+    "buy_and_hold_spy",
+)
+YEARLY_COLUMNS = ("year",) + STRATEGY_KEYS
 
 
 def build_strategies_table(report: dict[str, Any]) -> pd.DataFrame:
@@ -42,7 +51,8 @@ def build_strategies_table(report: dict[str, Any]) -> pd.DataFrame:
 
 
 def build_leverage_table(report: dict[str, Any]) -> pd.DataFrame:
-    """regime_leverage_sweep のレバレッジごとに、損切り無しと有りの年率・落ち込み・Calmar の表。"""
+    """regime_leverage_sweep のレバレッジごとに、損切り無しと有りの年率・落ち込み・Calmar・
+    戻るまでの日数の表。"""
     rows = []
     for entry in report.get("regime_leverage_sweep") or []:
         row: dict[str, Any] = {"leverage": entry.get("leverage")}
@@ -58,15 +68,28 @@ def build_variants_table(report: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(report.get("regime_variant_sweep") or [])
 
 
+def build_yearly_table(report: dict[str, Any]) -> pd.DataFrame:
+    """yearly_returns の暦の年ごと（行）に、戦略ごと（列）の騰落率の表。無い年・戦略は欠け。"""
+    yearly = report.get("yearly_returns") or {}
+    years = sorted({year for returns in yearly.values() for year in (returns or {})})
+    rows = []
+    for year in years:
+        row: dict[str, Any] = {"year": year}
+        row.update({key: (yearly.get(key) or {}).get(year) for key in STRATEGY_KEYS})
+        rows.append(row)
+    return pd.DataFrame(rows, columns=list(YEARLY_COLUMNS))
+
+
 TABLE_BUILDERS: dict[str, Callable[[dict[str, Any]], pd.DataFrame]] = {
     "strategies": build_strategies_table,
     "leverage": build_leverage_table,
     "variants": build_variants_table,
+    "yearly": build_yearly_table,
 }
 
 
 def build_index_strategies_table(report: dict[str, Any], table: str) -> pd.DataFrame:
-    """table（strategies・leverage・variants）の表を返す。
+    """table（strategies・leverage・variants・yearly）の表を返す。
 
     Raises:
         ValueError: table が知らない名前のとき
