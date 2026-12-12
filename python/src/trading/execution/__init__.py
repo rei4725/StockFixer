@@ -12,7 +12,7 @@ from config.settings import (  # noqa: F401  re-export for tests/backward-compat
 )
 from src.trading.risk_manager import RiskManager  # noqa: F401  patch target 後方互換
 
-from .order_run import run_daily_orders  # noqa: F401
+from .order_run import order_run_stats, run_daily_orders  # noqa: F401
 from .params import (  # noqa: F401
     _apply_split_qty,
     _attach_dynamic_thresholds,
@@ -41,6 +41,7 @@ from .stats import OrderExecutionStats  # noqa: F401
 __all__ = [
     "OrderExecutionStats",
     "run_daily_orders",
+    "order_run_stats",
     "_compute_market_threshold_scale",
     "_resolve_base_threshold",
     "_attach_dynamic_thresholds",
