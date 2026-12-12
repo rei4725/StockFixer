@@ -1,6 +1,7 @@
 """週の段: 指数の流れの2つの戦略の長い期間のバックテストを results/ の JSON に書く（#2227）。
 
-土曜の週の DB の手入れの最後に呼ぶ。結果のファイルが無いか30日より古いときだけ、
+土曜の週の DB の手入れの最後に呼ぶ。結果のファイルが無いか30日より古いか、
+計算の値・期間の頭が今の値と違うときだけ（#3164）、
 1999-03-10 からの日次の値動きを取って計算する。発注・予想・学習の道には触れない。
 失敗は warning で飛ばし、週の道を止めない。
 """
@@ -67,14 +68,14 @@ def run_index_strategies_backtest_stage(
         # コンテナは UTC のため、日本時間の日付でファイルの名前と古さを決める
         today = today or now_jst().date()
         output_dir = output_dir or os.path.join(get_results_dir(), RESULTS_SUBDIR)
-        if is_report_fresh(output_dir, today):
+        # 判定と計算に同じ値を渡す。値が前の結果と違えば30日以内でも流し直す（#3164）
+        params = _default_params()
+        if is_report_fresh(output_dir, today, params=params, requested_start=HISTORY_START):
             logger.info("指数の流れの戦略のバックテスト: 30日以内の結果があるので流さない")
             return None
         # yfinance の end は含まないので、次の日を渡して今日までにする
         end = (pd.Timestamp(today) + pd.Timedelta(days=1)).date().isoformat()
-        report = build_index_strategies_report(
-            fetch or _fetch_daily, HISTORY_START, end, _default_params()
-        )
+        report = build_index_strategies_report(fetch or _fetch_daily, HISTORY_START, end, params)
         return write_index_strategies_report(report, today, output_dir)
     except Exception as e:
         logger.warning("指数の流れの戦略のバックテストを飛ばした: %s", e, exc_info=True)
