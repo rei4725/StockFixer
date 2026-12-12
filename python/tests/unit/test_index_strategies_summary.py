@@ -10,10 +10,12 @@ import pytest
 from src.reporting.index_strategies_summary import (
     LEVERAGE_COLUMNS,
     STRATEGY_COLUMNS,
+    YEARLY_COLUMNS,
     build_index_strategies_table,
     build_leverage_table,
     build_strategies_table,
     build_variants_table,
+    build_yearly_table,
     format_index_strategies_markdown,
     load_index_strategies_report,
 )
@@ -155,6 +157,65 @@ def test_markdown_writes_null_for_missing_calmar():
     assert lines[0].startswith("| strategy | cagr |")
     spy_line = [line for line in lines if "buy_and_hold_spy" in line][0]
     assert "null" in spy_line
+
+
+def _yearly_report():
+    return {
+        "yearly_returns": {
+            "regime": {"2008": -0.10, "2009": 0.25},
+            "buy_and_hold_spy": {"2009": 0.26, "2008": -0.37},
+        }
+    }
+
+
+def test_yearly_table_columns_and_values():
+    df = build_yearly_table(_yearly_report())
+    assert list(df.columns) == list(YEARLY_COLUMNS)
+    assert list(YEARLY_COLUMNS) == [
+        "year",
+        "allocation",
+        "regime",
+        "regime_atr_stop",
+        "buy_and_hold_qqq",
+        "buy_and_hold_spy",
+    ]
+    assert list(df["year"]) == ["2008", "2009"]
+    assert df.iloc[0]["regime"] == pytest.approx(-0.10)
+    assert df.iloc[0]["buy_and_hold_spy"] == pytest.approx(-0.37)
+    assert df.iloc[1]["regime"] == pytest.approx(0.25)
+    assert df.iloc[1]["buy_and_hold_spy"] == pytest.approx(0.26)
+    # JSON に無い戦略の列は欠け
+    assert df["allocation"].isna().all()
+
+
+def test_yearly_table_without_yearly_returns_is_empty():
+    df = build_yearly_table(_report())
+    assert df.empty
+    assert list(df.columns) == list(YEARLY_COLUMNS)
+    assert format_index_strategies_markdown(df) == "データなし"
+    assert list(build_index_strategies_table({}, "yearly").columns) == list(YEARLY_COLUMNS)
+
+
+def test_leverage_table_max_recovery_days():
+    df = build_leverage_table(_report())
+    assert "regime_max_recovery_days" in df.columns
+    assert "regime_atr_stop_max_recovery_days" in df.columns
+    assert list(df["regime_max_recovery_days"]) == [800, 1500]
+    assert list(df["regime_atr_stop_max_recovery_days"]) == [700, 1400]
+
+
+def test_cli_yearly_csv_header(tmp_path, monkeypatch, capsys):
+    report = _report()
+    report.update(_yearly_report())
+    path = tmp_path / "2026-12-05.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+    _run_cli(monkeypatch, ["--file", str(path), "--table", "yearly", "--format", "csv"])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == ",".join(YEARLY_COLUMNS)
+    assert len(lines) == 3
+    assert lines[1].startswith("2008,")
 
 
 def test_load_report_missing_file_returns_none(tmp_path):
