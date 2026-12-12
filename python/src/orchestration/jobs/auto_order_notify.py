@@ -55,6 +55,7 @@ def notify_auto_order_completion(stats, mode) -> None:
             details=order_trade_lines(stats),
             params_default_holdings=count_params_default_holdings(stats),
             params_gate_stopped=bool(count_params_gate(stats)),
+            held_without_prediction_symbols=stats.get("held_without_prediction_symbols"),
         )
     except Exception as e:
         logger.error("自動発注完了通知失敗: %s", e, exc_info=True)
