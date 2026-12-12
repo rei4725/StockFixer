@@ -2,6 +2,8 @@
 
 手順の本体は runner.py の run_order_steps にある。手順が例外で途中で落ちた朝も、
 記録（results/orders/<JST の日付>.json）を書いてから同じ例外を投げ直す（#1548）。
+投げ直す例外にはその朝の stats を持たせ、呼び出し元が出した売りを知らせてから投げられる
+ようにする（#3121。order_run_stats で取り出す）。
 """
 
 from src.domain.ports import (
@@ -16,6 +18,8 @@ from src.trading.brokers.base import BrokerBase
 from .gate_record import record_failed_run
 from .runner import run_order_steps
 from .stats import OrderExecutionStats, _new_stats
+
+_STATS_ATTR = "order_run_stats"
 
 
 def run_daily_orders(
@@ -47,4 +51,11 @@ def run_daily_orders(
         )
     except Exception as exc:
         record_failed_run(stats, exc, market=market, mode=mode)
+        setattr(exc, _STATS_ATTR, stats)  # 出した SL/TP と売りを知らせに載せる（#3121）
         raise
+
+
+def order_run_stats(error: BaseException) -> OrderExecutionStats | None:
+    """run_daily_orders が投げた例外から、その朝の stats を取り出す。持たない例外は None。"""
+    stats: OrderExecutionStats | None = getattr(error, _STATS_ATTR, None)
+    return stats
