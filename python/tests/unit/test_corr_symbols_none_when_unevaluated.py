@@ -64,7 +64,7 @@ class TestMorningRecordNull(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self._run(morning._CORR_OK, extra_patches=(failing,))
         record = self._assert_null()
-        self.assertTrue(record["correlation_blocked"])
+        self.assertIsNone(record["correlation_blocked"])  # 評価しなかった朝（#3100）
         self.assertEqual(record["buy_orders"], 0)
 
     def test_correlation_gate_error_morning_writes_null(self):
@@ -76,7 +76,7 @@ class TestMorningRecordNull(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self._run(morning._CORR_OK, extra_patches=(failing,))
         record = self._assert_null()
-        self.assertTrue(record["correlation_blocked"])
+        self.assertIsNone(record["correlation_blocked"])  # 評価しなかった朝（#3100）
         self.assertEqual(record["buy_orders"], 0)
 
     def test_evaluated_morning_keeps_values(self):
