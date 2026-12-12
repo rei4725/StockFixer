@@ -111,6 +111,63 @@ def test_lines_only_route_with_records(tmp_path):
     assert lines[4:] == ["| 1630 | 1 | 1 | 1 | 0 | 0 |", ""]
 
 
+def test_lines_count_max_positions_morning_as_risk_gate(tmp_path):
+    # 保有の上限の不合格は stop_active が False で trading_stopped は false のまま（#3115）
+    orders_dir = tmp_path / "orders"
+    _morning(
+        orders_dir,
+        "2026-11-10",
+        buy_orders=0,
+        trading_stopped=False,
+        reason_code="max_positions",
+    )
+    _rule(orders_dir, "2026-11-10", buy_orders=0, risk_gate_allowed=False)
+
+    lines = order_gate_lines(str(orders_dir), "2026-11")
+
+    assert lines[4:] == [
+        "| 0850 | 1 | 0 | 0 | 1 | 0 |",
+        "| 1630 | 1 | 0 | 0 | 1 | 0 |",
+        "",
+    ]
+
+
+def test_lines_count_risk_reason_codes_and_skip_unevaluated(tmp_path):
+    # reason_code が文字の朝を数え、null の朝と鍵の無い古い記録は数えない（#3115）
+    orders_dir = tmp_path / "orders"
+    _morning(orders_dir, "2026-11-02", trading_stopped=True, reason_code="daily_loss_limit")
+    _morning(orders_dir, "2026-11-03", trading_stopped=True, reason_code="consecutive_losses")
+    _morning(
+        orders_dir,
+        "2026-11-04",
+        trading_stopped=False,
+        reason_code="daily_loss_source_unavailable",
+    )
+    # 評価しなかった朝: 例外で落ちた朝・トークンが取れない朝は reason_code が null
+    _morning(
+        orders_dir,
+        "2026-11-05",
+        trading_stopped=False,
+        reason_code=None,
+        entry_error="boom",
+    )
+    _morning(
+        orders_dir,
+        "2026-11-06",
+        trading_stopped=False,
+        reason_code=None,
+        token_error="no token",
+    )
+    _morning(orders_dir, "2026-11-09", trading_stopped=False, reason_code=None)
+    # 鍵の無い古い記録
+    _morning(orders_dir, "2026-11-10", buy_orders=1)
+    _morning(orders_dir, "2026-11-11", trading_stopped=False)
+
+    lines = order_gate_lines(str(orders_dir), "2026-11")
+
+    assert lines[4:] == ["| 0850 | 8 | 1 | 0 | 3 | 0 |", ""]
+
+
 def test_lines_no_data_when_no_records(tmp_path):
     assert order_gate_lines(str(tmp_path / "orders"), "2026-11") == [_SECTION, "", _NO_DATA, ""]
 
