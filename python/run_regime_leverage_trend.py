@@ -6,6 +6,8 @@ regime_leverage_log を読み、日本時間の日付ごとに最後の action �
 ファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 --trades を渡すと、建てた日・決済の日・決済の理由・評価額・損益の率・保有日数の1往復ごとの表を
 出す（#2222）。
+--summary を渡すと、始めからの騰落・最大の落ち込み・年率・Calmar・往復と勝ちの数の1行の表を
+出す（#3095）。日次の回の行の評価額は安値で測った値なので、落ち込みは終値で測るより深めに出る。
 """
 
 import argparse
@@ -13,10 +15,13 @@ import sys
 from datetime import datetime
 
 from src.reporting.regime_leverage_trend import (
+    build_regime_leverage_equity_series,
     build_regime_leverage_round_trips,
+    build_regime_leverage_summary,
     build_regime_leverage_trend,
     format_regime_leverage_trend_markdown,
 )
+from src.trading.paper_drawdown import annualized_return, calmar, max_drawdown
 from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
 from src.utils.logger import get_logger
 
@@ -38,6 +43,12 @@ def parse_args():
         action="store_true",
         help="日ごとの表の代わりに、建ててから決済するまでの1往復ごとの表を出す",
     )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="始めからの騰落・最大の落ち込み・年率・Calmar・往復と勝ちの数の1行の表を出す"
+        "（評価額は日次の回の安値で測るため、落ち込みは終値より深めに出る）",
+    )
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
     return parser.parse_args()
@@ -46,11 +57,19 @@ def parse_args():
 def main():
     args = parse_args()
     rows = load_regime_leverage_log(since=args.since)
-    df = (
-        build_regime_leverage_round_trips(rows)
-        if args.trades
-        else build_regime_leverage_trend(rows)
-    )
+    if args.summary:
+        equity = build_regime_leverage_equity_series(rows)
+        df = build_regime_leverage_summary(
+            equity,
+            build_regime_leverage_round_trips(rows),
+            max_drawdown=max_drawdown(equity),
+            annualized_return=annualized_return(equity),
+            calmar=calmar(equity),
+        )
+    elif args.trades:
+        df = build_regime_leverage_round_trips(rows)
+    else:
+        df = build_regime_leverage_trend(rows)
 
     text = (
         df.to_csv(index=False)
