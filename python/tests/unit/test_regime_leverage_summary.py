@@ -4,6 +4,7 @@ import sys
 from datetime import datetime
 from typing import Optional
 
+import pandas as pd
 import pytest
 import run_regime_leverage_trend
 
@@ -27,6 +28,8 @@ _SUMMARY_COLUMNS = [
     "round_trips",
     "closed_trips",
     "wins",
+    "peak_date",
+    "current_drawdown",
 ]
 
 
@@ -98,6 +101,38 @@ def test_summary_counts_trips_and_takes_computed_values():
     assert row["round_trips"] == 3
     assert row["closed_trips"] == 2
     assert row["wins"] == 1
+
+
+def test_summary_reports_peak_date_and_current_drawdown():
+    rows = _rows()
+    equity = build_regime_leverage_equity_series(rows)
+    trips = build_regime_leverage_round_trips(rows)
+
+    df = build_regime_leverage_summary(
+        equity, trips, max_drawdown=0.14, annualized_return=-0.3, calmar=None
+    )
+
+    row = df.iloc[0]
+    assert row["peak_date"] == "2026-11-04"
+    assert row["current_drawdown"] == pytest.approx(1 - 990_000.0 / 1_100_000.0)
+
+
+def test_summary_current_drawdown_is_zero_when_last_day_is_peak():
+    equity = pd.Series(
+        [1_000_000.0, 1_100_000.0, 1_050_000.0, 1_100_000.0],
+        index=pd.DatetimeIndex(
+            pd.to_datetime(["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"])
+        ),
+    )
+    trips = build_regime_leverage_round_trips([])
+
+    df = build_regime_leverage_summary(
+        equity, trips, max_drawdown=None, annualized_return=None, calmar=None
+    )
+
+    row = df.iloc[0]
+    assert row["peak_date"] == "2026-11-06"
+    assert row["current_drawdown"] == pytest.approx(0.0)
 
 
 def test_summary_with_no_rows_is_empty_with_columns():

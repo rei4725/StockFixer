@@ -62,6 +62,8 @@ _SUMMARY_COLUMNS = [
     "round_trips",
     "closed_trips",
     "wins",
+    "peak_date",
+    "current_drawdown",
 ]
 
 logger = get_logger(__name__)
@@ -241,11 +243,15 @@ def build_regime_leverage_summary(
     build_regime_leverage_round_trips の表。落ち込み・年率・Calmar は呼ぶ側が計算した値を受け取る。
     日次の回の行の評価額は安値で測った値なので、max_drawdown は終値で測るより深めに出る。
     wins は決済した往復のうち return_rate > 0 の数。
+    peak_date は最高値を付けた日のうち最後の日、current_drawdown は 1 - 最後の評価額 / 最高値
+    （#3117）。最高値が 0 以下なら current_drawdown は空にする。
     """
     if equity.empty:
         return pd.DataFrame(columns=_SUMMARY_COLUMNS)
     first = float(equity.iloc[0])
     last = float(equity.iloc[-1])
+    peak = float(equity.max())
+    peak_date = equity.index[equity.to_numpy() == peak][-1]
     closed = round_trips["return_rate"].dropna()
     record = {
         "first_date": equity.index[0].date().isoformat(),
@@ -260,6 +266,8 @@ def build_regime_leverage_summary(
         "round_trips": len(round_trips),
         "closed_trips": len(closed),
         "wins": int((closed > 0).sum()),
+        "peak_date": peak_date.date().isoformat(),
+        "current_drawdown": 1.0 - last / peak if peak > 0 else None,
     }
     return pd.DataFrame([record], columns=_SUMMARY_COLUMNS, dtype=object)
 
