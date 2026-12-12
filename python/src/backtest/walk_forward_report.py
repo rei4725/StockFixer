@@ -24,6 +24,7 @@ from src.backtest.walk_forward_progress import (
     partial_path,
     remove_other_weeks,
     start_partial,
+    targets_key,
     week_key_at,
 )
 from src.utils.data_path_utils import ensure_dir, get_results_dir
@@ -335,7 +336,10 @@ def run_walk_forward_comparison_report(
     week_key = week_key_at()
     remove_other_weeks(report_dir, week_key)
     progress_path = partial_path(report_dir, week_key)
-    state = load_partial_state(progress_path, run_params)
+    target_keys = {(str(t.market), str(t.symbol)) for t in targets}
+    # 印は対象の銘柄の組が同じ回のときだけ使う。試しの回の印で週の分を縮めない（#3152）
+    target_set = targets_key(target_keys)
+    state = load_partial_state(progress_path, run_params, target_set)
     # 同じ週・同じ条件で全部済んでいれば、回し直さず前に書いたファイルの道を返す（#2950）
     if state.done is not None and Path(str(state.done.get("summary_path"))).exists():
         logger.info(
@@ -346,7 +350,6 @@ def run_walk_forward_comparison_report(
     # wf_summary を書いた後に消えた回は、同じ名前で書き直して同じ週の分を2つにしない（#2950）
     if state.writing_ts is not None:
         ts = state.writing_ts
-    target_keys = {(str(t.market), str(t.symbol)) for t in targets}
     rows: list[dict[str, Any]] = [
         r for r in state.rows if (str(r.get("market")), str(r.get("symbol"))) in target_keys
     ]
@@ -355,7 +358,8 @@ def run_walk_forward_comparison_report(
     failed = sum(1 for r in rows if r.get("error") is not None)
     if rows:
         logger.info(f"[WF] 途中のファイルから続ける: {progress_path.name} 済み={len(rows)}")
-    start_partial(progress_path, run_params, rows, writing_ts=state.writing_ts)
+    # 対象の外の銘柄の済んだ行とほかの回の印も残し、全銘柄の回の続きを消さない（#3152）
+    start_partial(progress_path, run_params, state.rows, marks=state.marks)
 
     for task in targets:
         market = task.market
@@ -430,7 +434,7 @@ def run_walk_forward_comparison_report(
 
     current_df = pd.DataFrame(rows)
     if state.writing_ts is None:
-        _mark(mark_writing, progress_path, ts)
+        _mark(lambda p, v: mark_writing(p, v, target_set), progress_path, ts)
     summary_path = report_dir / f"wf_summary_{ts}.csv"
     current_df.to_csv(summary_path, index=False, encoding="utf-8-sig")
 
@@ -468,7 +472,7 @@ def run_walk_forward_comparison_report(
         "failed_symbols": _failed_symbol_lines(rows, _FAILED_RESULT_LIMIT),
     }
     # 全部済んだ週の途中のファイルは消さず、済んだ印を残す。補完の回はこれを返す（#2950）
-    _mark(mark_done, progress_path, result)
+    _mark(lambda p, v: mark_done(p, v, target_set), progress_path, result)
 
     logger.info(
         "Walk-Forward比較レポート完了: "
