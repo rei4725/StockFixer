@@ -9,6 +9,7 @@ index_strategies と index_strategies_stop の関数を使う。発注・予想�
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -52,6 +53,13 @@ STRATEGY_KEYS = (
     "regime_atr_stop",
     "buy_and_hold_qqq",
     "buy_and_hold_spy",
+)
+# 今の build_index_strategies_report が書く鍵。いちばん新しい結果のファイルに1つでも無ければ、
+# 前のコードで書かれた結果とみなし、30日以内でも流し直す（#3114）
+REQUIRED_REPORT_KEYS = (
+    "regime_variant_sweep",
+    "yearly_returns",
+    "max_drawdown_period",
 )
 _FILE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
@@ -290,10 +298,30 @@ def latest_report_date(output_dir: str) -> Optional[date]:
     return max(dates) if dates else None
 
 
+def _has_required_keys(path: str) -> bool:
+    """結果のファイルが読める JSON の辞書で、REQUIRED_REPORT_KEYS が全部あれば True。"""
+    try:
+        with open(path, encoding="utf-8") as f:
+            content = json.load(f)
+    except (OSError, ValueError):
+        logger.warning("結果のファイルが読めないので流し直す: %s", path, exc_info=True)
+        return False
+    if not isinstance(content, dict):
+        logger.warning("結果のファイルの中身が辞書でないので流し直す: %s", path)
+        return False
+    missing = [key for key in REQUIRED_REPORT_KEYS if key not in content]
+    if missing:
+        logger.info("結果のファイルに今のコードの書く鍵が無いので流し直す: %s %s", path, missing)
+        return False
+    return True
+
+
 def is_report_fresh(output_dir: str, today: date, fresh_days: int = FRESH_DAYS) -> bool:
-    """いちばん新しいファイルが fresh_days 日以内なら True（流し直さない）。"""
+    """いちばん新しいファイルが fresh_days 日以内で、今のコードの書く鍵が全部あれば True。"""
     latest = latest_report_date(output_dir)
-    return latest is not None and (today - latest).days <= fresh_days
+    if latest is None or (today - latest).days > fresh_days:
+        return False
+    return _has_required_keys(os.path.join(output_dir, f"{latest.isoformat()}.json"))
 
 
 def write_index_strategies_report(report: dict[str, Any], as_of: date, output_dir: str) -> str:

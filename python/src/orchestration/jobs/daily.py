@@ -270,7 +270,7 @@ def run_daily_auto_order():
     from src.infrastructure.persistence.trade_diff_repository import PostgresTradeDiffSink
     from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
     from src.trading.brokers.account.factory import make_order_broker
-    from src.trading.execution import run_daily_orders
+    from src.trading.execution import order_run_stats, run_daily_orders
 
     mode = os.environ.get("AUTO_TRADE_MODE", "paper")
     logger.info("=== 自動発注開始 (mode=%s) ===", mode)
@@ -320,13 +320,21 @@ def run_daily_auto_order():
     except Exception as e:
         # 期限を過ぎた保有の決済は先に走らせてある（#932）
         logger.error("自動発注失敗: %s", e, exc_info=True)
-        raise
+        order_error, stats = e, order_run_stats(e)  # 出した売りを知らせてから投げる（#3121）
+        if stats is None:
+            raise
+    else:
+        order_error = None
     record_loss_limit_streak(stats)  # NF-303-2 の連続回数（#934）
 
     notify_auto_order_completion(stats, mode)  # Discord 完了通知
     notify_stale_prediction(stats)
     notify_correlation_blocked(stats)  # 相関リスク警告通知
 
+    if order_error is not None:
+        if horizon_exit_error is not None:
+            order_error.add_note(f"ホライズン決済チェックも失敗: {horizon_exit_error!r}")
+        raise order_error
     if horizon_exit_error is not None:
         raise horizon_exit_error
     # 注文ごとの失敗（SL/TP の売りを含む）も知らせの後にジョブの失敗にする（#1074）。
