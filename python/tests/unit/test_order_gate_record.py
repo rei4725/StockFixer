@@ -269,7 +269,7 @@ class TestOrderGateRecord(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self._run(_ALLOWED, _CORR_OK, extra_patches=(failing,))
         record = self._read()
-        self.assertTrue(record["correlation_blocked"])
+        self.assertIsNone(record["correlation_blocked"])  # 評価しなかった朝は null（#3100）
         self.assertIn("corr down", record["entry_error"])
         self.assertEqual(record["buy_orders"], 0)
 
