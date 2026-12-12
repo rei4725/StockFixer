@@ -1,6 +1,7 @@
-"""decision_builders._held_position_noop の直のテスト(#3081)。
+"""decision_builders._held_position_noop と _closed_position_decision の直のテスト(#3081・#3153)。
 
-置き換え前の service.py の組み立て(weekly_noop と daily_noop)と同じ12の欄になることを確かめる。
+_held_position_noop は、置き換え前の service.py の組み立て(weekly_noop と daily_noop)と
+同じ12の欄になることを確かめる。_closed_position_decision は、決済の行が建玉の欄を空にすることを確かめる。
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from datetime import datetime, timezone
 import pytest
 
 from src.trading.regime_leverage_strategy.decision_builders import (
+    _closed_position_decision,
     _held_position_noop,
 )
 from src.trading.regime_leverage_strategy.types import (
@@ -100,6 +102,57 @@ def test_held_position_noop_matches_previous_build(
     assert got.entry_commission_jpy == 2475.0
     assert got.equity_at_entry_jpy == 1_000_000.0
     assert got.stop_price_jpy == 81000.0
+    assert got.equity_now_jpy == equity_now_jpy
+    assert got.maintenance_ratio == maintenance_ratio
+    assert got.executed_at is None
+
+
+@pytest.mark.parametrize("maintenance_ratio", [None, 0.2431])
+@pytest.mark.parametrize(
+    "reason, spy_price_usd, usdjpy_rate, equity_now_jpy",
+    [
+        ("regime_flip", 580.75, 150.4, 1_034_567.8),
+        ("margin_call", 402.1, 148.9, 512_345.6),
+        ("initial_stop", 540.3, 149.5, 905_432.1),
+    ],
+)
+def test_closed_position_decision_clears_position_fields(
+    reason: str,
+    spy_price_usd: float,
+    usdjpy_rate: float,
+    equity_now_jpy: float,
+    maintenance_ratio: float | None,
+) -> None:
+    """決済の行は建玉の欄を空にし、渡した値だけを写す(#3153)。
+
+    maintenance_ratio が None の回は引数を渡さない(週次の regime_flip と同じ呼び方)。
+    """
+    if maintenance_ratio is None:
+        got = _closed_position_decision(
+            reason=reason,
+            spy_price_usd=spy_price_usd,
+            usdjpy_rate=usdjpy_rate,
+            equity_now_jpy=equity_now_jpy,
+        )
+    else:
+        got = _closed_position_decision(
+            reason=reason,
+            spy_price_usd=spy_price_usd,
+            usdjpy_rate=usdjpy_rate,
+            equity_now_jpy=equity_now_jpy,
+            maintenance_ratio=maintenance_ratio,
+        )
+
+    assert got.action == "exit"
+    assert got.reason == reason
+    assert got.spy_price_usd == spy_price_usd
+    assert got.usdjpy_rate == usdjpy_rate
+    assert got.shares == 0.0
+    assert got.entry_date is None
+    assert got.entry_price_jpy is None
+    assert got.entry_commission_jpy is None
+    assert got.equity_at_entry_jpy is None
+    assert got.stop_price_jpy is None
     assert got.equity_now_jpy == equity_now_jpy
     assert got.maintenance_ratio == maintenance_ratio
     assert got.executed_at is None
