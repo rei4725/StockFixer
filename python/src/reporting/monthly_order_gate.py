@@ -19,31 +19,46 @@ _HEADER = (
     "| 道 | 記録の日数 | 新規買いの数 | 相関の門で止めた日数 "
     "| リスクの門で止めた日数 | 予想が古かった日数 |"
 )
-# 道ごとの、門で止めた印の列と、止めたときの値（8:50 は True、16:30 は allowed が False）
+# 道ごとの、相関の門で止めた印の列と、止めたときの値（8:50 は True、16:30 は allowed が False）
 _CORRELATION = {
     ROUTE_MORNING: ("correlation_blocked", True),
     ROUTE_RULE: ("correlation_gate_allowed", False),
 }
-_RISK = {
-    ROUTE_MORNING: ("trading_stopped", True),
-    ROUTE_RULE: ("risk_gate_allowed", False),
-}
+_RULE_RISK = ("risk_gate_allowed", False)
+# 8:50 のリスクの門は、ゲートが不合格だった朝（reason_code が文字）で数える（#3115）。
+# 保有の上限の不合格は trading_stopped が False のままで、16:30 の risk_gate_allowed とそろわなかった。
+# reason_code の鍵が無い前の記録は、今までどおり trading_stopped が True の朝も数える
+_MORNING_REASON = "reason_code"
+_MORNING_STOPPED = "trading_stopped"
 _STALE = "stale_prediction_reason"
+
+
+def _mask_where(df: pd.DataFrame, column: str, value: bool) -> pd.Series:
+    """column が value の行の印（欠けは外す）。"""
+    return df[column].fillna(not value).astype(bool) == value
 
 
 def _days_where(df: pd.DataFrame, column: str, value: bool) -> int:
     """column が value の行の日数（欠けは数えない）。"""
-    mask = df[column].fillna(not value).astype(bool) == value
+    return int(df.loc[_mask_where(df, column, value), "date"].nunique())
+
+
+def _risk_days(df: pd.DataFrame, route: str) -> int:
+    """リスクの門で止めた日数。8:50 は reason_code が文字の朝、16:30 は allowed が False の日。"""
+    if route != ROUTE_MORNING:
+        return _days_where(df, *_RULE_RISK)
+    reason = df[_MORNING_REASON].astype("string")
+    mask = reason.notna() & (reason.str.len() > 0)
+    mask = mask.fillna(False).astype(bool) | _mask_where(df, _MORNING_STOPPED, True)
     return int(df.loc[mask, "date"].nunique())
 
 
 def _route_line(df: pd.DataFrame, route: str) -> str:
     corr_column, corr_value = _CORRELATION[route]
-    risk_column, risk_value = _RISK[route]
     days = int(df["date"].nunique())
     buys = int(df["buy_orders"].sum(skipna=True))
     corr = _days_where(df, corr_column, corr_value)
-    risk = _days_where(df, risk_column, risk_value)
+    risk = _risk_days(df, route)
     stale = _days_where(df, _STALE, True)
     return f"| {route} | {days} | {buys} | {corr} | {risk} | {stale} |"
 
