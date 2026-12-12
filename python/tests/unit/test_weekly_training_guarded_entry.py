@@ -14,7 +14,11 @@ from filelock import Timeout
 
 from src.orchestration.jobs import weekly_training_guarded as guarded
 from src.orchestration.types import GuardedWeeklyTrainingOutcome
-from src.prediction.shadow_record import save_weekly_shadow_record
+from src.prediction.shadow_record import (
+    ShadowRecordUnreadableError,
+    save_weekly_shadow_record,
+    weekly_shadow_record_path,
+)
 
 _CHALLENGERS = ["UnifiedStockXGBoost_challenger", "UnifiedStockLightGBM_challenger"]
 _JST = timezone(timedelta(hours=9))
@@ -77,6 +81,65 @@ def test_retrain_skipped_week_counts_as_done(models_dir):
     assert result.outcome is GuardedWeeklyTrainingOutcome.ALREADY_DONE
     assert result.continue_daily_prediction is True
     train.assert_not_called()
+
+
+def test_only_one_challenger_trained_this_week_is_not_done(models_dir):
+    """片方の challenger だけが今週学び直され、記録が無い週は済んでいないと数える（#3132）。"""
+    now = datetime.now(timezone.utc)
+    unified = models_dir / "models" / "unified"
+    _write_challenger(unified, _CHALLENGERS[0], now)
+    _write_challenger(unified, _CHALLENGERS[1], now - timedelta(days=10))
+    assert guarded._weekly_training_done_this_week() is False
+
+
+def test_only_one_challenger_trained_proceeds_to_training(models_dir):
+    """片方だけ学んだ週は、日次の道の入口が学習へ進む（#3132）。"""
+    now = datetime.now(timezone.utc)
+    unified = models_dir / "models" / "unified"
+    _write_challenger(unified, _CHALLENGERS[0], now)
+    _write_challenger(unified, _CHALLENGERS[1], now - timedelta(days=10))
+    lock = _lock_mock()
+    with (
+        patch("src.prediction.backtest_promotion.state.unified_model_lock", return_value=lock),
+        patch("src.orchestration.jobs.weekly_training._run_weekly_training_locked") as train,
+    ):
+        result = guarded.try_weekly_training_in_daily_run(now=_BEFORE_DEADLINE)
+    assert result.outcome is GuardedWeeklyTrainingOutcome.TRAINED
+    train.assert_called_once_with()
+
+
+def test_unreadable_shadow_record_is_not_done_and_warns(models_dir, caplog):
+    """記録のファイルが在るのに壊れていれば、WARNING を出して済んでいないと数える（#3132）。"""
+    old = datetime.now(timezone.utc) - timedelta(days=10)
+    for name in _CHALLENGERS:
+        _write_challenger(models_dir / "models" / "unified", name, old)
+    path = weekly_shadow_record_path(datetime.now(timezone.utc))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{not json", encoding="utf-8")
+    with caplog.at_level(logging.WARNING):
+        assert guarded._weekly_training_done_this_week() is False
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "影の比べの記録で確かめられず" in r.getMessage()
+    ]
+    assert warnings
+    assert warnings[-1].exc_info is not None
+    assert isinstance(warnings[-1].exc_info[1], ShadowRecordUnreadableError)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [{"retrain_skipped": False}, {"shadow_evaluated": True}],
+    ids=["retrain_skipped_false", "retrain_skipped_missing"],
+)
+def test_record_without_retrain_skipped_is_not_done(models_dir, record):
+    """記録があっても retrain_skipped が真でなければ済んでいないと数える（#3132）。"""
+    old = datetime.now(timezone.utc) - timedelta(days=10)
+    for name in _CHALLENGERS:
+        _write_challenger(models_dir / "models" / "unified", name, old)
+    save_weekly_shadow_record(record)
+    assert guarded._weekly_training_done_this_week() is False
 
 
 def test_past_deadline_skips_training(models_dir):
