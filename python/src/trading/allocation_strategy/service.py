@@ -1,5 +1,6 @@
 """配分戦略(TQQQ 80% / 短期債 20%目安、約2年ごとリバランス)のペーパートレード実行ロジック。"""
 
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -90,7 +91,7 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
     shy_qty_after = shy_target_value / shy_price
     cash_after = total_value - (tqqq_qty_after * tqqq_price + shy_qty_after * shy_price)
 
-    insert_snapshot(
+    outcome = RebalanceOutcome(
         action=action,
         tqqq_price=tqqq_price,
         shy_price=shy_price,
@@ -101,15 +102,5 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
         shy_qty_after=shy_qty_after,
         cash_after=cash_after,
     )
-
-    return RebalanceOutcome(
-        action=action,
-        tqqq_price=tqqq_price,
-        shy_price=shy_price,
-        tqqq_qty_before=tqqq_qty_before,
-        shy_qty_before=shy_qty_before,
-        cash_before=cash_before,
-        tqqq_qty_after=tqqq_qty_after,
-        shy_qty_after=shy_qty_after,
-        cash_after=cash_after,
-    )
+    insert_snapshot(**asdict(outcome))
+    return outcome

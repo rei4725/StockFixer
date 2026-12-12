@@ -3,6 +3,7 @@
 月次 KPI レポートと戦略ファクトリー夜間バッチ。
 """
 
+from dataclasses import asdict
 from typing import TYPE_CHECKING, Optional, Sequence
 
 import pandas as pd
@@ -407,17 +408,7 @@ def run_allocation_rebalance_job() -> None:
     try:
         from src.reporting.discord.discord_utils import send_allocation_rebalance_report
 
-        send_allocation_rebalance_report(
-            action=outcome.action,
-            tqqq_price=outcome.tqqq_price,
-            shy_price=outcome.shy_price,
-            tqqq_qty_before=outcome.tqqq_qty_before,
-            shy_qty_before=outcome.shy_qty_before,
-            cash_before=outcome.cash_before,
-            tqqq_qty_after=outcome.tqqq_qty_after,
-            shy_qty_after=outcome.shy_qty_after,
-            cash_after=outcome.cash_after,
-        )
+        send_allocation_rebalance_report(**asdict(outcome))
     except Exception as e:
         logger.error("配分戦略通知失敗: %s", e, exc_info=True)
 
