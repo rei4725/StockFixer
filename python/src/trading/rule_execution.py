@@ -76,6 +76,7 @@ def execute_rule_paper_trades(
     allow_new_buys: bool = True,
     record_gate: bool = False,
     unavailable_symbols: Sequence[UnavailableSymbol] = (),
+    defer_buy_step_error: bool = False,
 ) -> dict[str, Any]:
     """
     シグナルに基づきペーパートレードを実行する。
@@ -100,6 +101,8 @@ def execute_rule_paper_trades(
             record_gate=True のとき、そのまま記録に写し、保有中の銘柄を別の一覧にも写す
             （#1520）。判定と注文には使わない。保有のうち signals にも unavailable_symbols にも
             入らない銘柄は、判定の対象に入らなかった保有として記録に写す（#1527）
+        defer_buy_step_error: True なら新規買いの判定の手順の例外を投げずに、戻り値の
+            "buy_step_error" に入れて返す。呼び出し元が知らせの後に投げる（16:00 のジョブ。#3122）
 
     Returns:
         {"buy_orders": int, "sell_orders": int, "skipped": int, "errors": int,
@@ -407,9 +410,9 @@ def execute_rule_paper_trades(
             held_symbols=held_symbols,
             signals=signals,
         )
-    if buy_step_error is not None:
+    if buy_step_error is not None and not defer_buy_step_error:
         raise buy_step_error
-    return {
+    stats: dict[str, Any] = {
         "buy_orders": buy_orders,
         "sell_orders": sell_orders,
         "skipped": skipped,
@@ -417,3 +420,7 @@ def execute_rule_paper_trades(
         # 知らせに理由ごとの数を出すため、記録と同じ数を返す（#2114）
         "skip_reasons": dict(skip_reasons),
     }
+    if buy_step_error is not None:
+        # 呼び出し元が知らせの後に投げる（#3122）
+        stats["buy_step_error"] = buy_step_error
+    return stats
