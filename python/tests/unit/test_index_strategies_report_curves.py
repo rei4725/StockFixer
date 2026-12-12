@@ -115,6 +115,7 @@ def test_report_keys_and_order_unchanged(report):
         "regime_variant_sweep",
         "yearly_returns",
         "max_drawdown_period",
+        "regime_exposure_stats",
     ]
     assert list(report["strategies"]) == [
         "allocation",
