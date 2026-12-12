@@ -328,8 +328,10 @@ class TestRecoveryAfterFailedOrders:
             self._fail_then_recover(tmp_path / "state.json")
 
         assert self._orders() == [("1000", _SELL), ("3000", _BUY)]
-        # この形の失敗の回は知らせの前に落ちるので、知らせは補完の回の1通だけになる
-        assert send_signals.call_count == 1
+        # この形の失敗の回も、出した SELL を知らせてから落ちるので、知らせは2通になる（#3122）
+        assert send_signals.call_count == 2
+        failed_notice = send_signals.call_args_list[0].kwargs
+        assert (failed_notice["buy_orders"], failed_notice["sell_orders"]) == (0, 1)
 
     def test_no_effective_rules_day_notifies_twice_and_stops(self, tmp_path):
         """有効ルールが0銘柄の日は、補完でも0銘柄のまま知らせが1通増え、そこで止まること"""

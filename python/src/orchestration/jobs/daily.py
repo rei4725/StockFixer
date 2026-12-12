@@ -536,6 +536,7 @@ def run_daily_rule_signals() -> None:
             allow_new_buys=not mostly_unavailable,
             record_gate=True,
             unavailable_symbols=batch.unavailable,
+            defer_buy_step_error=True,
         )
         if mostly_unavailable:
             logger.warning(
@@ -562,6 +563,8 @@ def run_daily_rule_signals() -> None:
     errors = trade_stats.get("errors", 0)
     if errors > 0:
         logger.error("日次ルールシグナルで注文の失敗が %d 件あった", errors)
+    if trade_stats.get("buy_step_error") is not None:  # 新規買いの判定の手順の失敗（#3122）
+        raise trade_stats["buy_step_error"]
     if mostly_unavailable:
         _raise_rule_signals_mostly_unavailable_after_notify(batch, errors)
     if errors > 0:
