@@ -328,17 +328,22 @@ def latest_report_date(output_dir: str) -> Optional[date]:
     return max(dates) if dates else None
 
 
-def _has_required_keys(path: str) -> bool:
-    """結果のファイルが読める JSON の辞書で、REQUIRED_REPORT_KEYS が全部あれば True。"""
+def _load_report(path: str) -> Optional[dict[str, Any]]:
+    """結果のファイルを読み、JSON の辞書なら返す。読めないか辞書でなければ None。"""
     try:
         with open(path, encoding="utf-8") as f:
             content = json.load(f)
     except (OSError, ValueError):
         logger.warning("結果のファイルが読めないので流し直す: %s", path, exc_info=True)
-        return False
+        return None
     if not isinstance(content, dict):
         logger.warning("結果のファイルの中身が辞書でないので流し直す: %s", path)
-        return False
+        return None
+    return content
+
+
+def _has_required_keys(content: dict[str, Any], path: str) -> bool:
+    """REQUIRED_REPORT_KEYS が全部あれば True。"""
     missing = [key for key in REQUIRED_REPORT_KEYS if key not in content]
     if missing:
         logger.info("結果のファイルに今のコードの書く鍵が無いので流し直す: %s %s", path, missing)
@@ -346,12 +351,51 @@ def _has_required_keys(path: str) -> bool:
     return True
 
 
-def is_report_fresh(output_dir: str, today: date, fresh_days: int = FRESH_DAYS) -> bool:
-    """いちばん新しいファイルが fresh_days 日以内で、今のコードの書く鍵が全部あれば True。"""
+def _differing_inputs(
+    content: dict[str, Any],
+    params: Optional[IndexStrategyParams],
+    requested_start: Optional[str],
+) -> list[str]:
+    """ファイルの計算の値と期間の頭のうち、今の値と違う鍵を返す（渡さなかったものは比べない。#3164）。"""
+    differing: list[str] = []
+    if params is not None:
+        written = content.get("params")
+        written = written if isinstance(written, dict) else {}
+        current = asdict(params)
+        keys = sorted(set(current) | set(written))
+        differing += [f"params.{k}" for k in keys if written.get(k) != current.get(k)]
+    if requested_start is not None:
+        period = content.get("period")
+        written_start = period.get("requested_start") if isinstance(period, dict) else None
+        if written_start != requested_start:
+            differing.append("period.requested_start")
+    return differing
+
+
+def is_report_fresh(
+    output_dir: str,
+    today: date,
+    fresh_days: int = FRESH_DAYS,
+    params: Optional[IndexStrategyParams] = None,
+    requested_start: Optional[str] = None,
+) -> bool:
+    """いちばん新しいファイルが fresh_days 日以内で、今のコードの書く鍵が全部あれば True。
+
+    params・requested_start を渡すと、ファイルの params と period.requested_start が
+    今の値と同じときだけ True にする（鍵の無い古いファイルは流し直す側。#3164）。
+    """
     latest = latest_report_date(output_dir)
     if latest is None or (today - latest).days > fresh_days:
         return False
-    return _has_required_keys(os.path.join(output_dir, f"{latest.isoformat()}.json"))
+    path = os.path.join(output_dir, f"{latest.isoformat()}.json")
+    content = _load_report(path)
+    if content is None or not _has_required_keys(content, path):
+        return False
+    differing = _differing_inputs(content, params, requested_start)
+    if differing:
+        logger.info("結果のファイルの計算の値が今の値と違うので流し直す: %s %s", path, differing)
+        return False
+    return True
 
 
 def write_index_strategies_report(report: dict[str, Any], as_of: date, output_dir: str) -> str:

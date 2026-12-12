@@ -4,6 +4,7 @@ import json
 import math
 import os
 from contextlib import contextmanager
+from dataclasses import asdict
 from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -18,6 +19,7 @@ from src.backtest.index_strategies_report import (
     LEVERAGE_SWEEP,
     REQUIRED_REPORT_KEYS,
     STRATEGY_KEYS,
+    IndexStrategyParams,
     build_index_strategies_report,
     is_report_fresh,
     spliced_bond_returns,
@@ -153,7 +155,12 @@ def _complete_report_text() -> str:
 
 
 def test_stage_skips_when_recent_file_exists(tmp_path):
-    (tmp_path / "2026-11-28.json").write_text(_complete_report_text(), encoding="utf-8")
+    from src.orchestration.jobs.index_strategies_stage import _default_params
+
+    # 計算の値と期間の頭が今の値と同じ30日以内のファイル（#3164）
+    (tmp_path / "2026-11-28.json").write_text(
+        _report_text_with(asdict(_default_params())), encoding="utf-8"
+    )
     fetch = MagicMock()
 
     assert run_index_strategies_backtest_stage(_TODAY, fetch, str(tmp_path)) is None
@@ -213,6 +220,70 @@ def test_fresh_looks_only_at_latest_file(tmp_path):
     (tmp_path / "2026-11-28.json").write_text("{}", encoding="utf-8")
 
     assert not is_report_fresh(str(tmp_path), _TODAY)
+
+
+def _report_text_with(params: dict, requested_start: str = HISTORY_START) -> str:
+    """鍵がそろい、計算の値と期間の頭を書いた結果のファイルの中身（#3164）。"""
+    content: dict = {key: {} for key in REQUIRED_REPORT_KEYS}
+    content["params"] = params
+    content["period"] = {"requested_start": requested_start}
+    return json.dumps(content)
+
+
+def test_fresh_is_true_when_params_and_start_match(tmp_path):
+    params = IndexStrategyParams()
+    (tmp_path / "2026-11-28.json").write_text(_report_text_with(asdict(params)), encoding="utf-8")
+
+    assert is_report_fresh(str(tmp_path), _TODAY, params=params, requested_start=HISTORY_START)
+
+
+@pytest.mark.parametrize(
+    "key, value",
+    [
+        ("lev_ratio", 0.7),
+        ("rebalance_days", 252),
+        ("regime_symbol", "QQQ"),
+        ("regime_leverage", 1.5),
+        ("atr_mult", 2.5),
+        ("annual_interest", 0.04),
+    ],
+)
+def test_fresh_is_false_when_one_param_differs(tmp_path, key, value):
+    params = IndexStrategyParams()
+    written = {**asdict(params), key: value}
+    (tmp_path / "2026-11-28.json").write_text(_report_text_with(written), encoding="utf-8")
+
+    assert not is_report_fresh(str(tmp_path), _TODAY, params=params, requested_start=HISTORY_START)
+
+
+def test_fresh_is_false_when_requested_start_differs(tmp_path):
+    params = IndexStrategyParams()
+    (tmp_path / "2026-11-28.json").write_text(
+        _report_text_with(asdict(params), requested_start="2000-01-03"), encoding="utf-8"
+    )
+
+    assert not is_report_fresh(str(tmp_path), _TODAY, params=params, requested_start=HISTORY_START)
+
+
+def test_fresh_is_false_when_old_file_lacks_params(tmp_path):
+    (tmp_path / "2026-11-28.json").write_text(_complete_report_text(), encoding="utf-8")
+
+    assert not is_report_fresh(
+        str(tmp_path), _TODAY, params=IndexStrategyParams(), requested_start=HISTORY_START
+    )
+
+
+def test_stage_reruns_when_recent_file_has_other_params(tmp_path):
+    from src.orchestration.jobs.index_strategies_stage import _default_params
+
+    written = {**asdict(_default_params()), "regime_leverage": 9.0}
+    (tmp_path / "2026-11-28.json").write_text(_report_text_with(written), encoding="utf-8")
+    fetch = MagicMock(side_effect=_fake_fetch)
+
+    path = run_index_strategies_backtest_stage(_TODAY, fetch, str(tmp_path))
+
+    fetch.assert_called()
+    assert path == os.path.join(str(tmp_path), "2026-12-05.json")
 
 
 def test_stage_rewrites_recent_file_lacking_keys(tmp_path):
