@@ -147,6 +147,20 @@ def mark_done(path: Path, result: dict[str, Any], targets: Optional[str] = None)
     append_partial_row(path, {_DONE_KEY: result, _TARGETS_KEY: targets})
 
 
+def other_done_totals(marks: list[dict[str, Any]], targets: Optional[str]) -> list[int]:
+    """ほかの対象の組で全部済んだ回の銘柄の数（#3163）。"""
+    totals: list[int] = []
+    for mark in marks:
+        done = mark.get(_DONE_KEY)
+        if not isinstance(done, dict) or mark.get(_TARGETS_KEY) == targets:
+            continue
+        try:
+            totals.append(int(done.get("total", 0)))
+        except (TypeError, ValueError):
+            continue
+    return totals
+
+
 def append_partial_row(path: Path, row: dict[str, Any]) -> None:
     """1銘柄の結果の行を書き足す。"""
     with path.open("a", encoding="utf-8") as fh:

@@ -21,6 +21,7 @@ from src.backtest.walk_forward_progress import (
     load_partial_state,
     mark_done,
     mark_writing,
+    other_done_totals,
     partial_path,
     remove_other_weeks,
     start_partial,
@@ -122,6 +123,15 @@ def _build_comparison(current_df: pd.DataFrame, prev_df: Optional[pd.DataFrame])
     col = merged.get("total_return_prev")
     merged["has_previous"] = col.notna() if col is not None else False
     return merged
+
+
+def _is_trial_run(
+    limit_symbols: Optional[int], marks: list[dict[str, Any]], n_targets: int, target_set: str
+) -> bool:
+    """試しの回か。--limit-symbols の回と、同じ週に済んだ別の組の回より対象が少ない回（#3163）。"""
+    if limit_symbols is not None:
+        return True
+    return any(total > n_targets for total in other_done_totals(marks, target_set))
 
 
 def _failed_symbol_lines(rows: list[dict[str, Any]], limit: int) -> list[str]:
@@ -435,7 +445,13 @@ def run_walk_forward_comparison_report(
     current_df = pd.DataFrame(rows)
     if state.writing_ts is None:
         _mark(lambda p, v: mark_writing(p, v, target_set), progress_path, ts)
-    summary_path = report_dir / f"wf_summary_{ts}.csv"
+    # 試しの回は wf_summary_ で始まらない名前で書き、月報・流れの表・翌週の比べに読ませない（#3163）
+    prefix = (
+        "wf_trial_"
+        if _is_trial_run(limit_symbols, state.marks, len(targets), target_set)
+        else "wf_"
+    )
+    summary_path = report_dir / f"{prefix}summary_{ts}.csv"
     current_df.to_csv(summary_path, index=False, encoding="utf-8-sig")
 
     previous_path = _find_latest_summary_csv(report_dir, exclude=summary_path)
@@ -447,13 +463,13 @@ def run_walk_forward_comparison_report(
             logger.warning(f"前回サマリー読込失敗: {previous_path}: {exc}", exc_info=True)
 
     comparison_df = _build_comparison(current_df, prev_df)
-    comparison_path = report_dir / f"wf_comparison_{ts}.csv"
+    comparison_path = report_dir / f"{prefix}comparison_{ts}.csv"
     comparison_df.to_csv(comparison_path, index=False, encoding="utf-8-sig")
 
     markdown = _to_markdown_summary(
         comparison_df, previous_path, _failed_symbol_lines(rows, _FAILED_MARKDOWN_LIMIT)
     )
-    markdown_path = report_dir / f"wf_comparison_{ts}.md"
+    markdown_path = report_dir / f"{prefix}comparison_{ts}.md"
     markdown_path.write_text(markdown, encoding="utf-8")
 
     err_col = current_df.get("error")
