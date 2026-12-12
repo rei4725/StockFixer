@@ -107,6 +107,7 @@ def test_stage_params_copy_paper_strategy_settings(tmp_path):
         "regime_leverage": settings.REGIME_LEVERAGE_RATIO,
         "atr_mult": settings.REGIME_LEVERAGE_INITIAL_STOP_ATR_MULT,
         "annual_interest": settings.REGIME_LEVERAGE_INTEREST_ANNUAL,
+        "one_way_cost": settings.REGIME_LEVERAGE_SLIPPAGE_PCT + 0.0033,
     }
 
 

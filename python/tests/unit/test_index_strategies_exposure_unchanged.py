@@ -19,7 +19,12 @@ from src.backtest.index_strategies_report import (
 _START = "1999-03-10"
 _END = "2026-12-06"
 _DAYS = 400
-_PARAMS = IndexStrategyParams(regime_leverage=1.5, atr_mult=2.5, annual_interest=0.04)
+# 片道の費用（#3165）は0にし、足した鍵（params.one_way_cost と組の trades・one_way_cost）は
+# 指紋から除く。率0で前と同じ値になることも、この指紋で確かめる
+_PARAMS = IndexStrategyParams(
+    regime_leverage=1.5, atr_mult=2.5, annual_interest=0.04, one_way_cost=0.0
+)
+_ADDED_KEYS = {"one_way_cost", "trades"}
 _EXISTING_KEYS = (
     "period",
     "rows",
@@ -58,7 +63,7 @@ def _rounded(value):
     if isinstance(value, float):
         return round(value, 9)
     if isinstance(value, dict):
-        return {key: _rounded(item) for key, item in value.items()}
+        return {key: _rounded(item) for key, item in value.items() if key not in _ADDED_KEYS}
     if isinstance(value, list):
         return [_rounded(item) for item in value]
     return value
