@@ -4,7 +4,7 @@ Discord通知: ルールベースの日次シグナル
 discord_utils.py から分けた（#1914）。discord_utils から re-export する。
 """
 
-from typing import Optional
+from typing import Optional, Sequence
 
 from src.reporting.discord.webhook_sender import send_webhook_text
 from src.utils.db.symbol_master import symbol_name_suffix
@@ -46,6 +46,28 @@ def _skip_reasons_line(skip_reasons: Optional[dict[str, int]]) -> str:
     return "発注しなかった: " + " / ".join(f"{k}={n}" for k, n in items)
 
 
+def _unavailable_line(
+    market: str,
+    reasons: Optional[dict[str, int]],
+    held: Optional[Sequence[str]],
+) -> str:
+    """判定できなかった銘柄の数・保有の名前・理由ごとの数を1行にする。0件なら空の字（#3138）。
+
+    held が None（保有を渡されなかった）なら保有の部分を書かない。
+    """
+    items = [(k, n) for k, n in (reasons or {}).items() if n > 0]
+    count = sum(n for _, n in items)
+    if count == 0:
+        return ""
+    items.sort(key=lambda kv: -kv[1])
+    held_part = ""
+    if held is not None:
+        names = ", ".join(f"`{s}`{symbol_name_suffix(market, s)}" for s in held)
+        held_part = f"（うち保有 {len(held)}" + (f": {names}" if names else "") + "）"
+    reason_part = " / ".join(f"{k}={n}" for k, n in items)
+    return f"⚠️ 判定できなかった: {count}銘柄{held_part}  理由: {reason_part}"
+
+
 def send_rule_daily_signals(
     signals: list[dict],
     market: str,
@@ -54,11 +76,15 @@ def send_rule_daily_signals(
     total: int,
     track_record: Optional[dict] = None,
     skip_reasons: Optional[dict[str, int]] = None,
+    unavailable_reasons: Optional[dict[str, int]] = None,
+    unavailable_held: Optional[Sequence[str]] = None,
 ) -> bool:
     """ルールベース日次シグナル通知を Discord に送信する。total は対象の銘柄数（#1571）。
 
     track_record はルールごとの実績（load_rule_track_record の返り値）。
     skip_reasons は発注しなかった理由ごとの数（execute_rule_paper_trades の返り値。#2114）。
+    unavailable_reasons は判定できなかった銘柄の理由ごとの数、unavailable_held はそのうち
+    保有の銘柄（#3138）。1件以上ある日は「全銘柄 HOLD」と書かない。
     """
     track_record = track_record or {}
     now = format_jst(fmt="%Y/%m/%d %H:%M JST")
@@ -73,6 +99,9 @@ def send_rule_daily_signals(
     skip_line = _skip_reasons_line(skip_reasons)
     if skip_line:
         lines.append(skip_line)
+    unavailable_line = _unavailable_line(market, unavailable_reasons, unavailable_held)
+    if unavailable_line:
+        lines.append(unavailable_line)
     lines.append("")
 
     if buy_signals:
@@ -94,6 +123,8 @@ def send_rule_daily_signals(
 
     if total <= 0:
         lines.append("❌ 有効ルールが0銘柄のため判定できず（保有の SELL も判定していない）")
+    elif not buy_signals and not sell_signals and unavailable_line:
+        lines.append("本日は判定できた銘柄にシグナルなし（判定できなかった銘柄は上のとおり）")
     elif not buy_signals and not sell_signals:
         lines.append("本日はシグナルなし（全銘柄 HOLD）")
 

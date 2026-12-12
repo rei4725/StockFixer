@@ -7,7 +7,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -23,6 +25,7 @@ _JST = ZoneInfo("Asia/Tokyo")
 _PARAMS_KEY = "_params"
 _WRITING_KEY = "_writing"
 _DONE_KEY = "_done"
+_TARGETS_KEY = "_targets"
 
 
 def week_key_at(moment: Optional[datetime] = None) -> str:
@@ -54,6 +57,14 @@ class PartialState:
     writing_ts: Optional[str] = None
     # 全部済んだ回の戻り値。あれば補完の回は回さずにこれを返す（#2950）
     done: Optional[dict[str, Any]] = None
+    # ほかの対象の組の回も含めた印の行。書き直しでも消さない（#3152）
+    marks: list[dict[str, Any]] = field(default_factory=list)
+
+
+def targets_key(keys: Iterable[tuple[str, str]]) -> str:
+    """対象の銘柄の組の鍵。印はこの鍵が同じ回のときだけ使う（#3152）。"""
+    joined = "\n".join(f"{m}/{s}" for m, s in sorted(set(keys)))
+    return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
 
 
 def load_partial_rows(path: Path, params: dict[str, Any]) -> list[dict[str, Any]]:
@@ -61,11 +72,17 @@ def load_partial_rows(path: Path, params: dict[str, Any]) -> list[dict[str, Any]
     return load_partial_state(path, params).rows
 
 
-def load_partial_state(path: Path, params: dict[str, Any]) -> PartialState:
-    """途中のファイルから済んだ行と印を読む。条件が違う・無いときは空を返し、頭から回す。"""
+def load_partial_state(
+    path: Path, params: dict[str, Any], targets: Optional[str] = None
+) -> PartialState:
+    """途中のファイルから済んだ行と印を読む。条件が違う・無いときは空を返し、頭から回す。
+
+    印は対象の組の鍵 targets が同じものだけを writing_ts・done に入れる（#3152）。
+    """
     if not path.exists():
         return PartialState()
     rows: list[dict[str, Any]] = []
+    marks: list[dict[str, Any]] = []
     writing_ts: Optional[str] = None
     done: Optional[dict[str, Any]] = None
     header: Optional[dict[str, Any]] = None
@@ -86,42 +103,48 @@ def load_partial_state(path: Path, params: dict[str, Any]) -> PartialState:
                 header = record[_PARAMS_KEY]
                 continue
             if _WRITING_KEY in record:
-                writing_ts = str(record[_WRITING_KEY])
+                marks.append(record)
+                if record.get(_TARGETS_KEY) == targets:
+                    writing_ts = str(record[_WRITING_KEY])
                 continue
             if _DONE_KEY in record:
-                if isinstance(record[_DONE_KEY], dict):
+                marks.append(record)
+                if record.get(_TARGETS_KEY) == targets and isinstance(record[_DONE_KEY], dict):
                     done = record[_DONE_KEY]
                 continue
             rows.append(record)
     if header != params:
         logger.warning(f"[WF] 途中のファイルの条件が違うので使わず頭から回す: {path.name}")
         return PartialState()
-    return PartialState(rows=rows, writing_ts=writing_ts, done=done)
+    return PartialState(rows=rows, writing_ts=writing_ts, done=done, marks=marks)
 
 
 def start_partial(
     path: Path,
     params: dict[str, Any],
     rows: list[dict[str, Any]],
-    writing_ts: Optional[str] = None,
+    marks: Optional[list[dict[str, Any]]] = None,
 ) -> None:
-    """途中のファイルを、条件の行と済んだ行（と書き始めの印）で書き直す。"""
+    """途中のファイルを、条件の行と済んだ行と印の行で書き直す。
+
+    ほかの対象の組の回の済んだ行と印も渡して残し、試しの回が全銘柄の分を消さない（#3152）。
+    """
     with path.open("w", encoding="utf-8") as fh:
         fh.write(json.dumps({_PARAMS_KEY: params}, ensure_ascii=False) + "\n")
         for row in rows:
             fh.write(json.dumps(row, ensure_ascii=False, default=float) + "\n")
-        if writing_ts is not None:
-            fh.write(json.dumps({_WRITING_KEY: writing_ts}, ensure_ascii=False) + "\n")
+        for mark in marks or []:
+            fh.write(json.dumps(mark, ensure_ascii=False, default=float) + "\n")
 
 
-def mark_writing(path: Path, ts: str) -> None:
-    """wf_summary を書き始める前に、その名前の時刻を残す（#2950）。"""
-    append_partial_row(path, {_WRITING_KEY: ts})
+def mark_writing(path: Path, ts: str, targets: Optional[str] = None) -> None:
+    """wf_summary を書き始める前に、その名前の時刻を対象の組の鍵と残す（#2950・#3152）。"""
+    append_partial_row(path, {_WRITING_KEY: ts, _TARGETS_KEY: targets})
 
 
-def mark_done(path: Path, result: dict[str, Any]) -> None:
-    """全部済んだ回の戻り値を済んだ印として残す（#2950）。"""
-    append_partial_row(path, {_DONE_KEY: result})
+def mark_done(path: Path, result: dict[str, Any], targets: Optional[str] = None) -> None:
+    """全部済んだ回の戻り値を、対象の組の鍵と済んだ印として残す（#2950・#3152）。"""
+    append_partial_row(path, {_DONE_KEY: result, _TARGETS_KEY: targets})
 
 
 def append_partial_row(path: Path, row: dict[str, Any]) -> None:
