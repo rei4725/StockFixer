@@ -10,7 +10,12 @@ from src.trading.brokers.base import OrderSide
 
 
 def recent_paper_closed_pnls(con: Any, window_start: datetime, limit: int) -> list[tuple]:
-    """paper_orders の区切りからの決済（SELL・SHORT_COVER）の損益を新しい順に返す"""
+    """paper_orders の区切りからの決済（SELL・SHORT_COVER）の損益を新しい順に返す
+
+    前の日の足で約定させた据え置きの指値は filled_at が足の日の引けになる（#2999）ので、
+    区切りは約定を書いた時刻（settled_at、無い行は filled_at）で見る（#3123）。
+    同じ filled_at の決済は書いた時刻と order_id で並びを定める。
+    """
     return list(
         con.execute(
             """
@@ -20,8 +25,8 @@ def recent_paper_closed_pnls(con: Any, window_start: datetime, limit: int) -> li
               AND side IN (%s, %s)
               AND realized_pnl IS NOT NULL
               AND filled_at IS NOT NULL
-              AND filled_at >= %s
-            ORDER BY filled_at DESC
+              AND COALESCE(settled_at, filled_at) >= %s
+            ORDER BY filled_at DESC, COALESCE(settled_at, filled_at) DESC, order_id DESC
             LIMIT %s
             """,
             [int(OrderSide.SELL), int(OrderSide.SHORT_COVER), window_start, limit],
