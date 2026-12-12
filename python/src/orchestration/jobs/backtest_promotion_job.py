@@ -42,6 +42,11 @@ from src.prediction.backtest_promotion import (
     swap_in_candidate,
     unified_model_lock,
 )
+from src.prediction.backtest_promotion.production_overlap import (
+    overlap_dates_before,
+    record_swapped_train_end,
+    swapped_train_end,
+)
 from src.prediction.predict_unified import predict_with_unified_model
 from src.prediction.types import BacktestPromotionState, HoldoutEvaluation
 from src.prediction.unified_model_pipeline import load_unified_model, train_unified_model
@@ -149,6 +154,7 @@ def _new_result(started: datetime, force: bool, dry_run: bool) -> dict:
         "cutoff": None,
         "dates": None,
         "production_trained_at": None,
+        "production_train_end_date": None,
         "production_overlap_days": None,
         "production_overlap_dates": None,
         "evaluation": None,
@@ -328,13 +334,19 @@ def _holdout_window(result: dict) -> list:
     """取っておく日を決め、そのうち production の学習に入った見込みの日を数えて結果に書く。
 
     production の学習の時刻はファイルの更新時刻から引く（学習の行の最後の日はファイルに
-    残っていない。production_overlap を見よ）。
+    残っていない。production_overlap を見よ）。今の本番が仮の入れ替えで置いた候補のままなら、
+    その締め日より前の日だけを数える（#3157）。
     """
     dates = latest_holdout_dates()
     result["cutoff"] = dates[0].strftime("%Y-%m-%d")
     result["dates"] = [d.strftime("%Y-%m-%d") for d in dates]
     trained_at = production_trained_at()
-    overlap = overlap_dates(dates, trained_at)
+    train_end = swapped_train_end()
+    if train_end is None:
+        overlap = overlap_dates(dates, trained_at)
+    else:
+        result["production_train_end_date"] = train_end.strftime("%Y-%m-%d")
+        overlap = overlap_dates_before(dates, train_end)
     result["production_trained_at"] = trained_at.isoformat()
     result["production_overlap_days"] = len(overlap)
     result["production_overlap_dates"] = overlap
@@ -397,6 +409,8 @@ def _swap(
     backups = swap_in_candidate()
     result["swapped"] = True
     result["backups"] = backups
+    # 候補は締め日より前だけで学んだ。次の夜から重なりを締め日で数える（#3157）
+    record_swapped_train_end(result["cutoff"])
     swapped_at = now_jst()
     state.watch = {
         "version": version,
