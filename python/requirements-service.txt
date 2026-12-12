@@ -1,7 +1,7 @@
 # 予測配信マイクロサービス専用の依存定義。
 # fastapi/uvicorn は本体（requirements.txt）には含めない — サービスは別イメージで
 # デプロイするため。
-fastapi==0.165.0
+fastapi==0.165.1
 uvicorn==0.54.0
 opentelemetry-api>=1.45.3,<1.46  # 1.46.0 で _logs.get_logger の引数が変わり fastapi 0.165.0 の計装が TypeError で落ちる（Issue #2608）
 
