@@ -16,6 +16,7 @@
 
 build_regime_leverage_round_trips は、建てた行と次の決済の行を組にした1往復ごとの表を作る（#2222）。
 build_regime_leverage_summary は、期間を通した騰落・落ち込み・年率・Calmar・往復の数を1行にする（#3095）。
+build_regime_weeks_table は、SPY の日足から週の最後の足ごとの終値・200日線・離れの表を作る（#3159）。
 
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
@@ -71,6 +72,14 @@ _SUMMARY_COLUMNS = [
     "wins",
     "peak_date",
     "current_drawdown",
+]
+_WEEK_COLUMNS = [
+    "week_end",
+    "close_usd",
+    "ma200_usd",
+    "distance_from_ma200",
+    "atr14_usd",
+    "regime_up",
 ]
 
 logger = get_logger(__name__)
@@ -301,6 +310,39 @@ def build_regime_leverage_summary(
         "current_drawdown": 1.0 - last / peak if peak > 0 else None,
     }
     return pd.DataFrame([record], columns=_SUMMARY_COLUMNS, dtype=object)
+
+
+def build_regime_weeks_table(daily: pd.DataFrame, weeks: int) -> pd.DataFrame:
+    """日足の表から、直近 weeks 週の週の最後の足ごとに1行にした表を返す（#3159）。
+
+    daily は DatetimeIndex と Close・MA200・ATR14 の列を持つ日足の表（判定と同じく
+    trading/regime_leverage_strategy/indicators.py の build_weekly_frame の出力）。
+    週は金曜で区切る（W-FRI）。終値の欠けた足は使わない。
+    distance_from_ma200 は close_usd / ma200_usd - 1、regime_up は close_usd > ma200_usd
+    （判定と同じ比べ）。MA200 が NaN の週は両方を空にする。
+    """
+    bars = daily.dropna(subset=["Close"])
+    index = pd.DatetimeIndex(bars.index)
+    if index.tz is not None:
+        index = index.tz_localize(None)
+    bars = bars.set_axis(index)
+    last_bars = bars.groupby(index.to_period("W-FRI")).tail(1)
+    records = []
+    for day, row in last_bars.tail(max(weeks, 0)).iterrows():
+        close = float(row["Close"])
+        ma200 = float(row["MA200"])
+        has_ma = not pd.isna(ma200)
+        records.append(
+            {
+                "week_end": pd.Timestamp(day).date().isoformat(),
+                "close_usd": close,
+                "ma200_usd": ma200,
+                "distance_from_ma200": close / ma200 - 1.0 if has_ma else None,
+                "atr14_usd": float(row["ATR14"]),
+                "regime_up": bool(close > ma200) if has_ma else None,
+            }
+        )
+    return pd.DataFrame(records, columns=_WEEK_COLUMNS, dtype=object)
 
 
 def format_regime_leverage_trend_markdown(df: pd.DataFrame) -> str:
