@@ -20,6 +20,8 @@ _HEADER = (
 )
 _NO_DATA = "発注の記録データなし"
 _RULE_SECTION = "## ルールシグナルの的中率と基準（28日・5日先）"
+# 相関の門が新規の候補を止めた日の skip_reasons（#3130）
+_CORR_SKIP = {"correlation_gate": 1}
 _DIFF_SUMMARY = {
     "tracked_count": 0,
     "comparable_count": 0,
@@ -45,10 +47,23 @@ def _rule(orders_dir, day: str, **record) -> None:
 
 def _setup(orders_dir) -> None:
     # 前の月と次の月の記録は数えない
-    _morning(orders_dir, "2026-10-31", buy_orders=9, correlation_blocked=True)
+    _morning(
+        orders_dir,
+        "2026-10-31",
+        buy_orders=9,
+        correlation_blocked=True,
+        skip_reasons=_CORR_SKIP,
+    )
     _morning(orders_dir, "2026-12-01", buy_orders=9, trading_stopped=True)
-    _rule(orders_dir, "2026-10-30", buy_orders=9, correlation_gate_allowed=False)
+    _rule(
+        orders_dir,
+        "2026-10-30",
+        buy_orders=9,
+        correlation_gate_allowed=False,
+        skip_reasons=_CORR_SKIP,
+    )
     # 8:50: 3日。相関の門 2日、リスクの門 1日、予想が古い 1日。欠けは数えない
+    # 相関の門は skip_reasons の correlation_gate で数える（#3130）
     _morning(
         orders_dir,
         "2026-11-04",
@@ -64,8 +79,15 @@ def _setup(orders_dir) -> None:
         correlation_blocked=True,
         trading_stopped=True,
         stale_prediction_reason="predictions are old",
+        skip_reasons=_CORR_SKIP,
     )
-    _morning(orders_dir, "2026-11-06", buy_orders=None, correlation_blocked=True)
+    _morning(
+        orders_dir,
+        "2026-11-06",
+        buy_orders=None,
+        correlation_blocked=True,
+        skip_reasons=_CORR_SKIP,
+    )
     _morning(orders_dir, "2026-11-07", correlation_blocked=None, trading_stopped=None)
     # 16:30: 2日。相関の門 1日、リスクの門 1日
     _rule(
@@ -74,6 +96,7 @@ def _setup(orders_dir) -> None:
         buy_orders=1,
         correlation_gate_allowed=False,
         risk_gate_allowed=True,
+        skip_reasons=_CORR_SKIP,
     )
     _rule(
         orders_dir,
@@ -104,7 +127,13 @@ def test_lines_count_per_route_within_month(tmp_path):
 
 def test_lines_only_route_with_records(tmp_path):
     orders_dir = tmp_path / "orders"
-    _rule(orders_dir, "2026-11-10", buy_orders=1, correlation_gate_allowed=False)
+    _rule(
+        orders_dir,
+        "2026-11-10",
+        buy_orders=1,
+        correlation_gate_allowed=False,
+        skip_reasons=_CORR_SKIP,
+    )
 
     lines = order_gate_lines(str(orders_dir), "2026-11")
 
@@ -166,6 +195,65 @@ def test_lines_count_risk_reason_codes_and_skip_unevaluated(tmp_path):
     lines = order_gate_lines(str(orders_dir), "2026-11")
 
     assert lines[4:] == ["| 0850 | 8 | 1 | 0 | 3 | 0 |", ""]
+
+
+def test_lines_count_correlation_days_only_when_gate_stopped_buys(tmp_path):
+    # 相関の門の日数は skip_reasons の correlation_gate が1以上の朝・日だけを数える（#3130）
+    orders_dir = tmp_path / "orders"
+    # 評価したが新規の候補が無く、何も止めなかった朝
+    _morning(orders_dir, "2026-11-02", correlation_blocked=True, skip_reasons={})
+    # リスクのゲートで先に止めた朝。相関の門は評価したが、飛ばした理由はリスクの門だけ
+    _morning(
+        orders_dir,
+        "2026-11-03",
+        correlation_blocked=True,
+        trading_stopped=True,
+        reason_code="consecutive_losses",
+        skip_reasons={"risk_gate": 3},
+    )
+    # 相関の門が新規の候補を止めた朝
+    _morning(
+        orders_dir,
+        "2026-11-04",
+        correlation_blocked=True,
+        skip_reasons={"correlation_gate": 2, "risk_gate": 0},
+    )
+    # skip_reasons が null・鍵の無い記録は数えない
+    _morning(orders_dir, "2026-11-05", correlation_blocked=True, skip_reasons=None)
+    _morning(orders_dir, "2026-11-06", correlation_blocked=True)
+    # 16:30: 相関の門が候補を止めた日だけを数える
+    _rule(
+        orders_dir,
+        "2026-11-04",
+        correlation_gate_allowed=False,
+        skip_reasons={"correlation_gate": 1},
+    )
+    _rule(orders_dir, "2026-11-05", correlation_gate_allowed=False, skip_reasons={})
+    _rule(orders_dir, "2026-11-06", correlation_gate_allowed=False, skip_reasons=None)
+    _rule(orders_dir, "2026-11-09", risk_gate_allowed=False, skip_reasons={"risk_gate": 2})
+
+    lines = order_gate_lines(str(orders_dir), "2026-11")
+
+    assert lines[4:] == [
+        "| 0850 | 5 | 0 | 1 | 1 | 0 |",
+        "| 1630 | 4 | 0 | 1 | 1 | 0 |",
+        "",
+    ]
+
+
+def test_lines_count_no_correlation_days_without_skip_column(tmp_path):
+    # どの記録にも correlation_gate の鍵が無い月は 0 日
+    orders_dir = tmp_path / "orders"
+    _morning(orders_dir, "2026-11-02", correlation_blocked=True, skip_reasons={})
+    _rule(orders_dir, "2026-11-02", correlation_gate_allowed=False)
+
+    lines = order_gate_lines(str(orders_dir), "2026-11")
+
+    assert lines[4:] == [
+        "| 0850 | 1 | 0 | 0 | 0 | 0 |",
+        "| 1630 | 1 | 0 | 0 | 0 | 0 |",
+        "",
+    ]
 
 
 def test_lines_no_data_when_no_records(tmp_path):

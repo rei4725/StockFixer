@@ -12,14 +12,8 @@ from src.reporting.discord.discord_notification_specs import (
     DB_MAINTENANCE_COMPLETION,
     DB_MAINTENANCE_ERROR,
 )
-from src.reporting.discord.discord_text import DISCORD_DATETIME_FORMAT
+from src.reporting.discord.discord_text import jst_time_field
 from src.reporting.discord.webhook_sender import send_status_fields
-from src.utils.japan_time import format_jst
-
-
-def _time_field() -> dict:
-    """時刻の欄（JST）。discord_utils._jst_time_field と同じ辞書を返す。"""
-    return {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True}
 
 
 def send_db_maintenance_completion(
@@ -47,14 +41,14 @@ def send_db_maintenance_completion(
     if error:
         spec = DB_MAINTENANCE_ERROR
         fields: list[dict] = [
-            _time_field(),
+            jst_time_field(),
             {"name": "❌ エラー", "value": error, "inline": False},
         ]
     else:
         spec = DB_MAINTENANCE_COMPLETION
         diff_mb = size_after_mb - size_before_mb
         fields = [
-            _time_field(),
+            jst_time_field(),
             {"name": "⏱ 処理時間", "value": f"{elapsed_seconds:.1f} 秒", "inline": True},
             {
                 "name": "💾 DBサイズ",
@@ -95,13 +89,13 @@ def send_backup_completion(
     if error:
         spec = DB_BACKUP_ERROR
         fields: list[dict] = [
-            _time_field(),
+            jst_time_field(),
             {"name": "❌ エラー", "value": error, "inline": False},
         ]
     else:
         spec = DB_BACKUP_COMPLETION
         fields = [
-            _time_field(),
+            jst_time_field(),
             {"name": "⏱ 処理時間", "value": f"{elapsed_seconds:.1f} 秒", "inline": True},
             {"name": "💾 サイズ", "value": f"{size_mb:,.2f} MB", "inline": True},
             {"name": "🗑 削除世代", "value": f"{pruned_count:,} 件", "inline": True},
