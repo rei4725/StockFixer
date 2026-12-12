@@ -9,11 +9,14 @@ from src.reporting.discord.discord_notification_specs import (
     BACKTEST_PROMOTION_STALE_FEATURES,
     BACKTEST_PROMOTION_WATCH_WAITING,
 )
-from src.reporting.discord.discord_text import DISCORD_DATETIME_FORMAT
+from src.reporting.discord.discord_text import (
+    DISCORD_DATETIME_FORMAT,
+    DISCORD_EMBED_FIELD_VALUE_LIMIT,
+)
 from src.reporting.discord.webhook_sender import send_status_fields
 from src.utils.japan_time import format_jst
 
-_FIELD_LIMIT = 1024
+_FIELD_LIMIT = DISCORD_EMBED_FIELD_VALUE_LIMIT
 
 
 def _field(name: str, value: str, inline: bool = False) -> dict:

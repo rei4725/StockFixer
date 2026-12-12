@@ -15,7 +15,11 @@ from src.reporting.discord.discord_notification_specs import (
     WEEKLY_TRAINING_COMPLETION,
     get_walk_forward_report_spec,
 )
-from src.reporting.discord.discord_text import DISCORD_DATE_FORMAT, jst_time_field
+from src.reporting.discord.discord_text import (
+    DISCORD_DATE_FORMAT,
+    DISCORD_EMBED_FIELD_VALUE_LIMIT,
+    jst_time_field,
+)
 from src.reporting.discord.webhook_sender import (
     send_status_fields,
     send_text_file_chunked,
@@ -31,7 +35,7 @@ _BASELINE_MODEL = "production"
 _BASELINE_HORIZON = "1"
 _BASELINE_WINDOW = "four_week"
 # Discord の embed の欄の値の長さの上限
-_DISCORD_FIELD_VALUE_MAX = 1024
+_DISCORD_FIELD_VALUE_MAX = DISCORD_EMBED_FIELD_VALUE_LIMIT
 
 
 def _baseline_window(
