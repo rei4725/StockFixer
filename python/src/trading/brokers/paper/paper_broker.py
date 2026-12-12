@@ -21,6 +21,7 @@ from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper import settle_outcome as so
 from src.trading.brokers.paper import split_adjust as sa
+from src.trading.brokers.paper.bar_timing import HELD_SETTLE_PERIOD
 from src.trading.brokers.paper.bar_timing import bar_close_utc as _bar_close_utc
 from src.trading.brokers.paper.bar_timing import bar_closed as _bar_closed
 from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
@@ -207,11 +208,11 @@ class PaperBroker(BrokerBase):
     ) -> bool:
         """据え置いた指値が、注文が有効だった日の引けた足で届いたか（#2992）
 
-        settle_pending_orders と同じ足（"2d"）と判定を使う。足を読めないときは投げる。
+        settle_pending_orders と同じ足（HELD_SETTLE_PERIOD）と判定を使う。足を読めないときは投げる。
         require_closed_bar のときは、引けた足がまだ無い注文にも投げる（#3008、#3029）。
         today は判定の日で、16:30 の道は翌日を渡して今日の引けた足で見る（#3049）。
         """
-        hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", "2d")
+        hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", HELD_SETTLE_PERIOD)
         return closed_bar_reaches_limit(
             hist,
             market,
@@ -260,7 +261,7 @@ class PaperBroker(BrokerBase):
         ) in rows:
             ticker = f"{symbol}.T"
             try:
-                hist = self._market_data.get_ohlcv(ticker, "2d")
+                hist = self._market_data.get_ohlcv(ticker, HELD_SETTLE_PERIOD)
                 if hist.empty:
                     logger.warning(f"[paper] {symbol}: 株価取得失敗、スキップ")
                     note(so.PRICE_UNAVAILABLE, "株価取得失敗")
@@ -278,6 +279,14 @@ class PaperBroker(BrokerBase):
                     _today_jst(),
                     _now_jst(),
                 )
+                if hold is not None and hold[0] == so.EXPIRED:
+                    # 有効な日の行が読めないまま日がたった指値は失効させる（#3073）
+                    with _db_connection() as con, con.transaction():
+                        if not expire_pending(con, order_id, symbol, side, qty, limit_price):
+                            note(so.CLAIMED_ELSEWHERE, "別の約定の回が先に取った")
+                            continue
+                    note(*hold)
+                    continue
                 if hold is not None:
                     note(*hold)
                     continue
