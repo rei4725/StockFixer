@@ -21,7 +21,11 @@ from src.reporting.discord.discord_notification_specs import (
     DAILY_SETTLE_COMPLETION,
     get_daily_order_spec,
 )
-from src.reporting.discord.discord_text import DISCORD_DATETIME_FORMAT, DISCORD_MINUTE_FORMAT
+from src.reporting.discord.discord_text import (
+    DISCORD_DATETIME_FORMAT,
+    DISCORD_MINUTE_FORMAT,
+    jst_time_field,
+)
 from src.reporting.discord.notifications_db import (  # noqa: F401  # re-export（#2606）
     send_backup_completion,
     send_db_maintenance_completion,
@@ -78,11 +82,6 @@ from src.utils.japan_time import format_jst, format_jst_from_iso
 logger = logging.getLogger(__name__)
 
 
-def _jst_time_field() -> dict:
-    """完了・手入れの知らせに付ける時刻の欄（JST）の辞書を返す。"""
-    return {"name": "🕐 時刻", "value": format_jst(fmt=DISCORD_DATETIME_FORMAT), "inline": True}
-
-
 def send_daily_pipeline_completion(
     data_count: Optional[int] = None,
     prediction_markets: Optional[list] = None,
@@ -104,7 +103,7 @@ def send_daily_pipeline_completion(
     """
     # 1. 完了メッセージを embed fields（2カラムグリッド）で送信
     fields: list[dict] = [
-        _jst_time_field(),
+        jst_time_field(),
     ]
     if data_count is not None:
         fields.append({"name": "📊 取得データ", "value": f"{data_count:,} 件", "inline": True})
@@ -161,7 +160,7 @@ def send_daily_pipeline_error(error_message: str) -> bool:
         成功時True、失敗時False
     """
     fields: list[dict] = [
-        _jst_time_field(),
+        jst_time_field(),
         {"name": "❌ エラー", "value": error_message, "inline": False},
     ]
 
@@ -209,7 +208,7 @@ def send_daily_order_completion(
     """
     spec = get_daily_order_spec(trading_stopped=trading_stopped)
     fields: list[dict] = [
-        _jst_time_field(),
+        jst_time_field(),
         {"name": "⚙️ モード", "value": mode, "inline": True},
         {"name": "🟢 買い注文", "value": f"{buy_orders:,} 件", "inline": True},
         {"name": "🔴 売り注文", "value": f"{sell_orders:,} 件", "inline": True},
@@ -286,7 +285,7 @@ def send_daily_settle_completion(
         成功時 True、失敗時 False
     """
     fields: list[dict] = [
-        _jst_time_field(),
+        jst_time_field(),
         {"name": "📊 約定件数", "value": f"{settled_count:,} 件", "inline": True},
     ]
     detail_field = safe_trade_detail_field(details)

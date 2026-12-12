@@ -16,6 +16,7 @@ from src.backtest.index_strategies import simulate_regime_leverage
 from src.backtest.index_strategies_report import (
     HISTORY_START,
     LEVERAGE_SWEEP,
+    REQUIRED_REPORT_KEYS,
     STRATEGY_KEYS,
     build_index_strategies_report,
     is_report_fresh,
@@ -146,8 +147,13 @@ def test_stage_failure_warns_and_writes_nothing(tmp_path):
     assert os.listdir(tmp_path) == []
 
 
+def _complete_report_text() -> str:
+    """今のコードの書く鍵がそろった結果のファイルの中身。"""
+    return json.dumps({key: {} for key in REQUIRED_REPORT_KEYS})
+
+
 def test_stage_skips_when_recent_file_exists(tmp_path):
-    (tmp_path / "2026-11-28.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "2026-11-28.json").write_text(_complete_report_text(), encoding="utf-8")
     fetch = MagicMock()
 
     assert run_index_strategies_backtest_stage(_TODAY, fetch, str(tmp_path)) is None
@@ -155,7 +161,7 @@ def test_stage_skips_when_recent_file_exists(tmp_path):
 
 
 def test_stage_runs_when_file_is_old(tmp_path):
-    (tmp_path / "2026-10-31.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "2026-10-31.json").write_text(_complete_report_text(), encoding="utf-8")
 
     path = run_index_strategies_backtest_stage(_TODAY, _fake_fetch, str(tmp_path))
 
@@ -163,11 +169,66 @@ def test_stage_runs_when_file_is_old(tmp_path):
 
 
 def test_freshness_boundary(tmp_path):
-    (tmp_path / "2026-11-05.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "2026-11-05.json").write_text(_complete_report_text(), encoding="utf-8")
     (tmp_path / "note.txt").write_text("", encoding="utf-8")
     assert is_report_fresh(str(tmp_path), _TODAY)  # 30日
     assert not is_report_fresh(str(tmp_path), date(2026, 12, 6))  # 31日
     assert not is_report_fresh(str(tmp_path / "none"), _TODAY)
+
+
+def test_required_keys_are_written_by_build():
+    report = build_index_strategies_report(_fake_fetch, "1999-03-10", "2026-12-06")
+
+    assert set(REQUIRED_REPORT_KEYS) <= set(report)
+    assert {"regime_variant_sweep", "yearly_returns", "max_drawdown_period"} <= set(
+        REQUIRED_REPORT_KEYS
+    )
+
+
+@pytest.mark.parametrize(
+    "missing", ["regime_variant_sweep", "yearly_returns", "max_drawdown_period"]
+)
+def test_fresh_is_false_when_recent_file_lacks_key(tmp_path, missing):
+    content = {key: {} for key in REQUIRED_REPORT_KEYS if key != missing}
+    (tmp_path / "2026-11-28.json").write_text(json.dumps(content), encoding="utf-8")
+
+    assert not is_report_fresh(str(tmp_path), _TODAY)
+
+
+def test_fresh_is_true_when_recent_file_has_all_keys(tmp_path):
+    (tmp_path / "2026-11-28.json").write_text(_complete_report_text(), encoding="utf-8")
+
+    assert is_report_fresh(str(tmp_path), _TODAY)
+
+
+@pytest.mark.parametrize("text", ["{not json", "", "[1, 2]"])
+def test_fresh_is_false_when_recent_file_is_unreadable(tmp_path, text):
+    (tmp_path / "2026-11-28.json").write_text(text, encoding="utf-8")
+
+    assert not is_report_fresh(str(tmp_path), _TODAY)
+
+
+def test_fresh_looks_only_at_latest_file(tmp_path):
+    (tmp_path / "2026-11-21.json").write_text(_complete_report_text(), encoding="utf-8")
+    (tmp_path / "2026-11-28.json").write_text("{}", encoding="utf-8")
+
+    assert not is_report_fresh(str(tmp_path), _TODAY)
+
+
+def test_stage_rewrites_recent_file_lacking_keys(tmp_path):
+    (tmp_path / "2026-11-28.json").write_text(
+        json.dumps({"as_of": "2026-11-28", "strategies": {}}), encoding="utf-8"
+    )
+    fetch = MagicMock(side_effect=_fake_fetch)
+
+    path = run_index_strategies_backtest_stage(_TODAY, fetch, str(tmp_path))
+
+    fetch.assert_called()
+    assert path == os.path.join(str(tmp_path), "2026-12-05.json")
+    with open(path, encoding="utf-8") as f:
+        written = json.load(f)
+    assert set(REQUIRED_REPORT_KEYS) <= set(written)
+    assert is_report_fresh(str(tmp_path), _TODAY)
 
 
 @contextmanager

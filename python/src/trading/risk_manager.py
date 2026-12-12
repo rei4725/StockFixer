@@ -509,7 +509,10 @@ class RiskManager:
         return balance * rate
 
     def _get_daily_realized_loss(self) -> Optional[float]:
-        """daily_loss_window_start() から今までの確定損失合計（プラスが損失）を返す（#941・#2234）"""
+        """daily_loss_window_start() から今までの確定損失合計（プラスが損失）を返す（#941・#2234）
+
+        紙は約定を書いた時刻（settled_at、無い行は filled_at）で窓を見る（#3123）。
+        """
         with _db_connection() as con:
             if self._broker.broker_name == "paper":
                 row = con.execute(
@@ -519,7 +522,7 @@ class RiskManager:
                     WHERE status = 'filled'
                       AND side IN (%s, %s)
                       AND filled_at IS NOT NULL
-                      AND filled_at >= %s
+                      AND COALESCE(settled_at, filled_at) >= %s
                       AND realized_pnl < 0
                     """,
                     [int(OrderSide.SELL), int(OrderSide.SHORT_COVER), daily_loss_window_start()],
