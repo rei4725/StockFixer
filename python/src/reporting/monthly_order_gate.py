@@ -3,7 +3,8 @@
 日ごとの発注の記録（results/orders の 8:50 と results/orders/rule の 16:30）は月報に出ず、
 相関の門やリスクの門が新規買いを何日止めたかを月の単位で読めなかった。date が対象の月に
 入る記録を、道ごとに1行にまとめる。読むのは reporting/order_gate_trend.py の
-load_order_gate_trend で、値は変えない。欠け（null・鍵の無い記録）はどの数にも数えない。
+load_order_gate_trend で、値は変えない。相関の門は、2つの道とも skip_reasons の correlation_gate が
+1以上の日で数える（#3130）。欠け（null・鍵の無い記録）はどの数にも数えない。
 monthly_report_trend.py は知らない節を読み飛ばすので、月報の読み返しの値は変わらない。
 """
 
@@ -19,11 +20,10 @@ _HEADER = (
     "| 道 | 記録の日数 | 新規買いの数 | 相関の門で止めた日数 "
     "| リスクの門で止めた日数 | 予想が古かった日数 |"
 )
-# 道ごとの、相関の門で止めた印の列と、止めたときの値（8:50 は True、16:30 は allowed が False）
-_CORRELATION = {
-    ROUTE_MORNING: ("correlation_blocked", True),
-    ROUTE_RULE: ("correlation_gate_allowed", False),
-}
+# 相関の門は、新規の候補を実際に止めた日（skip_reasons の correlation_gate が1以上）で数える（#3130）。
+# 8:50 の correlation_blocked は候補が無い朝・リスクの門で先に止めた朝も true になり、
+# 16:30 の correlation_gate_allowed とそろわなかった。2つの道とも同じ列で数える
+_CORRELATION_SKIP = "skip_correlation_gate"
 _RULE_RISK = ("risk_gate_allowed", False)
 # 8:50 のリスクの門は、ゲートが不合格だった朝（reason_code が文字）で数える（#3115）。
 # 保有の上限の不合格は trading_stopped が False のままで、16:30 の risk_gate_allowed とそろわなかった。
@@ -53,11 +53,18 @@ def _risk_days(df: pd.DataFrame, route: str) -> int:
     return int(df.loc[mask, "date"].nunique())
 
 
+def _correlation_days(df: pd.DataFrame) -> int:
+    """相関の門が新規の候補を止めた日数（skip_reasons が欠けた記録・列の無い月は数えない）。"""
+    if _CORRELATION_SKIP not in df.columns:
+        return 0
+    mask = (df[_CORRELATION_SKIP] >= 1).fillna(False).astype(bool)
+    return int(df.loc[mask, "date"].nunique())
+
+
 def _route_line(df: pd.DataFrame, route: str) -> str:
-    corr_column, corr_value = _CORRELATION[route]
     days = int(df["date"].nunique())
     buys = int(df["buy_orders"].sum(skipna=True))
-    corr = _days_where(df, corr_column, corr_value)
+    corr = _correlation_days(df)
     risk = _risk_days(df, route)
     stale = _days_where(df, _STALE, True)
     return f"| {route} | {days} | {buys} | {corr} | {risk} | {stale} |"
