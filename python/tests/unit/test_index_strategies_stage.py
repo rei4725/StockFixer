@@ -4,8 +4,9 @@ import json
 import math
 import os
 from contextlib import contextmanager
-from datetime import date
+from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -13,6 +14,7 @@ import pytest
 
 from src.backtest.index_strategies import simulate_regime_leverage
 from src.backtest.index_strategies_report import (
+    HISTORY_START,
     LEVERAGE_SWEEP,
     STRATEGY_KEYS,
     build_index_strategies_report,
@@ -86,6 +88,53 @@ def test_stage_writes_file(tmp_path):
     assert written["as_of"] == "2026-12-05"
     assert set(written["strategies"]) == set(STRATEGY_KEYS)
     assert written["params"]["regime_symbol"] == "SPY"
+
+
+def test_stage_params_copy_paper_strategy_settings(tmp_path):
+    from config import settings
+
+    path = run_index_strategies_backtest_stage(_TODAY, _fake_fetch, str(tmp_path))
+
+    with open(path, encoding="utf-8") as f:
+        params = json.load(f)["params"]
+    assert params == {
+        "lev_ratio": settings.ALLOCATION_STRATEGY_TQQQ_RATIO,
+        "rebalance_days": settings.ALLOCATION_STRATEGY_REBALANCE_YEARS * 252,
+        "regime_symbol": settings.REGIME_LEVERAGE_SYMBOL,
+        "regime_leverage": settings.REGIME_LEVERAGE_RATIO,
+        "atr_mult": settings.REGIME_LEVERAGE_INITIAL_STOP_ATR_MULT,
+        "annual_interest": settings.REGIME_LEVERAGE_INTEREST_ANNUAL,
+    }
+
+
+def test_stage_fetches_from_history_start_to_day_after_today(tmp_path):
+    calls = []
+
+    def fetch(ticker, start, end):
+        calls.append((start, end))
+        return _fake_fetch(ticker, start, end)
+
+    assert run_index_strategies_backtest_stage(_TODAY, fetch, str(tmp_path)) is not None
+
+    assert calls
+    assert set(calls) == {(HISTORY_START, "2026-12-06")}
+
+
+def test_stage_uses_japan_date_when_today_omitted(tmp_path):
+    # UTC では 2026-12-04 15:30 で、日本時間ではもう 12-05 の 00:30
+    utc_now = datetime(2026, 12, 4, 15, 30, tzinfo=timezone.utc)
+    jst_now = utc_now.astimezone(ZoneInfo("Asia/Tokyo"))
+    calls = []
+
+    def fetch(ticker, start, end):
+        calls.append(end)
+        return _fake_fetch(ticker, start, end)
+
+    with patch("src.utils.japan_time.now_jst", return_value=jst_now):
+        path = run_index_strategies_backtest_stage(fetch=fetch, output_dir=str(tmp_path))
+
+    assert path == os.path.join(str(tmp_path), "2026-12-05.json")
+    assert set(calls) == {"2026-12-06"}
 
 
 def test_stage_failure_warns_and_writes_nothing(tmp_path):

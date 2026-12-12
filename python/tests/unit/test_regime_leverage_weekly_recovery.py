@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
@@ -14,6 +15,7 @@ import pytest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
 from src.orchestration.scheduler_queue import SchedulerQueueManager  # noqa: E402
+from src.orchestration.scheduler_state_file import StateFileRead  # noqa: E402
 from src.trading.regime_leverage_strategy.service import (  # noqa: E402
     run_regime_leverage_weekly_check,
 )
@@ -197,20 +199,46 @@ def test_saturday_error_waits_for_gap_then_recovers_through_sunday(tmp_path):
     assert manager.should_recover(_JOB_ID, now=sunday) is True
 
 
+def _in_memory_state_file():
+    """状態のファイルの読み書きを、JSON の文字列を持つメモリの置き場に替える。
+
+    週末を5分おきに進めると約500回の判定のたびにファイルのロックと読み直しが走り、
+    CI で時間の上限に届くため（#3087）。読むたびに JSON から作り直すので、
+    ファイルと同じく手元の記録とは別の dict を返す。
+    """
+    store: dict[str, str] = {}
+
+    def _read(path: str) -> StateFileRead:
+        if path not in store:
+            return StateFileRead({"events": []})
+        return StateFileRead(json.loads(store[path]))
+
+    def _write(path: str, state: dict) -> None:
+        store[path] = json.dumps(state)
+
+    base = "src.orchestration.scheduler_queue"
+    return patch.multiple(base, read_state_file=_read, write_state_file=_write)
+
+
 def test_outage_through_the_weekend_keeps_attempts_until_sunday_night(tmp_path):
     """週末じゅう失敗しても、上限を土曜の朝に使い切らず日曜の夜まで補完が続くこと（#1624）"""
-    manager = _outage_manager(tmp_path)
-    scheduled = datetime(2026, 11, _SATURDAY, 6, 30, tzinfo=manager.tz)
-    next_monday = datetime(2026, 11, 9, 0, 0, tzinfo=manager.tz)
+    with _in_memory_state_file():
+        manager = _outage_manager(tmp_path)
+        # 同じプロセスの中だけで読み書きするので、プロセスをまたぐファイルのロックは要らない
+        manager._file_lock = nullcontext()  # type: ignore[assignment]
+        scheduled = datetime(2026, 11, _SATURDAY, 6, 30, tzinfo=manager.tz)
+        next_monday = datetime(2026, 11, 9, 0, 0, tzinfo=manager.tz)
 
-    attempts = [scheduled]
-    _failed_run(manager, scheduled, "scheduled")
-    now = scheduled + _POLL
-    while now < next_monday:
-        if manager.should_recover(_JOB_ID, now=now):
-            attempts.append(now)
-            _failed_run(manager, now, "recovery")
-        now += _POLL
+        attempts = [scheduled]
+        _failed_run(manager, scheduled, "scheduled")
+        now = scheduled + _POLL
+        while now < next_monday:
+            if manager.should_recover(_JOB_ID, now=now):
+                attempts.append(now)
+                _failed_run(manager, now, "recovery")
+            now += _POLL
+
+    assert not (tmp_path / "state.json").exists()
 
     assert len(attempts) <= _limit()
     assert attempts[-1] >= datetime(2026, 11, _SUNDAY, 20, 0, tzinfo=manager.tz)
