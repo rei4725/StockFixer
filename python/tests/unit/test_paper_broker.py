@@ -902,6 +902,32 @@ class TestPaperBrokerGetPnlSummary(unittest.TestCase):
         self.assertAlmostEqual(result["total_pnl"], 2000.0)
         self.assertTrue(any("9984" in line for line in logs.output))
 
+    def test_get_pnl_summary_lists_unvalued_long_and_short(self):
+        """含み損益に数えなかった買い持ちと空売りの銘柄を返し、和は変えない（#3175）"""
+        nan = math.nan
+        longs = [
+            {"symbol": "7203", "qty": 100, "current_price": 1020.0, "unrealized_pnl": 2000.0},
+            {"symbol": "9984", "qty": 100, "current_price": nan, "unrealized_pnl": nan},
+        ]
+        shorts = [
+            {"symbol": "6758", "qty": 100, "current_price": 990.0, "unrealized_pnl": 1000.0},
+            {"symbol": "8306", "qty": 100, "current_price": nan, "unrealized_pnl": nan},
+        ]
+        with (
+            patch.object(self.broker, "get_positions", return_value=longs),
+            patch.object(self.broker, "get_short_positions", return_value=shorts),
+            self.assertLogs("src.trading.brokers.paper.paper_broker", level="WARNING"),
+        ):
+            result = self.broker.get_pnl_summary()
+        self.assertEqual(result["unvalued_symbols"], ["9984", "8306"])
+        self.assertAlmostEqual(result["unrealized_pnl"], 3000.0)
+        self.assertAlmostEqual(result["total_pnl"], 3000.0)
+
+    def test_get_pnl_summary_unvalued_symbols_empty_when_all_valued(self):
+        """評価できない保有が無い日は空の一覧（#3175）"""
+        result = self.broker.get_pnl_summary()
+        self.assertEqual(result["unvalued_symbols"], [])
+
     def test_get_pnl_summary_total_pnl_equals_realized_plus_unrealized(self):
         result = self.broker.get_pnl_summary()
         self.assertAlmostEqual(

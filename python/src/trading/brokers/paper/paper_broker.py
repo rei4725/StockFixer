@@ -505,6 +505,7 @@ class PaperBroker(BrokerBase):
                 "initial_balance": float | None,  # 元手と入金の和。入金が読めない回は None
                 "trade_count": int,         # 約定済み売り取引数
                 "started_at": str | None,   # 最初の約定日時
+                "unvalued_symbols": list[str],  # 含み損益に数えなかった銘柄（#3175）
             }
         """
         with _db_connection() as con:
@@ -512,9 +513,17 @@ class PaperBroker(BrokerBase):
 
         # 含み損益（現在ポジションから計算）
         # 評価できない（NaN の）保有は WARNING を出して飛ばす（#1162）
-        unrealized_pnl = long_positions_unrealized_pnl(self.get_positions(), logger)
+        longs = self.get_positions()
+        shorts = self.get_short_positions()
+        unrealized_pnl = long_positions_unrealized_pnl(longs, logger)
         # 空売りの含み損益も足す（#1148）
-        unrealized_pnl += short_positions_unrealized_pnl(self.get_short_positions(), logger)
+        unrealized_pnl += short_positions_unrealized_pnl(shorts, logger)
+        # 飛ばした銘柄は知らせに出すため別に集める（#3175）
+        unvalued_symbols = [
+            str(p.get("symbol"))
+            for p in [*longs, *shorts]
+            if math.isnan(float(p.get("unrealized_pnl", 0.0)))
+        ]
 
         balance = self.get_balance()
         # 元手に入金を足す。入金は利益に数えず、通算の率の分母に入れる（#2036）
@@ -536,6 +545,7 @@ class PaperBroker(BrokerBase):
             "initial_balance": initial_balance,
             "trade_count": trade_count,
             "started_at": started_at,
+            "unvalued_symbols": unvalued_symbols,
         }
 
     def get_balance(self) -> float:
