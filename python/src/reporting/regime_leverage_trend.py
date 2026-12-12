@@ -9,6 +9,10 @@
   並べる（例: "daily_noop; regime_entry"）
 - change_from_entry は equity_now_jpy / equity_at_entry_jpy - 1。建玉が無く equity_at_entry_jpy が
   無い（または 0 の）日は空にする
+- 末尾の spy_price_usd・usdjpy_rate はその日の最後の行の値、stop_cushion は
+  spy_price_usd * usdjpy_rate / stop_price_jpy - 1（損切りの線より何割上にいるか）。
+  stop_price_jpy が無い・0 以下、または値が無い日は空にする（#3139）
+- 日次の回の行（daily_noop）の spy_price_usd はその日の安値なので、その日の stop_cushion は安値で測った値
 
 build_regime_leverage_round_trips は、建てた行と次の決済の行を組にした1往復ごとの表を作る（#2222）。
 build_regime_leverage_summary は、期間を通した騰落・落ち込み・年率・Calmar・往復の数を1行にする（#3095）。
@@ -39,6 +43,9 @@ _COLUMNS = [
     "change_from_entry",
     "maintenance_ratio",
     "stop_price_jpy",
+    "spy_price_usd",
+    "usdjpy_rate",
+    "stop_cushion",
 ]
 _TRADE_COLUMNS = [
     "entry_date",
@@ -99,6 +106,12 @@ class RegimeLeverageLogRow(Protocol):
     @property
     def maintenance_ratio(self) -> Optional[float]: ...
 
+    @property
+    def spy_price_usd(self) -> Optional[float]: ...
+
+    @property
+    def usdjpy_rate(self) -> Optional[float]: ...
+
 
 def to_jst_date(executed_at: datetime) -> date:
     """UTC の時刻（naive は UTC とみなす）を日本時間の日付にする。"""
@@ -113,6 +126,18 @@ def _change_from_entry(equity_now: float, equity_at_entry: Optional[float]) -> O
     return equity_now / equity_at_entry - 1.0
 
 
+def _stop_cushion(
+    spy_price_usd: Optional[float],
+    usdjpy_rate: Optional[float],
+    stop_price_jpy: Optional[float],
+) -> Optional[float]:
+    if spy_price_usd is None or usdjpy_rate is None:
+        return None
+    if stop_price_jpy is None or stop_price_jpy <= 0:
+        return None
+    return spy_price_usd * usdjpy_rate / stop_price_jpy - 1.0
+
+
 def build_regime_leverage_trend(rows: Iterable[RegimeLeverageLogRow]) -> pd.DataFrame:
     """日本時間の日付ごとに、最後の行の状態と、その日の行の数・理由の並びを1行にした表を返す。"""
     by_day: dict[date, list[RegimeLeverageLogRow]] = {}
@@ -122,6 +147,9 @@ def build_regime_leverage_trend(rows: Iterable[RegimeLeverageLogRow]) -> pd.Data
     for day in sorted(by_day):
         day_rows = sorted(by_day[day], key=lambda r: r.id)
         last = day_rows[-1]
+        # 評価額の線だけを使う呼び手の行は SPY の値とドル円を持たないことがあり、そのときは空にする
+        spy_price: Optional[float] = getattr(last, "spy_price_usd", None)
+        usdjpy: Optional[float] = getattr(last, "usdjpy_rate", None)
         records.append(
             {
                 "date": day.isoformat(),
@@ -137,6 +165,9 @@ def build_regime_leverage_trend(rows: Iterable[RegimeLeverageLogRow]) -> pd.Data
                 ),
                 "maintenance_ratio": last.maintenance_ratio,
                 "stop_price_jpy": last.stop_price_jpy,
+                "spy_price_usd": spy_price,
+                "usdjpy_rate": usdjpy,
+                "stop_cushion": _stop_cushion(spy_price, usdjpy, last.stop_price_jpy),
             }
         )
     df = pd.DataFrame(records, columns=_COLUMNS)

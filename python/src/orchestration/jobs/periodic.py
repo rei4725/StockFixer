@@ -81,6 +81,7 @@ def run_monthly_report_job() -> None:
     from src.reporting.paper_roundtrips import load_paper_roundtrip_orders
     from src.trading.paper_equity import _default_split_loader
     from src.trading.paper_equity_loaders import recording_split_loader
+    from src.trading.regime_leverage_strategy import repository as regime_leverage_repository
     from src.utils.db import get_readonly_connection
 
     def _drift_checker():
@@ -111,6 +112,8 @@ def run_monthly_report_job() -> None:
             # 紙の往復の道別の節。reporting は trading を import できないので読み手を渡す（#3012）
             roundtrip_orders_loader=_roundtrip_orders,
             roundtrip_split_loader=_roundtrip_split_loader,
+            # 紙のレジームレバレッジ戦略の節。同じく読み手を渡す（#3140）
+            regime_leverage_rows_loader=regime_leverage_repository.load_regime_leverage_log,
         )
         logger.info("=== 月次レポート保存完了: %s ===", report_path)
     except Exception as e:

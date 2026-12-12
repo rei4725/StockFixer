@@ -38,6 +38,8 @@ logger = get_logger(__name__)
 # 取得の関数: (ticker, start, end) を受け取り、Open・High・Low・Close の列を持つ日次の表を返す
 FetchFn = Callable[[str, str, str], pd.DataFrame]
 
+# 結果のフォルダの results/ からの相対パス。週の段（書く）と表にする CLI（読む）が使う（#3125）
+RESULTS_SUBDIR = os.path.join("backtest", "index_strategies")
 HISTORY_START = "1999-03-10"
 TICKERS = ("QQQ", "SPY", "TQQQ", "SHY", "^IRX")
 TQQQ_PROXY_ANNUAL_COST = 0.0095
