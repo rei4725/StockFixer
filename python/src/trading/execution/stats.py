@@ -36,7 +36,8 @@ class OrderExecutionStats(TypedDict):
     daily_loss: float | None
     daily_loss_limit: float | None
     total_turnover: float
-    correlation_blocked: bool
+    # 相関ゲートで新規買いを止めたか。評価しなかった朝は None（#3100）
+    correlation_blocked: bool | None
     # 相関ゲートの ENC と平均相関。測れなかった・評価しなかった朝は None（#2820）
     enc: float | None
     avg_correlation: float | None
@@ -88,7 +89,7 @@ def _new_stats() -> OrderExecutionStats:
         "daily_loss": None,  # ゲートを評価できなかった朝は None（#2825）
         "daily_loss_limit": None,
         "total_turnover": 0.0,
-        "correlation_blocked": False,
+        "correlation_blocked": None,  # 相関ゲートを評価した朝だけ true か false（#3100）
         "enc": None,
         "avg_correlation": None,
         "correlation_n_symbols": None,

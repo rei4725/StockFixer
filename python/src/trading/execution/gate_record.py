@@ -111,7 +111,10 @@ def note_gate_values(
             "n_held_symbols": len(held_symbols),
             "held_symbols_list": sorted(held_symbols),
             "held_without_prediction_symbols": held_without_prediction(predictions, held_symbols),
-            "correlation_blocked": not corr_gate.is_allowed,
+            # 評価しなかった朝（_block_entries の組、n_symbols が None）は None（#3100）
+            "correlation_blocked": (
+                None if corr_gate.n_symbols is None else not corr_gate.is_allowed
+            ),
             "enc": corr_gate.enc,
             "avg_correlation": corr_gate.avg_correlation,
             "correlation_n_symbols": corr_gate.n_symbols,  # 約定待ちの BUY も数える（#2261）

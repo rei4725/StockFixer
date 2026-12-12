@@ -65,6 +65,16 @@ def simulate_allocation(
     return pd.Series(values, index=frame.index, dtype=float)
 
 
+def week_end_flags(index: pd.Index) -> pd.Series:
+    """日の並びの各日が週の最後の営業日かを返す（#3101）。
+
+    週は金曜で区切る（W-FRI）。次の行と週が違えば、その日を週の最後とみなす。金曜が休みの
+    週は木曜が、並びの最後の日は曜日によらず週の最後になる。返す値の添字は index と同じ。
+    """
+    week_key = index.to_series().dt.to_period("W-FRI")
+    return week_key != week_key.shift(-1)
+
+
 def regime_exposure(close: pd.Series, ma_window: int = 200, daily: bool = False) -> pd.Series:
     """各営業日に持つかどうか（1.0 か 0.0）を返す。
 
@@ -76,8 +86,7 @@ def regime_exposure(close: pd.Series, ma_window: int = 200, daily: bool = False)
     up = (close > ma) & ma.notna()
     if daily:
         return up.astype(float).shift(1).fillna(0.0)
-    week_key = close.index.to_series().dt.to_period("W-FRI")
-    is_week_end = week_key != week_key.shift(-1)
+    is_week_end = week_end_flags(close.index)
     signal = pd.Series(float("nan"), index=close.index)
     signal[is_week_end] = up[is_week_end].astype(float)
     return signal.ffill().shift(1).fillna(0.0)
