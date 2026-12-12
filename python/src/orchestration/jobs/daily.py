@@ -555,7 +555,7 @@ def run_daily_rule_signals() -> None:
         logger.error("日次ルールシグナル失敗: %s", e, exc_info=True)
         raise
 
-    notify_rule_signals(signals, market, trade_stats, batch.total)
+    notify_rule_signals(signals, market, trade_stats, batch.total, batch.unavailable)
 
     # 注文の失敗は知らせを送った後にジョブの失敗にする（#1075）。run_scheduler の
     # daily_rule_signals は max_retries: 0 のため、同じ回の中では呼び直されない。

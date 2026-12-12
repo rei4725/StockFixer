@@ -420,6 +420,11 @@ def execute_rule_paper_trades(
         # 知らせに理由ごとの数を出すため、記録と同じ数を返す（#2114）
         "skip_reasons": dict(skip_reasons),
     }
+    if unavailable_symbols:
+        # 知らせに保有のうち判定できなかった銘柄を出すため、記録と同じ保有で返す（#3138）
+        stats["unavailable_held_symbols"] = sorted(
+            {str(u.symbol) for u in unavailable_symbols} & held_symbols
+        )
     if buy_step_error is not None:
         # 呼び出し元が知らせの後に投げる（#3122）
         stats["buy_step_error"] = buy_step_error
