@@ -11,8 +11,6 @@ OrderExecutionPipeline が注文を送信する前にゲートチェックを行
     4. 最大保有銘柄数 = 10 銘柄
 """
 
-import math
-import os
 from typing import Optional
 
 from config.settings import (
@@ -36,6 +34,7 @@ from config.trading_policy import (
 from src.domain.trading_rules import get_lot_size
 from src.trading.brokers.base import BrokerBase, OrderSide
 from src.trading.consecutive_losses import count_leading_losses, recent_paper_closed_pnls
+from src.trading.daily_loss_rate import resolve_daily_loss_rate
 from src.trading.daily_loss_window import daily_loss_window_start
 from src.trading.position_size_reason import REASON_PRICE, note_zero_size, zero_size_reason
 from src.trading.position_valuation import broker_positions_valuation, count_short_positions
@@ -55,9 +54,6 @@ from src.utils.logger import get_logger
 from src.utils.optimal_params_loader import get_optimal_params
 
 logger = get_logger(__name__)
-
-DAILY_LOSS_RATE_ENV = "MAX_DAILY_LOSS_RATE"
-DISABLE_DAILY_LOSS_GUARD_ENV = "DISABLE_DAILY_LOSS_GUARD"
 
 _SELECT_PEAK_SQL = "SELECT peak_balance FROM dd_state WHERE broker_name = %s"
 
@@ -459,58 +455,8 @@ class RiskManager:
 
     @staticmethod
     def _resolve_daily_loss_rate() -> float | None:
-        if os.getenv(DISABLE_DAILY_LOSS_GUARD_ENV, "").strip().lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }:
-            logger.info(
-                f"[risk] {DISABLE_DAILY_LOSS_GUARD_ENV}=1 のため日次損失ガードを無効化します"
-            )
-            return None
-
-        # 戻す先は環境から読んだ settings の値ではなくコードの既定（#2274）
-        default_rate = f"{DEFAULT_MAX_DAILY_LOSS_RATE:.2%}"
-        raw_value = os.getenv(DAILY_LOSS_RATE_ENV)
-        if raw_value is None or raw_value.strip() == "":
-            # .env にだけ書かれた値は os の環境に無く、settings を通って来る（#2274）
-            if not math.isfinite(MAX_DAILY_LOSS_RATE) or MAX_DAILY_LOSS_RATE >= 1:
-                logger.warning(
-                    f"[risk] settings の {DAILY_LOSS_RATE_ENV}={MAX_DAILY_LOSS_RATE!r} は"
-                    f"有限で 1 未満の率でないため既定値 {default_rate} を使用します"
-                )
-                return DEFAULT_MAX_DAILY_LOSS_RATE
-            # 0 以下は os の環境の道と同じく無効にする。上限0円で毎朝止めない（#2962）
-            if MAX_DAILY_LOSS_RATE <= 0:
-                logger.info(
-                    f"[risk] settings の {DAILY_LOSS_RATE_ENV}<=0 のため日次損失ガードを無効化します"
-                )
-                return None
-            return MAX_DAILY_LOSS_RATE
-
-        try:
-            rate = float(raw_value)
-        except ValueError:
-            logger.warning(
-                f"[risk] {DAILY_LOSS_RATE_ENV}={raw_value!r} を解釈できないため"
-                f"既定値 {default_rate} を使用します"
-            )
-            return DEFAULT_MAX_DAILY_LOSS_RATE
-
-        # nan・inf は比べた結果がいつも偽で、1 以上は残高以上の上限になり、
-        # どちらも止めが記録なしに外れるので既定値に戻す（#2250）
-        if not math.isfinite(rate) or rate >= 1:
-            logger.warning(
-                f"[risk] {DAILY_LOSS_RATE_ENV}={raw_value!r} は有限で 1 未満の率でないため"
-                f"既定値 {default_rate} を使用します"
-            )
-            return DEFAULT_MAX_DAILY_LOSS_RATE
-
-        if rate <= 0:
-            logger.info(f"[risk] {DAILY_LOSS_RATE_ENV}<=0 のため日次損失ガードを無効化します")
-            return None
-        return rate
+        # 本体は daily_loss_rate へ分けた。このモジュールの名前を渡し、テストの差し替えを効かせる（#3227）
+        return resolve_daily_loss_rate(MAX_DAILY_LOSS_RATE, DEFAULT_MAX_DAILY_LOSS_RATE, logger)
 
     def _resolve_daily_loss_limit(self, balance: float) -> float | None:
         rate = self._resolve_daily_loss_rate()
