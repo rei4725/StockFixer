@@ -182,6 +182,7 @@ def send_daily_order_completion(
     skip_reasons: Optional[dict[str, int]] = None,
     params_default_holdings: int = 0,
     params_gate_stopped: bool = False,
+    held_without_prediction_symbols: Optional[list[str]] = None,
 ) -> bool:
     """
     自動発注完了通知を Discord Webhook に送信する。
@@ -202,6 +203,8 @@ def send_daily_order_completion(
         skip_reasons: 飛ばした理由ごとの数（#2113）。無い・空なら欄を出さない
         params_default_holdings: SL/TP を既定の損切りの線で判定した保有の数（#2570）
         params_gate_stopped: optimal_params.json が読めず新規を止めたか（#2570）
+        held_without_prediction_symbols: 予想が無く売りを判定しなかった保有の銘柄
+            （#3174）。None・空なら欄を出さない
 
     Returns:
         成功時 True、失敗時 False
@@ -224,6 +227,16 @@ def send_daily_order_completion(
                 "name": "⚠️ SL/TP 評価できず",
                 "value": f"{len(sl_tp_unevaluable_symbols):,} 件: "
                 + ", ".join(symbol_label("jp", s) for s in sl_tp_unevaluable_symbols),
+                "inline": False,
+            }
+        )
+    if held_without_prediction_symbols:
+        # 予想の売りの判定から外れた保有を、全部判定した朝と見分けられるようにする（#3174）
+        fields.append(
+            {
+                "name": "⚠️ 予想が無く売りを判定しなかった保有",
+                "value": f"{len(held_without_prediction_symbols):,} 件: "
+                + ", ".join(symbol_label("jp", s) for s in held_without_prediction_symbols),
                 "inline": False,
             }
         )
