@@ -38,7 +38,7 @@ from src.trading.brokers.base import BrokerBase, OrderSide
 from src.trading.consecutive_losses import count_leading_losses, recent_paper_closed_pnls
 from src.trading.daily_loss_window import daily_loss_window_start
 from src.trading.position_size_reason import REASON_PRICE, note_zero_size, zero_size_reason
-from src.trading.position_valuation import broker_positions_value, count_short_positions
+from src.trading.position_valuation import broker_positions_valuation, count_short_positions
 from src.trading.sl_tp_params import positive_pct_param
 from src.trading.trade_pnl_source import (
     CONSECUTIVE_LOSS_SOURCE_UNAVAILABLE,
@@ -109,6 +109,7 @@ class RiskManager:
         self.zero_reason: Optional[str] = None
         # 総資産と VIX は発注ループ中に銘柄ごとに参照されるため、インスタンス単位でキャッシュする
         self._total_equity_cache: Optional[float] = None
+        self._unvalued_symbols: list[str] = []  # 総資産から評価できずに除いた保有（#3188）
         self._vix_cache = VixRunCache(lambda: fetch_latest_vix())  # 日付が変われば読み直す
 
         # Kelly 入力パラメータ（BT実績値をロード、なければデフォルト値）
@@ -409,16 +410,25 @@ class RiskManager:
 
         balance = self._broker.get_balance()
         # 買い持ちの時価に、空売りの含み損益を足す（#1148）
-        self._total_equity_cache = balance + broker_positions_value(self._broker, logger)
+        value, self._unvalued_symbols = broker_positions_valuation(self._broker, logger)
+        self._total_equity_cache = balance + value
         return self._total_equity_cache
 
     def update_peak_balance(self) -> None:
         """総資産が過去最高値を超えた場合に peak_balance を更新する。
         run_daily_orders の先頭で呼び出すこと。
         基準は Broker ごと（broker_name）に分けて持つ（#1787）。
+        評価できない保有が1つでもある日は書き換えない（#3188）。空売りの含み損を0とした
+        高すぎる総資産が最高値に残ると、評価が戻った後も DD が大きく出続けるため。
         """
         current = self.get_total_equity()
         name = self._broker.broker_name
+        if self._unvalued_symbols:
+            logger.warning(
+                f"[risk] 評価できない保有があるため peak_balance を書き換えない "
+                f"broker={name} symbols={','.join(self._unvalued_symbols)}"
+            )
+            return
         with _db_connection() as con:
             row = con.execute(_SELECT_PEAK_SQL, [name]).fetchone()
             if row is None:

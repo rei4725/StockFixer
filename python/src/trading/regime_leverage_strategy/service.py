@@ -66,6 +66,8 @@ _JST = ZoneInfo("Asia/Tokyo")
 _USDJPY_MAX_WEEKDAYS_BEHIND = 1
 # 日次の回で、足がこの営業日数だけ古いと投げる(1営業日の遅れは次の回に任せる。#1620)
 _DAILY_STALE_BUSINESS_DAYS = 2
+# 判定の日足を取る暦日の日数(200日線は営業日で200本要るので、十分な余裕を持って取る)
+SPY_DAILY_LOOKBACK_DAYS = 400
 
 
 def _jst_date(dt: datetime) -> date:
@@ -253,18 +255,16 @@ def decide_daily_check(
     )
 
 
-def _load_spy_daily(market_data_port: MarketDataPort, symbol: str) -> pd.DataFrame:
+def load_spy_daily_frame(
+    market_data_port: MarketDataPort, symbol: str, extra_days: int = 0
+) -> pd.DataFrame:
+    """判定の日足を、今日から 400 + extra_days 暦日前まで読む(週の表も使う。#3182)。"""
     end = datetime.now()
-    start = end - timedelta(days=400)  # 200日線を計算するため十分な余裕を持って取得
+    start = end - timedelta(days=SPY_DAILY_LOOKBACK_DAYS + extra_days)
     df = market_data_port.get_stock_data(
         symbol, "us", start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
     )
     return build_weekly_frame(df)
-
-
-def _load_latest_usdjpy(market_data_port: MarketDataPort) -> float:
-    """最新のドル円(終値)を返す。中身は _load_usdjpy_frame の最終行の終値。"""
-    return float(_load_usdjpy_frame(market_data_port)["Close"].iloc[-1])
 
 
 def _load_usdjpy_frame(market_data_port: MarketDataPort) -> pd.DataFrame:
@@ -343,8 +343,8 @@ def run_regime_leverage_weekly_check(
     """
     from config.settings import REGIME_LEVERAGE_SYMBOL
 
-    df = _load_spy_daily(market_data_port, REGIME_LEVERAGE_SYMBOL)
-    usdjpy_rate = _load_latest_usdjpy(market_data_port)
+    df = load_spy_daily_frame(market_data_port, REGIME_LEVERAGE_SYMBOL)
+    usdjpy_rate = float(_load_usdjpy_frame(market_data_port)["Close"].iloc[-1])
     latest_row = df.iloc[-1]
     week_close_usd = float(latest_row["Close"])
     ma200_usd = float(latest_row["MA200"])
@@ -410,7 +410,7 @@ def run_regime_leverage_daily_margin_check(
     if snapshot is None or snapshot.shares <= 0:
         return None
 
-    df = _load_spy_daily(market_data_port, REGIME_LEVERAGE_SYMBOL)
+    df = load_spy_daily_frame(market_data_port, REGIME_LEVERAGE_SYMBOL)
     fx_df = _load_usdjpy_frame(market_data_port)
     usdjpy_rate = float(fx_df["Close"].iloc[-1])
     now = datetime.now(_JST)

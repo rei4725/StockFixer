@@ -260,20 +260,31 @@ def copy_with_backup(pairs: list[tuple[str, str]], stamp: str) -> list[str]:
     コピーの途中で落ちたら、写しから全部の dst を戻し（前に無かった dst は消し）、
     例外を投げ直す。
 
+    失敗の道では、戻せた分の写し（と写しを作る途中で落ちたときの写し・書きかけの写し）を
+    消す。写しの名前の時刻は本番が変わった時刻に数えられるので、本番が変わらなかった失敗を
+    変わり目に数えないため（#3180）。戻せなかった dst の写しは、本番が変わったかもしれない
+    ので残す。
+
     Returns:
         写しのパス（前からあった dst の分だけ）
     """
     backups: list[str] = []
     originals: list[tuple[str, str | None]] = []
-    for _, dst in pairs:
-        if os.path.exists(dst):
-            backup = _backup_path(dst, stamp)
-            shutil.copy2(dst, backup)
-            backups.append(backup)
-            originals.append((dst, backup))
-            logger.info(f"上書きの前に今のファイルを写した: {backup}")
-        else:
-            originals.append((dst, None))
+    try:
+        for _, dst in pairs:
+            if os.path.exists(dst):
+                backup = _backup_path(dst, stamp)
+                backups.append(backup)
+                shutil.copy2(dst, backup)
+                originals.append((dst, backup))
+                logger.info(f"上書きの前に今のファイルを写した: {backup}")
+            else:
+                originals.append((dst, None))
+    except BaseException:
+        logger.error("写しを作る途中で落ちた。作った写しを消す", exc_info=True)
+        for backup in backups:
+            _remove_backup(backup)
+        raise
 
     try:
         for src, dst in pairs:
@@ -287,11 +298,21 @@ def copy_with_backup(pairs: list[tuple[str, str]], stamp: str) -> list[str]:
                         os.remove(dst)
                 else:
                     _copy_replace(saved, dst)
+                    _remove_backup(saved)
             except Exception:
-                # 1つ戻せなくても残りは戻し、元の例外を投げ直す
+                # 1つ戻せなくても残りは戻し、元の例外を投げ直す。戻せなかった写しは残す
                 logger.error(f"写しから戻せなかった: {dst}（写し {saved}）", exc_info=True)
         raise
     return backups
+
+
+def _remove_backup(backup: str) -> None:
+    """失敗の道で要らなくなった写しを消す。消せなくても元の例外を隠さない。"""
+    try:
+        if os.path.exists(backup):
+            os.remove(backup)
+    except OSError:
+        logger.error(f"要らなくなった写しを消せなかった: {backup}", exc_info=True)
 
 
 def swap_in_candidate() -> list[str]:

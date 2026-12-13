@@ -3,6 +3,8 @@
 
 results/paper の週ごとの JSON を読み、週・市場ごとの週の騰落率・ベンチマーク・超過の騰落率・
 投資比率・計算の印と、週の騰落率と超過の騰落率（印ごと）の複利の累計を CSV か Markdown で出す。
+--with-regime を渡したときだけ、右端に紙のレジームレバレッジの週の騰落（regime_weekly_return）を
+週で突き合わせて足す（#3177。日次の回の評価額は安値で測った値なので、終値で測るより低めに出ることがある）。
 読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 """
 
@@ -10,10 +12,17 @@ import argparse
 import os
 import sys
 
+import pandas as pd
+
 from src.reporting.paper_weekly_trend import (
     format_paper_weekly_markdown,
     load_paper_weekly_trend,
 )
+from src.reporting.regime_leverage_trend import (
+    build_regime_leverage_equity_series,
+    build_regime_weekly_returns,
+)
+from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
 from src.utils.data_path_utils import get_results_dir
 from src.utils.logger import get_logger
 
@@ -31,13 +40,34 @@ def parse_args():
     parser.add_argument("--market", type=str, default=None, help="この市場の行だけ出す")
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
+    parser.add_argument(
+        "--with-regime",
+        action="store_true",
+        help=(
+            "右端に紙のレジームレバレッジの週の騰落（regime_weekly_return）を週で突き合わせて足す"
+            "（regime_leverage_log を読む。日次の回の評価額は安値で測った値なので、"
+            "終値で測るより低めに出ることがある）"
+        ),
+    )
     return parser.parse_args()
+
+
+def _with_regime_weekly_return(df: pd.DataFrame) -> pd.DataFrame:
+    """紙の週の表の右端に、同じ週の紙のレジームレバレッジの騰落の列を足す（#3177）。"""
+    equity = build_regime_leverage_equity_series(load_regime_leverage_log())
+    weeks = df[["week", "start", "end"]].drop_duplicates("week").itertuples(index=False)
+    regime = build_regime_weekly_returns(equity, [tuple(w) for w in weeks])
+    merged = df.merge(regime, on="week", how="left")
+    merged.index = df.index
+    return merged
 
 
 def main():
     args = parse_args()
     paper_dir = args.dir or os.path.join(get_results_dir(), "paper")
     df = load_paper_weekly_trend(paper_dir)
+    if args.with_regime:
+        df = _with_regime_weekly_return(df)
     if args.market:
         df = df[df["market"] == args.market]
 
