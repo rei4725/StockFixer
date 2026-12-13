@@ -4,15 +4,18 @@ split_factor_since・looks_like_split_gap・split_factor_between・_stamp_after_
 DB も時計も使わずに直に呼ぶ。期待値は今の split_adjust.py を読んで出した。
 """
 
+import math
 from datetime import datetime
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 import pytest
 
+from src.trading.brokers.base import OrderSide
 from src.trading.brokers.paper import split_adjust
 from src.trading.brokers.paper.split_adjust import (
     _stamp_after_splits,
+    adjust_order_for_splits,
     looks_like_split_gap,
     split_factor_between,
     split_factor_since,
@@ -93,10 +96,52 @@ class TestLooksLikeSplitGap:
 
     @pytest.mark.parametrize(
         ("avg", "cur"),
-        [(0.0, 100.0), (-200.0, 100.0), (200.0, 0.0), (200.0, -100.0), (200.0, float("nan"))],
+        [
+            (0.0, 100.0),
+            (-200.0, 100.0),
+            (200.0, 0.0),
+            (200.0, -100.0),
+            (200.0, float("nan")),
+            (float("nan"), 100.0),
+        ],
     )
     def test_non_positive_or_nan_price_is_false(self, avg: float, cur: float) -> None:
         assert looks_like_split_gap(avg, cur) is False
+
+
+class TestAdjustOrderNanPrice:
+    """分割の記録が取れないとき、NaN の値段は飛ばし、ほかの値段で分割の確かめをする（#3204）"""
+
+    @staticmethod
+    def _run(limit_price: float, signal_price: float, open_price: float) -> object:
+        con = MagicMock()
+        con.execute.return_value.fetchone.return_value = None
+        cm = MagicMock()
+        cm.__enter__.return_value = con
+        market_data = MagicMock()
+        market_data.get_splits.return_value = None
+        order = (int(OrderSide.SELL), 100, limit_price, signal_price, "2026-03-09 07:30:00")
+        with patch.object(split_adjust, "_db_connection", return_value=cm):
+            return adjust_order_for_splits(market_data, "7203", order, open_price)
+
+    def test_nan_signal_without_other_gap_fills(self) -> None:
+        result = self._run(0.0, float("nan"), 1000.0)
+        assert result is not None
+        qty, limit, signal = result
+        assert (qty, limit) == (100, 0.0)
+        assert math.isnan(signal)
+
+    def test_nan_signal_with_split_like_limit_skips(self) -> None:
+        assert self._run(2000.0, float("nan"), 1000.0) is None
+
+    def test_nan_limit_with_split_like_signal_skips(self) -> None:
+        assert self._run(float("nan"), 2000.0, 1000.0) is None
+
+    def test_nan_limit_without_other_gap_fills(self) -> None:
+        result = self._run(float("nan"), 1010.0, 1000.0)
+        assert result is not None
+        assert result[0] == 100
+        assert result[2] == 1010.0
 
 
 class TestSplitFactorBetween:
