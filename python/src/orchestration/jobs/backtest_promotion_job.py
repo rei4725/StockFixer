@@ -27,6 +27,7 @@ from src.prediction.backtest_promotion import (
     CODE_VERSION_SCOPE,
     FEATURES_CODE_SCOPE,
     SWAP_PRODUCTION_NAMES,
+    discard_backups,
     evaluate_holdout,
     features_code_version,
     latest_holdout_dates,
@@ -307,10 +308,15 @@ def _count_stale_features(state: BacktestPromotionState, result: dict) -> None:
 
 
 def _undo_swap(result: dict) -> None:
-    """入れ替えた後に状態を保存できなかったとき、写しから本番を戻す。"""
+    """入れ替えた後に状態を保存できなかったとき、写しから本番を戻す。
+
+    戻せたら、入れ替えの写しと戻しの写しを消す。写しの名前の時刻は本番の変わり目に数え
+    られるので、中身の変わらない取り消しで影の比べの窓を切らないため（#3195）。
+    戻せなかったら、本番が候補のままかもしれないので写しを残し、変わり目に数える。
+    """
     backups = result["backups"]
     try:
-        restore_backups(backups)
+        undo_backups = restore_backups(backups)
     except Exception as e:
         logger.error(
             "状態の保存に失敗し、入れ替えも戻せなかった。production が候補のままの恐れ: 写し %s",
@@ -325,6 +331,7 @@ def _undo_swap(result: dict) -> None:
         result["error"] = f"{result['error']}\n戻しの失敗: {result['restore_error']}"
         return
     logger.warning("入れ替えた後に状態を保存できなかったため、写しから本番を戻した: %s", backups)
+    discard_backups(backups + undo_backups)
     result["swapped"] = False
     result["swap_undone"] = True
     result["reason"] = "入れ替えた後に状態を保存できなかったため、入れ替えを戻した（負けではない）"

@@ -61,8 +61,17 @@ def _plain(leverage: float) -> pd.Series:
 
 def _stopped(leverage: float) -> pd.Series:
     return simulate_regime_leverage_with_stop(
-        _regime_ohlc(), leverage, _PARAMS.atr_mult, _PARAMS.annual_interest
+        _regime_ohlc(),
+        leverage,
+        _PARAMS.atr_mult,
+        _PARAMS.annual_interest,
+        one_way_cost=_PARAMS.one_way_cost,
     )
+
+
+def test_params_one_way_cost_is_not_zero():
+    # regime と regime_atr_stop が同じ片道の費用で作られることを、0でない率で確かめる（#3187）
+    assert _PARAMS.one_way_cost > 0
 
 
 @pytest.fixture(scope="module", name="report")

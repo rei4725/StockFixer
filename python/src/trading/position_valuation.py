@@ -116,11 +116,31 @@ def short_held_codes(broker: Any) -> set[str]:
     }
 
 
+def broker_positions_valuation(broker: Any, logger: logging.Logger) -> tuple[float, list[str]]:
+    """総資産に足す額と、評価できずに除いた保有の銘柄を返す（#3188）。
+
+    額は broker_positions_value と同じ（買い持ちは時価0、空売りは含み損益を数えない）。
+    銘柄は買い持ち（現在値が NaN）、空売り（含み損益が NaN）の順に並べる。
+    空売りの保有が読めないときは例外を上へ出す（#1458）。
+    """
+    positions = list(broker.get_positions())
+    short_positions = read_short_positions(broker)
+    value = positions_market_value(positions, logger) + short_positions_unrealized_pnl(
+        short_positions, logger
+    )
+    unvalued = [
+        str(p.get("symbol")) for p in positions if math.isnan(float(p.get("current_price", 0.0)))
+    ] + [
+        str(p.get("symbol"))
+        for p in short_positions
+        if math.isnan(float(p.get("unrealized_pnl", 0.0)))
+    ]
+    return value, unvalued
+
+
 def broker_positions_value(broker: Any, logger: logging.Logger) -> float:
     """broker の保有を総資産に足す額（買い持ちの時価 + 空売りの含み損益）を返す（#1148）。
 
     空売りの保有が読めないときは例外を上へ出す（#1458）。
     """
-    market_value = positions_market_value(broker.get_positions(), logger)
-    short_positions = read_short_positions(broker)
-    return market_value + short_positions_unrealized_pnl(short_positions, logger)
+    return broker_positions_valuation(broker, logger)[0]

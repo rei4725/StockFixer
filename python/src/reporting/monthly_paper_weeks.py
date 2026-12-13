@@ -4,6 +4,7 @@
 YYYY-Www.json）は月報に出なかった。end が対象の月に入る週を、週・市場ごとに1行で書く。
 読むのは reporting/paper_weekly_trend.py の load_paper_weekly_reports で、値は変えない。
 monthly_report_trend.py は知らない節を読み飛ばすので、月報の読み返しの値は変わらない。
+投資比率の次に、日ごとの投資比率の週の最大 max_exposure を置く（#3198）。鍵の無い古い週は N/A。
 """
 
 from __future__ import annotations
@@ -15,7 +16,9 @@ from src.reporting.paper_weekly_trend import build_paper_weekly_trend, load_pape
 
 PAPER_WEEKS_SECTION = "## 紙の売買の週の成績"
 _NO_DATA = "紙の週の成績データなし"
-_HEADER = "| 週 | 市場 | 開始 | 終了 | 騰落率 | ベンチマーク | 超過 | 投資比率 | 約定数 |"
+_HEADER = (
+    "| 週 | 市場 | 開始 | 終了 | 騰落率 | ベンチマーク | 超過 | 投資比率 | 最大投資比率 | 約定数 |"
+)
 
 
 def _fills(value: Any) -> str:
@@ -34,7 +37,8 @@ def paper_weeks_lines(paper_dir: str, target_month: str) -> list[str]:
     rows = [
         f"| {r.week} | {r.market} | {r.start or 'N/A'} | {r.end} "
         f"| {_pct(_value(r.weekly_return))} | {_pct(_value(r.benchmark_return))} "
-        f"| {_pct(_value(r.excess_return))} | {_pct(_value(r.exposure))} | {_fills(r.fills)} |"
+        f"| {_pct(_value(r.excess_return))} | {_pct(_value(r.exposure))} "
+        f"| {_pct(_value(r.max_exposure))} | {_fills(r.fills)} |"
         for r in df.itertuples(index=False)
     ]
-    return lines + [_HEADER, "|---|---|---|---|---|---|---|---|---|", *rows, ""]
+    return lines + [_HEADER, "|---|---|---|---|---|---|---|---|---|---|", *rows, ""]
