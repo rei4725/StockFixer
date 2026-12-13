@@ -113,6 +113,8 @@ def fetch_stock_data_with_features(
     raw_data_to_save = None
     # 全期間の足を yfinance から取った（取り直した）か
     full_fetched = False
+    # 全期間を取った回の、Stock Splits の列を落とす前の足（#3220）
+    full_bars: Optional[pd.DataFrame] = None
 
     # start_date, end_date自動決定（5年前〜現在をデフォルトとする）
     if end_date is None:
@@ -180,6 +182,7 @@ def fetch_stock_data_with_features(
                 # 窓より前まで広げた足は全部保存し、特徴量は今までどおり窓の中で作る（#1392）
                 df = bars_from(fresh_data, start_date)
                 full_fetched = True
+                full_bars = fresh_data
             # 差分のみ保存（全件再保存より効率的）。分割のときは全期間を上書きする
             bars_to_save = fresh_data
             if fresh_data is not None and not fresh_data.empty:
@@ -239,6 +242,7 @@ def fetch_stock_data_with_features(
                 logger.warning("データが取得できませんでした。")
                 return None
             full_fetched = True
+            full_bars = df
             raw_data_to_save = _save_or_defer_raw(market, symbol, df, defer_raw_save)
     else:
         # DBデータで十分
@@ -252,7 +256,10 @@ def fetch_stock_data_with_features(
     # それでも残る銘柄は特徴量を作らず、予想の上位とシグナルから外す（#1386）。
     # 取り直した後に残る段差は、近くに分割の記録があるものだけ外す（#1492）
     steps = find_price_steps(df)
-    if steps and not full_fetched:
+    if steps and full_fetched:
+        # 全期間を取った回も、取った足の分割の記録で見分ける（#3220）
+        steps = split_residual_steps(market, symbol, df, full_bars)
+    elif steps:
         full_data = refetch_full_history(
             market,
             symbol,
