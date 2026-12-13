@@ -36,6 +36,11 @@ STRATEGY_KEYS = (
 YEARLY_COLUMNS = ("year",) + STRATEGY_KEYS
 # index_strategies_report.regime_exposure_stats の行の欄の写し（#3158）
 EXPOSURE_COLUMNS = ("speed", "exposure", "entries", "exits", "avg_holding_days")
+# index_strategies_report.tail_returns の鍵の写し（#3221）
+TAIL_KEYS = ("worst_day", "worst_day_date", "worst_5day")
+TAIL_COLUMNS = ("leverage",) + tuple(
+    f"{variant}_{key}" for variant in LEVERAGE_VARIANTS for key in TAIL_KEYS
+)
 
 
 def build_strategies_table(report: dict[str, Any]) -> pd.DataFrame:
@@ -92,17 +97,31 @@ def build_exposure_table(report: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(EXPOSURE_COLUMNS))
 
 
+def build_tail_table(report: dict[str, Any]) -> pd.DataFrame:
+    """regime_tail_returns のレバレッジごとに、損切り無しと有りの最悪の1日・その日付・最悪の
+    5営業日の騰落の表。鍵の無い古い結果では列だけの空の表（#3221）。"""
+    rows = []
+    for entry in report.get("regime_tail_returns") or []:
+        row: dict[str, Any] = {"leverage": (entry or {}).get("leverage")}
+        for variant in LEVERAGE_VARIANTS:
+            tail = (entry or {}).get(variant) or {}
+            row.update({f"{variant}_{key}": tail.get(key) for key in TAIL_KEYS})
+        rows.append(row)
+    return pd.DataFrame(rows, columns=list(TAIL_COLUMNS))
+
+
 TABLE_BUILDERS: dict[str, Callable[[dict[str, Any]], pd.DataFrame]] = {
     "strategies": build_strategies_table,
     "leverage": build_leverage_table,
     "variants": build_variants_table,
     "yearly": build_yearly_table,
     "exposure": build_exposure_table,
+    "tail": build_tail_table,
 }
 
 
 def build_index_strategies_table(report: dict[str, Any], table: str) -> pd.DataFrame:
-    """table（strategies・leverage・variants・yearly・exposure）の表を返す。
+    """table（strategies・leverage・variants・yearly・exposure・tail）の表を返す。
 
     Raises:
         ValueError: table が知らない名前のとき

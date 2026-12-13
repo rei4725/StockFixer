@@ -1,5 +1,6 @@
 """配分戦略(TQQQ 80% / 短期債 20%目安、約2年ごとリバランス)のペーパートレード実行ロジック。"""
 
+import math
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Optional
@@ -25,7 +26,7 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
     既に状態があり、前回実行から ALLOCATION_STRATEGY_REBALANCE_YEARS 年以上
     (365日換算の近似)経過していればリバランスする(action="rebalance")。
     それ以外(未到来、または本日既に実行済み)は None を返し何もしない。
-    価格取得に失敗した場合(0.0以下)も None を返し、状態は書き込まない。
+    価格取得に失敗した場合(0.0以下、NaN、無限)も None を返し、状態は書き込まない。
     """
     from config.settings import (
         ALLOCATION_STRATEGY_BOND_SYMBOL,
@@ -65,7 +66,9 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
 
     tqqq_price = market_data_port.get_latest_price(ALLOCATION_STRATEGY_TQQQ_SYMBOL)
     shy_price = market_data_port.get_latest_price(ALLOCATION_STRATEGY_BOND_SYMBOL)
-    if tqqq_price <= 0 or shy_price <= 0:
+    if not (math.isfinite(tqqq_price) and tqqq_price > 0) or not (
+        math.isfinite(shy_price) and shy_price > 0
+    ):
         logger.error(
             "配分戦略: 価格取得失敗のため中止（tqqq_price=%s, shy_price=%s）",
             tqqq_price,

@@ -52,6 +52,8 @@ VARIANT_FIXED_LEVERAGES = (0.5, 0.75, 1.0)
 VARIANT_TARGET_VOLS = (0.16, 0.18, 0.20)
 VARIANT_SPEEDS = ("weekly", "daily")
 FRESH_DAYS = 30
+# regime_tail_returns の何営業日の騰落を見るか（#3221）
+TAIL_WINDOW_DAYS = 5
 # 片道の売買の費用の率（#3165）。紙のレジームレバレッジ戦略のスリッページ（既定の
 # REGIME_LEVERAGE_SLIPPAGE_PCT と同じ 0.001）に、紙の手数料の率 0.33% を足す。手数料の上限
 # （16.5 ドル）は入れず、量の小さい建て直しでも率のまま数える（費用を多めに見る側）
@@ -157,6 +159,20 @@ def max_drawdown_period(equity: pd.Series) -> dict[str, Optional[str]]:
         "peak": peak.date().isoformat(),
         "trough": trough.date().isoformat(),
         "recovered": back.index[0].date().isoformat() if not back.empty else None,
+    }
+
+
+def tail_returns(equity: pd.Series) -> dict[str, Any]:
+    """資産の曲線の日々の騰落の最小とその日付、5営業日の騰落の最小を返す（#3221）。
+
+    日付は ISO の形。騰落が計れない短い曲線では、その値を None にする。
+    """
+    daily = equity.pct_change().dropna()
+    five = equity.pct_change(TAIL_WINDOW_DAYS).dropna()
+    return {
+        "worst_day": float(daily.min()) if not daily.empty else None,
+        "worst_day_date": daily.idxmin().date().isoformat() if not daily.empty else None,
+        "worst_5day": float(five.min()) if not five.empty else None,
     }
 
 
@@ -292,9 +308,19 @@ def build_index_strategies_report(
     }
     strategies = {key: drawdown_stats(curve) for key, curve in curves.items()}
     sweep = []
+    tails = []
     for leverage in LEVERAGE_SWEEP:
-        plain = drawdown_stats(regime_curve(leverage))
-        stopped = drawdown_stats(regime_stop_curve(leverage))
+        plain_curve = regime_curve(leverage)
+        stopped_curve = regime_stop_curve(leverage)
+        plain = drawdown_stats(plain_curve)
+        stopped = drawdown_stats(stopped_curve)
+        tails.append(
+            {
+                "leverage": leverage,
+                "regime": tail_returns(plain_curve),
+                "regime_atr_stop": tail_returns(stopped_curve),
+            }
+        )
         sweep.append(
             {
                 "leverage": leverage,
@@ -340,6 +366,7 @@ def build_index_strategies_report(
         "yearly_returns": {key: yearly_returns(curves[key]) for key in STRATEGY_KEYS},
         "max_drawdown_period": {key: max_drawdown_period(curves[key]) for key in STRATEGY_KEYS},
         "regime_exposure_stats": regime_exposure_stats(regime_ohlc["Close"]),
+        "regime_tail_returns": tails,
     }
 
 
