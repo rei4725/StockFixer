@@ -327,6 +327,46 @@ class TestExternalV1ReportsMonthly:
         assert resp.status_code == 200
         mock_get.assert_called_once_with(target_month="2026-03", analytics=ANY)
 
+    def test_other_month_returns_400_without_computing(self, client):
+        with (
+            patch("src.api.external_v1._load_api_keys", return_value=frozenset(["test-key"])),
+            patch("src.api.external_v1._is_rate_limited", return_value=False),
+            patch("src.infrastructure.persistence.analytics_query.PostgresAnalyticsQuery"),
+            patch("src.reporting.query_service._current_month", return_value="2026-12"),
+            patch("src.reporting.monthly.run_monthly_report") as mock_run,
+        ):
+            resp = self._get(client, month="2026-11")
+        assert resp.status_code == 400
+        assert "今の窓の数字しか出せない" in resp.get_json()["error"]
+        mock_run.assert_not_called()
+
+    def test_malformed_month_returns_400(self, client):
+        with (
+            patch("src.api.external_v1._load_api_keys", return_value=frozenset(["test-key"])),
+            patch("src.api.external_v1._is_rate_limited", return_value=False),
+            patch("src.infrastructure.persistence.analytics_query.PostgresAnalyticsQuery"),
+            patch("src.reporting.query_service._current_month", return_value="2026-12"),
+            patch("src.reporting.monthly.run_monthly_report") as mock_run,
+        ):
+            resp = self._get(client, month="abc")
+        assert resp.status_code == 400
+        assert "YYYY-MM" in resp.get_json()["error"]
+        mock_run.assert_not_called()
+
+    def test_no_month_still_returns_200(self, client):
+        summary = _make_monthly_summary("2026-12")
+        with (
+            patch("src.api.external_v1._load_api_keys", return_value=frozenset(["test-key"])),
+            patch("src.api.external_v1._is_rate_limited", return_value=False),
+            patch("src.infrastructure.persistence.analytics_query.PostgresAnalyticsQuery"),
+            patch("src.reporting.query_service._current_month", return_value="2026-12"),
+            patch("src.reporting.monthly.run_monthly_report", return_value=summary) as mock_run,
+        ):
+            resp = self._get(client)
+        assert resp.status_code == 200
+        assert resp.get_json()["target_month"] == "2026-12"
+        mock_run.assert_called_once_with(target_month=None, analytics=ANY)
+
     def test_internal_error_returns_500(self, client):
         with (
             patch("src.api.external_v1._load_api_keys", return_value=frozenset(["test-key"])),
