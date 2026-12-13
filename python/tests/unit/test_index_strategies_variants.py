@@ -96,6 +96,8 @@ def test_report_has_variant_sweep_rows_and_keeps_old_sweep():
             "max_drawdown",
             "cagr",
             "calmar",
+            "trades",
+            "one_way_cost",
         }
         assert row["speed"] in {"weekly", "daily"}
         assert row["sizing"] in {"fixed", "vol_target"}
