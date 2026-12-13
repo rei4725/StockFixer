@@ -3,7 +3,7 @@
 from src.domain.market_close import MARKET_CLOSE
 from src.trading import daily_loss_window
 from src.trading.brokers.paper import bar_timing
-from src.trading.regime_leverage_strategy import service
+from src.trading.regime_leverage_strategy import bar_calendar
 
 
 def test_paper_bar_timing_reads_jp_close_from_table() -> None:
@@ -16,10 +16,10 @@ def test_paper_bar_timing_reads_jp_close_from_table() -> None:
 
 def test_regime_leverage_reads_us_close_from_table() -> None:
     tz, close_time = MARKET_CLOSE["us"]
-    assert service._US_MARKET_CLOSE == close_time
-    assert service._US_MARKET_CLOSE is close_time
-    assert service._US_MARKET_TZ == tz
-    assert service._US_MARKET_TZ is tz
+    assert bar_calendar._US_MARKET_CLOSE == close_time
+    assert bar_calendar._US_MARKET_CLOSE is close_time
+    assert bar_calendar._US_MARKET_TZ == tz
+    assert bar_calendar._US_MARKET_TZ is tz
 
 
 def test_daily_loss_window_reads_jp_close_from_table() -> None:
