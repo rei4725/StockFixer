@@ -51,7 +51,12 @@ def _regime_ohlc() -> pd.DataFrame:
 
 
 def _plain(leverage: float) -> pd.Series:
-    return simulate_regime_leverage(_regime_ohlc()["Close"], leverage, _PARAMS.annual_interest)
+    return simulate_regime_leverage(
+        _regime_ohlc()["Close"],
+        leverage,
+        _PARAMS.annual_interest,
+        one_way_cost=_PARAMS.one_way_cost,
+    )
 
 
 def _stopped(leverage: float) -> pd.Series:
