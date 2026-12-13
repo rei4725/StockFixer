@@ -822,6 +822,58 @@ def test_state_save_and_restore_failure_reports_both(env, monkeypatch):
     assert sent["restore_error"] and sent["backups"] == result["backups"]
 
 
+def _backup_names(unified) -> list[str]:
+    from src.prediction.challenger_window import _backup_changed_at
+    from src.prediction.shadow_evaluation import _UNIFIED_PRODUCTION_NAMES
+
+    return sorted(
+        name
+        for name in os.listdir(unified)
+        if _backup_changed_at(name, _UNIFIED_PRODUCTION_NAMES) is not None
+    )
+
+
+def test_undone_swap_leaves_no_backups_and_keeps_changed_at(env, monkeypatch):
+    """入れ替えを戻せたら、入れ替えと戻しの写しは残らず、変わり目もジョブの前のまま（#3195）"""
+    from src.prediction.challenger_window import current_production_changed_at
+
+    before = current_production_changed_at()
+    names_before = _backup_names(env["unified"])
+    monkeypatch.setattr(job, "save_state", MagicMock(side_effect=OSError("state を書けない")))
+
+    result = job.run_backtest_promotion()
+
+    assert result["swap_undone"] is True
+    for prod in st.SWAP_PRODUCTION_NAMES:
+        assert (env["unified"] / f"{prod}.joblib").read_bytes() == f"old {prod}".encode()
+    assert _backup_names(env["unified"]) == names_before
+    assert current_production_changed_at() == before
+
+
+def test_failed_undo_keeps_swap_backups_counted(env, monkeypatch):
+    """戻しに失敗したら、入れ替えの写しは残り、変わり目に数える（#3195）"""
+    from src.prediction.challenger_window import _backup_changed_at, current_production_changed_at
+    from src.prediction.shadow_evaluation import _UNIFIED_PRODUCTION_NAMES
+
+    # 本番は候補のまま残るので、写しの名前の時刻だけを測るよう候補の更新時刻を古くする
+    for cand in st.CANDIDATE_NAMES:
+        os.utime(env["unified"] / f"{cand}.joblib", (_PRODUCTION_TRAINED_TS,) * 2)
+    before = current_production_changed_at()
+    monkeypatch.setattr(job, "save_state", MagicMock(side_effect=OSError("state を書けない")))
+    monkeypatch.setattr(job, "restore_backups", MagicMock(side_effect=OSError("戻せない")))
+
+    result = job.run_backtest_promotion()
+
+    assert result["swap_undone"] is False
+    left = _backup_names(env["unified"])
+    assert sorted(os.path.basename(b) for b in result["backups"]) == left
+    for backup in result["backups"]:
+        assert os.path.exists(backup)
+    after = current_production_changed_at()
+    assert after != before
+    assert after == max(_backup_changed_at(n, _UNIFIED_PRODUCTION_NAMES) for n in left)
+
+
 def test_result_notification_warns_when_restore_failed():
     from src.reporting.discord import notifications_model as nm
 
