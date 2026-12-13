@@ -25,7 +25,9 @@ from src.backtest.index_strategies import (
     DrawdownStats,
     buy_and_hold,
     drawdown_stats,
+    position_changes,
     regime_exposure,
+    regime_position,
     simulate_allocation,
     simulate_regime_leverage,
     synthetic_leveraged_returns,
@@ -50,6 +52,12 @@ VARIANT_FIXED_LEVERAGES = (0.5, 0.75, 1.0)
 VARIANT_TARGET_VOLS = (0.16, 0.18, 0.20)
 VARIANT_SPEEDS = ("weekly", "daily")
 FRESH_DAYS = 30
+# 片道の売買の費用の率（#3165）。紙のレジームレバレッジ戦略のスリッページ（既定の
+# REGIME_LEVERAGE_SLIPPAGE_PCT と同じ 0.001）に、紙の手数料の率 0.33% を足す。手数料の上限
+# （16.5 ドル）は入れず、量の小さい建て直しでも率のまま数える（費用を多めに見る側）
+PAPER_SLIPPAGE_PCT = 0.001
+PAPER_COMMISSION_PCT = 0.0033
+DEFAULT_ONE_WAY_COST = PAPER_SLIPPAGE_PCT + PAPER_COMMISSION_PCT
 STRATEGY_KEYS = (
     "allocation",
     "regime",
@@ -77,6 +85,7 @@ class IndexStrategyParams:
     regime_leverage: float = 2.0
     atr_mult: float = 3.0
     annual_interest: float = 0.03
+    one_way_cost: float = DEFAULT_ONE_WAY_COST
 
 
 def _stats_dict(stats: DrawdownStats) -> dict[str, Any]:
@@ -151,10 +160,13 @@ def max_drawdown_period(equity: pd.Series) -> dict[str, Optional[str]]:
     }
 
 
-def regime_variant_sweep(close: pd.Series, annual_interest: float) -> list[dict[str, Any]]:
+def regime_variant_sweep(
+    close: pd.Series, annual_interest: float, one_way_cost: float = 0.0
+) -> list[dict[str, Any]]:
     """週と日の判定それぞれで、決まった倍率（1.0 以下）と荒さに合わせた倍率の組の成績を返す。
 
-    荒さの倍率の行の leverage は上限（VOL_TARGET_CAP）を書く（#2748）。
+    荒さの倍率の行の leverage は上限（VOL_TARGET_CAP）を書く（#2748）。各行に、持つ量が
+    前の日から変わった日の数（trades）と、曲線に引いた片道の費用の率を書く（#3165）。
     """
     combos: list[tuple[float, str, Optional[float]]] = []
     for speed in VARIANT_SPEEDS:
@@ -162,17 +174,20 @@ def regime_variant_sweep(close: pd.Series, annual_interest: float) -> list[dict[
         combos += [(VOL_TARGET_CAP, speed, target) for target in VARIANT_TARGET_VOLS]
     rows = []
     for leverage, speed, target in combos:
+        daily = speed == "daily"
         stats = _stats_dict(
             drawdown_stats(
                 simulate_regime_leverage(
                     close,
                     leverage,
                     annual_interest,
-                    daily=speed == "daily",
+                    daily=daily,
                     target_vol=target,
+                    one_way_cost=one_way_cost,
                 )
             )
         )
+        position = regime_position(close, leverage, daily=daily, target_vol=target)
         rows.append(
             {
                 "leverage": leverage,
@@ -182,6 +197,8 @@ def regime_variant_sweep(close: pd.Series, annual_interest: float) -> list[dict[
                 "max_drawdown": stats["max_drawdown"],
                 "cagr": stats["cagr"],
                 "calmar": stats["calmar"],
+                "trades": int((position_changes(position) > 0).sum()),
+                "one_way_cost": one_way_cost,
             }
         )
     return rows
@@ -246,7 +263,12 @@ def build_index_strategies_report(
 
     # 戦略の表と倍率の表は、この2つの関数だけで曲線を作る（同じ条件の曲線にするため。#3103）
     def regime_curve(leverage: float) -> pd.Series:
-        return simulate_regime_leverage(regime_ohlc["Close"], leverage, params.annual_interest)
+        return simulate_regime_leverage(
+            regime_ohlc["Close"],
+            leverage,
+            params.annual_interest,
+            one_way_cost=params.one_way_cost,
+        )
 
     def regime_stop_curve(leverage: float) -> pd.Series:
         return simulate_regime_leverage_with_stop(
@@ -306,7 +328,9 @@ def build_index_strategies_report(
         "params": asdict(params),
         "strategies": {key: _stats_dict(strategies[key]) for key in STRATEGY_KEYS},
         "regime_leverage_sweep": sweep,
-        "regime_variant_sweep": regime_variant_sweep(regime_ohlc["Close"], params.annual_interest),
+        "regime_variant_sweep": regime_variant_sweep(
+            regime_ohlc["Close"], params.annual_interest, params.one_way_cost
+        ),
         "yearly_returns": {key: yearly_returns(curves[key]) for key in STRATEGY_KEYS},
         "max_drawdown_period": {key: max_drawdown_period(curves[key]) for key in STRATEGY_KEYS},
         "regime_exposure_stats": regime_exposure_stats(regime_ohlc["Close"]),
