@@ -32,11 +32,13 @@ from src.trading.brokers.paper.fill import (
     claim_pending,
     expire_pending,
     limit_fill_price,
+    mark_filled,
     record_trade_diff,
     reject_if_short_of_cash,
 )
 from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit
 from src.trading.brokers.paper.order_queries import (
+    read_pending_buy_order_id,
     read_pending_buy_symbols,
     read_realized_pnl,
     read_rule_buy_symbols_placed,
@@ -138,14 +140,10 @@ class PaperBroker(BrokerBase):
         with _db_connection() as con:
             if side == OrderSide.BUY:
                 # 約定待ちの買いは保有にも残高にも出ないため、次の回が同じ銘柄を重ねて買う（#802）
-                waiting = con.execute(
-                    "SELECT order_id FROM paper_orders "
-                    "WHERE symbol=%s AND side=%s AND status='pending' LIMIT 1",
-                    [sym, int(OrderSide.BUY)],
-                ).fetchone()
-                if waiting:
+                waiting = read_pending_buy_order_id(con, sym)
+                if waiting is not None:
                     logger.warning(
-                        f"[paper] {sym}: 買いが約定待ち（order_id={waiting[0]}）のため、"
+                        f"[paper] {sym}: 買いが約定待ち（order_id={waiting}）のため、"
                         "次の買いを受けない"
                     )
                     return {
@@ -365,26 +363,12 @@ class PaperBroker(BrokerBase):
                         note(so.REJECTED_NO_POSITION, "保有の無い決済")
                         continue
                     if held_pos is None:
-                        con.execute(
-                            "UPDATE paper_orders SET status='filled', qty=%s, "
-                            "fill_price=%s, filled_at=CURRENT_TIMESTAMP, "
-                            "settled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
-                            [qty, fill_price, order_id],
-                        )
+                        mark_filled(con, order_id, qty, fill_price)
                     else:
                         # 前の日の引けた足で約定させた据え置きの指値は、足の日の引けで書く（#2999）。
                         # 日次損失と連続損失の窓は書いた回の時刻で見る（#3123）
-                        con.execute(
-                            "UPDATE paper_orders SET status='filled', qty=%s, "
-                            "fill_price=%s, filled_at=%s, settled_at=%s WHERE order_id=%s",
-                            [
-                                qty,
-                                fill_price,
-                                _bar_close_utc(bar_date),
-                                _settled_at_utc(),
-                                order_id,
-                            ],
-                        )
+                        filled_at, settled_at = _bar_close_utc(bar_date), _settled_at_utc()
+                        mark_filled(con, order_id, qty, fill_price, filled_at, settled_at)
                 diff_key = (market, symbol, predicted_at, side, signal_price, order_id)
                 record_trade_diff(self._trade_diff_sink, diff_key, fill_price)
                 logger.info(

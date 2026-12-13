@@ -19,6 +19,16 @@ def read_pending_buy_symbols(con: Any) -> set[str]:
     return {str(sym).replace(".T", "") for (sym,) in rows}
 
 
+def read_pending_buy_order_id(con: Any, sym: str) -> Optional[Any]:
+    """銘柄の約定待ちの BUY の order_id を1つ返す。無ければ None（#802、#3205 で paper_broker から移した）"""
+    waiting = con.execute(
+        "SELECT order_id FROM paper_orders "
+        "WHERE symbol=%s AND side=%s AND status='pending' LIMIT 1",
+        [sym, int(OrderSide.BUY)],
+    ).fetchone()
+    return waiting[0] if waiting else None
+
+
 def read_rule_buy_symbols_placed(
     con: Any, today: date, after_close: Callable[[Any, date], bool]
 ) -> set[str]:

@@ -115,6 +115,34 @@ def reject_if_short_of_cash(
     return None
 
 
+def mark_filled(
+    con: Any,
+    order_id: str,
+    qty: int,
+    fill_price: float,
+    filled_at: Any = None,
+    settled_at: Any = None,
+) -> None:
+    """注文を filled に書く（#3205 で paper_broker から移した）
+
+    filled_at と settled_at がどちらも None なら、どちらも CURRENT_TIMESTAMP で書く。
+    据え置きの指値は、足の日の引けと書いた回の時刻を渡す（#2999、#3123）。
+    """
+    if filled_at is None and settled_at is None:
+        con.execute(
+            "UPDATE paper_orders SET status='filled', qty=%s, "
+            "fill_price=%s, filled_at=CURRENT_TIMESTAMP, "
+            "settled_at=CURRENT_TIMESTAMP WHERE order_id=%s",
+            [qty, fill_price, order_id],
+        )
+        return
+    con.execute(
+        "UPDATE paper_orders SET status='filled', qty=%s, "
+        "fill_price=%s, filled_at=%s, settled_at=%s WHERE order_id=%s",
+        [qty, fill_price, filled_at, settled_at, order_id],
+    )
+
+
 def apply_fill(con: Any, order_id: str, symbol: str, side: int, qty: int, fill_price: float) -> int:
     """約定に合わせてポジションと残高を更新し、実際に約定した株数を返す
 
