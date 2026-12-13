@@ -14,7 +14,9 @@ from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_report_trend import parse_monthly_market_rows, parse_monthly_report
 
 _SECTION = "## 紙の売買の週の成績"
-_HEADER = "| 週 | 市場 | 開始 | 終了 | 騰落率 | ベンチマーク | 超過 | 投資比率 | 約定数 |"
+_HEADER = (
+    "| 週 | 市場 | 開始 | 終了 | 騰落率 | ベンチマーク | 超過 | 投資比率 | 最大投資比率 | 約定数 |"
+)
 _NO_DATA = "紙の週の成績データなし"
 _DIFF_SUMMARY = {
     "tracked_count": 0,
@@ -102,10 +104,10 @@ def test_one_row_per_week_and_market_matches_json(tmp_path):
     assert lines[0] == _SECTION
     assert _HEADER in lines
     assert _table_rows(lines) == [
-        "| 2026-W45 | jp | 2026-11-02 | 2026-11-06 | -0.07% | 3.94% | -0.16% | 25.00% | 2 |",
-        "| 2026-W45 | us | 2026-11-02 | 2026-11-06 | 0.20% | 1.00% | -0.10% | 30.00% | 0 |",
+        "| 2026-W45 | jp | 2026-11-02 | 2026-11-06 | -0.07% | 3.94% | -0.16% | 25.00% | N/A | 2 |",
+        "| 2026-W45 | us | 2026-11-02 | 2026-11-06 | 0.20% | 1.00% | -0.10% | 30.00% | N/A | 0 |",
         # 値の無い週の騰落率は N/A
-        "| 2026-W48 | jp | 2026-11-23 | 2026-11-27 | N/A | 0.50% | 0.10% | 40.00% | 1 |",
+        "| 2026-W48 | jp | 2026-11-23 | 2026-11-27 | N/A | 0.50% | 0.10% | 40.00% | N/A | 1 |",
     ]
     assert lines[-1] == ""
 
@@ -146,7 +148,9 @@ def test_missing_start_shows_na(tmp_path):
     rows = _table_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
 
     # start の鍵が無い週の開始の欄は N/A（None や nan を書かない）
-    assert rows == ["| 2026-W46 | jp | N/A | 2026-11-13 | 1.00% | 2.00% | -1.00% | 50.00% | 3 |"]
+    assert rows == [
+        "| 2026-W46 | jp | N/A | 2026-11-13 | 1.00% | 2.00% | -1.00% | 50.00% | N/A | 3 |"
+    ]
 
 
 def test_missing_or_null_fills_shows_na(tmp_path):
@@ -167,8 +171,41 @@ def test_missing_or_null_fills_shows_na(tmp_path):
 
     # 市場の節に fills が無い・null の週の約定数の欄は N/A
     assert rows == [
-        "| 2026-W46 | jp | 2026-11-09 | 2026-11-13 | 1.00% | 2.00% | -1.00% | 50.00% | N/A |",
-        "| 2026-W46 | us | 2026-11-09 | 2026-11-13 | 0.20% | 1.00% | -0.10% | 30.00% | N/A |",
+        "| 2026-W46 | jp | 2026-11-09 | 2026-11-13 | 1.00% | 2.00% | -1.00% | 50.00% | N/A | N/A |",
+        "| 2026-W46 | us | 2026-11-09 | 2026-11-13 | 0.20% | 1.00% | -0.10% | 30.00% | N/A | N/A |",
+    ]
+
+
+def test_max_exposure_column_value_missing_and_null(tmp_path):
+    paper_dir = tmp_path / "paper"
+    with_max = _section(0.01, 0.02, -0.01, 0.15, 3)
+    with_max["max_exposure"] = 0.2345
+    null_max = _section(0.002, 0.01, -0.001, 0.3, 0)
+    null_max["max_exposure"] = None
+    _write_week(
+        paper_dir,
+        "2026-W46",
+        "2026-11-09",
+        "2026-11-13",
+        {"jp": with_max, "us": null_max},
+    )
+    # 鍵の無い古い週
+    _write_week(
+        paper_dir,
+        "2026-W47",
+        "2026-11-16",
+        "2026-11-20",
+        {"jp": _section(0.01, 0.02, -0.01, 0.5, 3)},
+    )
+
+    rows = _table_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
+
+    # 投資比率の次の列が最大投資比率。値のある週はその値、null と鍵の無い週は N/A
+    assert rows == [
+        "| 2026-W46 | jp | 2026-11-09 | 2026-11-13 | 1.00% | 2.00% | -1.00% "
+        "| 15.00% | 23.45% | 3 |",
+        "| 2026-W46 | us | 2026-11-09 | 2026-11-13 | 0.20% | 1.00% | -0.10% | 30.00% | N/A | 0 |",
+        "| 2026-W47 | jp | 2026-11-16 | 2026-11-20 | 1.00% | 2.00% | -1.00% | 50.00% | N/A | 3 |",
     ]
 
 
