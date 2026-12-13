@@ -34,10 +34,11 @@ def _default_params():
         REGIME_LEVERAGE_INITIAL_STOP_ATR_MULT,
         REGIME_LEVERAGE_INTEREST_ANNUAL,
         REGIME_LEVERAGE_RATIO,
+        REGIME_LEVERAGE_SLIPPAGE_PCT,
         REGIME_LEVERAGE_SYMBOL,
     )
     from src.backtest.index_strategies import TRADING_DAYS_PER_YEAR
-    from src.backtest.index_strategies_report import IndexStrategyParams
+    from src.backtest.index_strategies_report import PAPER_COMMISSION_PCT, IndexStrategyParams
 
     return IndexStrategyParams(
         lev_ratio=ALLOCATION_STRATEGY_TQQQ_RATIO,
@@ -46,6 +47,8 @@ def _default_params():
         regime_leverage=REGIME_LEVERAGE_RATIO,
         atr_mult=REGIME_LEVERAGE_INITIAL_STOP_ATR_MULT,
         annual_interest=REGIME_LEVERAGE_INTEREST_ANNUAL,
+        # 紙のスリッページに手数料の率を足した片道の費用（#3165）
+        one_way_cost=REGIME_LEVERAGE_SLIPPAGE_PCT + PAPER_COMMISSION_PCT,
     )
 
 

@@ -108,6 +108,32 @@ def vol_target_multiplier(
     return mult.fillna(0.0)
 
 
+def _regime_leverage_series(
+    close: pd.Series, leverage: float, target_vol: Optional[float]
+) -> pd.Series:
+    """各営業日の倍率（決まった leverage か、前の日までで決めた荒さの倍率）を返す。"""
+    if target_vol is None:
+        return pd.Series(leverage, index=close.index, dtype=float)
+    return vol_target_multiplier(close, target_vol).shift(1).fillna(0.0)
+
+
+def regime_position(
+    close: pd.Series,
+    leverage: float,
+    ma_window: int = 200,
+    daily: bool = False,
+    target_vol: Optional[float] = None,
+) -> pd.Series:
+    """各営業日に持つ量（持つかどうか×倍率。資産に対する割合）を返す（#3165）。"""
+    exposure = regime_exposure(close, ma_window, daily)
+    return exposure * _regime_leverage_series(close, leverage, target_vol)
+
+
+def position_changes(position: pd.Series) -> pd.Series:
+    """前の日から変わった量の絶対値を返す（初めの日の前は持たないとみなす。#3165）。"""
+    return (position - position.shift(1, fill_value=0.0)).abs()
+
+
 def simulate_regime_leverage(
     close: pd.Series,
     leverage: float,
@@ -115,6 +141,7 @@ def simulate_regime_leverage(
     ma_window: int = 200,
     daily: bool = False,
     target_vol: Optional[float] = None,
+    one_way_cost: float = 0.0,
 ) -> pd.Series:
     """レジームレバレッジ戦略の資産の曲線（初めを1.0）を返す。
 
@@ -122,15 +149,16 @@ def simulate_regime_leverage(
     倍率が1.0より小さい日は借りないので金利は0。daily は regime_exposure の日の判定。
     target_vol を渡すと、倍率は leverage でなく、前の日の終値までで決めた
     vol_target_multiplier（上限 VOL_TARGET_CAP）にする（#2748）。
+    one_way_cost は片道の売買の費用の率。持つ量が前の日から変わった日に、変わった量の
+    絶対値×率をその日の騰落から引く。0 なら費用を引く前と同じ曲線になる（#3165）。
     """
     returns = close.pct_change().fillna(0.0)
     exposure = regime_exposure(close, ma_window, daily)
-    if target_vol is None:
-        lev: pd.Series = pd.Series(leverage, index=close.index, dtype=float)
-    else:
-        lev = vol_target_multiplier(close, target_vol).shift(1).fillna(0.0)
+    lev = _regime_leverage_series(close, leverage, target_vol)
     borrow_cost = (lev - 1.0).clip(lower=0.0) * annual_interest / TRADING_DAYS_PER_YEAR
     daily_returns = exposure * (returns * lev - borrow_cost)
+    if one_way_cost:
+        daily_returns = daily_returns - position_changes(exposure * lev) * one_way_cost
     return (1 + daily_returns).cumprod()
 
 
