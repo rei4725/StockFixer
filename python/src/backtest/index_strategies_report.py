@@ -274,7 +274,11 @@ def build_index_strategies_report(
 
     def regime_stop_curve(leverage: float) -> pd.Series:
         return simulate_regime_leverage_with_stop(
-            regime_ohlc, leverage, params.atr_mult, params.annual_interest
+            regime_ohlc,
+            leverage,
+            params.atr_mult,
+            params.annual_interest,
+            one_way_cost=params.one_way_cost,
         )
 
     curves = {
