@@ -95,4 +95,4 @@ def test_tail_table_is_empty_with_columns_for_old_report():
 
 
 def test_tail_table_is_last_builder():
-    assert list(reader.TABLE_BUILDERS)[-1] == "tail"
+    assert list(reader.TABLE_BUILDERS)[-2:] == ["tail", "stop_exits"]
