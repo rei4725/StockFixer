@@ -10,6 +10,7 @@ import sys
 
 from src.infrastructure.persistence.analytics_query import PostgresAnalyticsQuery
 from src.reporting.monthly import run_monthly_report
+from src.reporting.query_service import MonthlyReportMonthError, check_target_month
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -21,7 +22,7 @@ def parse_args():
         "--month",
         type=str,
         default=None,
-        help="対象年月 YYYY-MM（省略時は当月）",
+        help="対象年月 YYYY-MM（省略時は当月。数字は今の窓のため当月だけを指定できる）",
     )
     return parser.parse_args()
 
@@ -29,8 +30,15 @@ def parse_args():
 def main():
     from src.orchestration.port_wiring import wire_ports
 
-    wire_ports()
     args = parse_args()
+    # 数字は今の窓からしか出せない。ほかの月の名で出さない（#3248）
+    try:
+        check_target_month(args.month)
+    except MonthlyReportMonthError as e:
+        print(f"月次KPIレポートを出せません: {e}", file=sys.stderr)
+        sys.exit(2)
+
+    wire_ports()
     summary = run_monthly_report(target_month=args.month, analytics=PostgresAnalyticsQuery())
 
     def _fmt_pct(val):
