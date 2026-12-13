@@ -15,6 +15,7 @@
 - 週のファイルの最大の落ち込み・年率・Calmar と、ベンチマークの同じ3つ（#2209 の6つの鍵）を
   同じ名前の列で出す（#2736）。今の列の後ろ、累計の列の前に置き、累計と銘柄の数の4列は
   右端のままにする。鍵の無い古い週と null の週は空にし、累計の計算には使わない
+- exposure の次に、日ごとの投資比率の週の最大 max_exposure を置く（#3176）。鍵の無い古い週は空
 """
 
 import math
@@ -34,6 +35,8 @@ RETURN_METRICS: tuple[str, ...] = (
     "excess_return",
     "excess_return_unscaled",
     "exposure",
+    # 日ごとの投資比率の週の最大（#3176）。鍵の無い古い週は空
+    "max_exposure",
 )
 # 週のファイルの最大の落ち込み・年率・Calmar（口座とベンチマーク。#2209・#2736）
 DRAWDOWN_METRICS: tuple[str, ...] = (
