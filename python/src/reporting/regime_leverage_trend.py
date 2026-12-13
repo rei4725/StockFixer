@@ -16,12 +16,13 @@
 
 build_regime_leverage_round_trips は、建てた行と次の決済の行を組にした1往復ごとの表を作る（#2222）。
 build_regime_leverage_summary は、期間を通した騰落・落ち込み・年率・Calmar・往復の数を1行にする（#3095）。
+build_regime_weekly_returns は、日次の評価額の系列から紙の週ごとの騰落の表を作る（#3177）。
 build_regime_weeks_table は、SPY の日足から週の最後の足ごとの終値・200日線・離れの表を作る（#3159）。
 
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
 
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Iterable, Optional, Protocol
 from zoneinfo import ZoneInfo
 
@@ -199,6 +200,45 @@ def build_regime_leverage_equity_series(rows: Iterable[RegimeLeverageLogRow]) ->
         trend["equity_now_jpy"].astype(float).to_numpy(),
         index=pd.DatetimeIndex(pd.to_datetime(trend["date"])),
     )
+
+
+def _last_value_on_or_before(equity: pd.Series, day: date) -> Optional[float]:
+    upto = equity[equity.index <= pd.Timestamp(day)]
+    return float(upto.iloc[-1]) if not upto.empty else None
+
+
+def _to_date(text: Any) -> Optional[date]:
+    try:
+        return date.fromisoformat(str(text))
+    except ValueError:
+        return None
+
+
+def build_regime_weekly_returns(
+    equity: pd.Series, weeks: Iterable[tuple[str, Any, Any]]
+) -> pd.DataFrame:
+    """週ごとの紙のレジームレバレッジの騰落を、week と regime_weekly_return の表で返す（#3177）。
+
+    equity は build_regime_leverage_equity_series の日次の系列、weeks は (week, start, end) の並び
+    （start・end は米国の月〜金の日付の ISO 文字列）。騰落は
+    「日本時間の日付が end + 2日（次の日曜）以前の最後の評価額 ÷ start - 1日（前の日曜）以前の
+    最後の評価額 - 1」。どちらかの評価額が無い週、分母が 0 以下の週、日付が読めない週は空にする。
+    日次の回の行（daily_noop）の評価額はその日の安値で測った値なので、週の騰落は終値で測るより
+    低めに出ることがある。
+    """
+    records = []
+    for week, start, end in weeks:
+        value: Optional[float] = None
+        start_day, end_day = _to_date(start), _to_date(end)
+        if start_day is not None and end_day is not None and not equity.empty:
+            before = _last_value_on_or_before(equity, start_day - timedelta(days=1))
+            after = _last_value_on_or_before(equity, end_day + timedelta(days=2))
+            if before is not None and after is not None and before > 0:
+                value = after / before - 1.0
+        records.append({"week": week, "regime_weekly_return": value})
+    df = pd.DataFrame(records, columns=["week", "regime_weekly_return"])
+    df["regime_weekly_return"] = df["regime_weekly_return"].astype(float)
+    return df
 
 
 def _open_trade_record(entry: RegimeLeverageLogRow) -> dict[str, Any]:
