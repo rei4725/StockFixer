@@ -15,6 +15,7 @@ from src.trading.execution.stats import SL_TP_PARAMS_DEFAULT_STEP, _new_stats
 _COMPLETION = "src.reporting.discord.discord_utils.send_daily_order_completion"
 _CORRELATION = "src.reporting.discord.discord_utils.send_correlation_alert"
 _TRADE_LINES = "src.orchestration.jobs.trade_lines.order_trade_lines"
+_NO_PREDICTION_FIELD = "⚠️ 予想が無く売りを判定しなかった保有"
 
 
 class TestNotifyAutoOrderCompletion:
@@ -41,6 +42,7 @@ class TestNotifyAutoOrderCompletion:
             details=["line"],
             params_default_holdings=0,
             params_gate_stopped=False,
+            held_without_prediction_symbols=None,
         )
 
     def test_passes_given_values(self):
@@ -79,6 +81,37 @@ class TestNotifyAutoOrderCompletion:
             notify_auto_order_completion(stats, "paper")
         names = [f["name"] for f in sf.call_args.args[1]]
         assert "⚠️ SL/TP 評価できず" not in names
+
+    def test_held_without_prediction_shows_count_and_symbols(self):
+        """予想が無く売りを判定しなかった保有の数と銘柄を欄に出す（#3174）"""
+        stats = _new_stats()
+        stats["held_without_prediction_symbols"] = ["7203", "6758"]
+        with (
+            patch("src.reporting.discord.discord_utils.send_status_fields") as sf,
+            patch(_TRADE_LINES, return_value=[]),
+        ):
+            notify_auto_order_completion(stats, "paper")
+        by_name = {f["name"]: f["value"] for f in sf.call_args.args[1]}
+        value = by_name[_NO_PREDICTION_FIELD]
+        assert value.startswith("2 件: ")
+        assert "7203" in value
+        assert "6758" in value
+
+    def test_held_without_prediction_none_or_empty_shows_no_field(self):
+        """None と空の一覧では欄を出さず、今の知らせと同じ欄になる（#3174）"""
+        baseline = {"buy_orders": 0, "sell_orders": 0}
+        with (
+            patch("src.reporting.discord.discord_utils.send_status_fields") as sf,
+            patch(_TRADE_LINES, return_value=[]),
+        ):
+            notify_auto_order_completion(baseline, "paper")
+            base_names = [f["name"] for f in sf.call_args.args[1]]
+            for value in (None, []):
+                stats = {**baseline, "held_without_prediction_symbols": value}
+                notify_auto_order_completion(stats, "paper")
+                names = [f["name"] for f in sf.call_args.args[1]]
+                assert _NO_PREDICTION_FIELD not in names
+                assert names == base_names
 
     def test_send_failure_does_not_raise(self):
         stats = {"buy_orders": 1, "sell_orders": 0}
