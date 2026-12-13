@@ -316,7 +316,8 @@ def send_paper_trade_position_report(positions: list[dict], summary: dict) -> bo
                    [{"symbol", "qty", "avg_price", "current_price", "unrealized_pnl"}, ...]
         summary: PaperBroker.get_pnl_summary() の戻り値
                  {"realized_pnl", "unrealized_pnl", "total_pnl", "balance",
-                  "initial_balance", "trade_count", "started_at"}
+                  "initial_balance", "trade_count", "started_at", "unvalued_symbols"}
+                 unvalued_symbols が1件以上なら含み損益の行に除いた数と銘柄を添える（#3175）
 
     Returns:
         成功時 True、失敗時 False
@@ -356,6 +357,13 @@ def send_paper_trade_position_report(positions: list[dict], summary: dict) -> bo
         rate_text = "率は入金の表が読めず出さない"
     else:
         rate_text = f"{(total / initial * 100) if initial else 0.0:+.2f}%"
+    # 現在値の取れない保有を除いた和であることを添える（#3175）
+    unvalued = summary.get("unvalued_symbols") or []
+    unvalued_note = (
+        f"（現在値の取れない {len(unvalued)} 銘柄を除く: {', '.join(unvalued)}）"
+        if unvalued
+        else ""
+    )
 
     summary_lines = [
         f"**[ペーパートレード損益レポート] {now_str}**",
@@ -365,7 +373,7 @@ def send_paper_trade_position_report(positions: list[dict], summary: dict) -> bo
         "",
         "**通算損益サマリー**",
         f"• 実現損益　　: `{realized:+,.0f}円`",
-        f"• 含み損益　　: `{unrealized:+,.0f}円`",
+        f"• 含み損益　　: `{unrealized:+,.0f}円`{unvalued_note}",
         f"• 通算損益　　: `{total:+,.0f}円` {total_icon}  ({rate_text})",
         f"• 現在残高　　: `{balance:,.0f}円`",
         f"• 取引回数　　: `{trade_count}回`",

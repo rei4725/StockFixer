@@ -63,6 +63,23 @@ class TestPaperTradePositionReport(unittest.TestCase):
         )
         self.assertEqual(body, expected)
 
+    def test_unvalued_symbols_are_noted_on_unrealized_line(self, mock_send, _suffix, _now):
+        """現在値の取れない保有があれば、含み損益の行に除いた数と銘柄を添える（#3175）"""
+        body = self._call(mock_send, [], _summary(unvalued_symbols=["9984", "8306"]))
+
+        self.assertIn(
+            "• 含み損益　　: `+20,000円`（現在値の取れない 2 銘柄を除く: 9984, 8306）",
+            body.split("\n"),
+        )
+        self.assertIn("• 通算損益　　: `+50,000円` 📈  (+5.00%)", body.split("\n"))
+
+    def test_empty_unvalued_symbols_keeps_body(self, mock_send, _suffix, _now):
+        """除いた保有が無い日（空の一覧）は本文が今と同じ（#3175）"""
+        body = self._call(mock_send, [], _summary(unvalued_symbols=[]))
+
+        self.assertIn("• 含み損益　　: `+20,000円`", body.split("\n"))
+        self.assertNotIn("除く", body)
+
     def test_unknown_initial_balance_shows_no_rate(self, mock_send, _suffix, _now):
         """元手が読めない回（None）は率を出さず、読めないことを書く（#2416）"""
         body = self._call(mock_send, [], _summary(initial_balance=None))
