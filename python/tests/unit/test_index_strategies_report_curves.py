@@ -130,6 +130,7 @@ def test_report_keys_and_order_unchanged(report):
         "yearly_returns",
         "max_drawdown_period",
         "regime_exposure_stats",
+        "regime_tail_returns",
     ]
     assert list(report["strategies"]) == [
         "allocation",

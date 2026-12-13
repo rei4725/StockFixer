@@ -167,6 +167,49 @@ class TestRunAllocationRebalance(unittest.TestCase):
     @patch("src.trading.allocation_strategy.service.insert_snapshot")
     @patch("src.trading.allocation_strategy.service.get_latest_snapshot")
     @patch("src.trading.allocation_strategy.service.datetime")
+    def test_aborts_when_price_is_not_finite(self, mock_datetime, mock_get_latest, mock_insert):
+        """片方でも NaN か無限の値なら、記録を書かずに None を返す（Issue #3219）。"""
+        cases = [
+            {"TQQQ": float("nan"), "SHY": 50.0},
+            {"TQQQ": 100.0, "SHY": float("nan")},
+            {"TQQQ": float("inf"), "SHY": 50.0},
+            {"TQQQ": 100.0, "SHY": float("inf")},
+        ]
+        self._start_settings_patchers()
+        from src.trading.allocation_strategy.service import run_allocation_rebalance
+
+        for prices in cases:
+            for latest in (
+                None,
+                AllocationSnapshot(
+                    id=1,
+                    executed_at=datetime(2024, 1, 1),
+                    action="initial",
+                    tqqq_price=100.0,
+                    shy_price=50.0,
+                    tqqq_qty_before=0.0,
+                    shy_qty_before=0.0,
+                    cash_before=100_000.0,
+                    tqqq_qty_after=800.0,
+                    shy_qty_after=400.0,
+                    cash_after=0.0,
+                ),
+            ):
+                with self.subTest(prices=prices, initial=latest is None):
+                    mock_insert.reset_mock()
+                    mock_datetime.now.return_value = datetime(2026, 9, 1)
+                    mock_get_latest.return_value = latest
+                    mock_adapter = MagicMock()
+                    mock_adapter.get_latest_price.side_effect = prices.__getitem__
+
+                    outcome = run_allocation_rebalance(mock_adapter)
+
+                    self.assertIsNone(outcome)
+                    mock_insert.assert_not_called()
+
+    @patch("src.trading.allocation_strategy.service.insert_snapshot")
+    @patch("src.trading.allocation_strategy.service.get_latest_snapshot")
+    @patch("src.trading.allocation_strategy.service.datetime")
     def test_aborts_when_ratio_is_invalid(self, mock_datetime, mock_get_latest, mock_insert):
         mock_datetime.now.return_value = datetime(2026, 1, 1)
         mock_get_latest.return_value = None
