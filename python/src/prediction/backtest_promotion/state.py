@@ -355,6 +355,46 @@ def discard_backups(backups: list[str]) -> None:
         _remove_backup(backup)
 
 
+def production_matches_backups(backups: list[str]) -> bool:
+    """写しのどれもが、今の本番のファイルとバイトで同じ中身なら True。
+
+    写しが無い・本番のファイルが無い・本番の写しでないものがあれば False（戻しの道に任せる）。
+    戻し済みの本番にもう一度 restore_backups を流して、中身の変わらない写しを作らないために
+    使う（#3212）。
+    """
+    if not backups:
+        return False
+    unified = _unified_dir()
+    for backup in backups:
+        try:
+            production = _production_for_backup(backup)
+        except ValueError:
+            return False
+        current = os.path.join(unified, f"{production}.joblib")
+        if not (os.path.exists(backup) and os.path.exists(current)):
+            return False
+        if not _same_bytes(backup, current):
+            return False
+    return True
+
+
+def _same_bytes(path_a: str, path_b: str) -> bool:
+    """2つのファイルの中身をバイトで比べる。
+
+    filecmp.cmp は大きさと更新時刻で結果をプロセスの中に覚えておく。copy2 は更新時刻を写すので、
+    同じ大きさのモデルを戻した後に前の比べの結果を返すことがあり、使わない。
+    """
+    if os.path.getsize(path_a) != os.path.getsize(path_b):
+        return False
+    with open(path_a, "rb") as fa, open(path_b, "rb") as fb:
+        while True:
+            chunk_a = fa.read(1 << 20)
+            if chunk_a != fb.read(1 << 20):
+                return False
+            if not chunk_a:
+                return True
+
+
 def restore_backups(backups: list[str]) -> list[str]:
     """写しから本番のファイルに戻す。戻す前に今の本番のファイルも写す。
 
