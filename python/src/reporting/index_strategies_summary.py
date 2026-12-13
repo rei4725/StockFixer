@@ -41,6 +41,15 @@ TAIL_KEYS = ("worst_day", "worst_day_date", "worst_5day")
 TAIL_COLUMNS = ("leverage",) + tuple(
     f"{variant}_{key}" for variant in LEVERAGE_VARIANTS for key in TAIL_KEYS
 )
+# index_strategies_report.regime_atr_stop_exits の鍵の写し（#3238）
+STOP_EXITS_COLUMNS = (
+    "atr_mult",
+    "entries",
+    "stop_exits",
+    "regime_exits",
+    "same_day_reentries",
+    "exposure",
+)
 
 
 def build_strategies_table(report: dict[str, Any]) -> pd.DataFrame:
@@ -110,6 +119,14 @@ def build_tail_table(report: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(TAIL_COLUMNS))
 
 
+def build_stop_exits_table(report: dict[str, Any]) -> pd.DataFrame:
+    """regime_atr_stop_exits の、損切りつきの形の入った回・損切りで出た回・流れの転換で出た回・
+    同じ日の入り直し・持った日の割合の1行の表。鍵の無い古い結果では列だけの空の表（#3238）。"""
+    entry = report.get("regime_atr_stop_exits")
+    rows = [{key: entry.get(key) for key in STOP_EXITS_COLUMNS}] if entry else []
+    return pd.DataFrame(rows, columns=list(STOP_EXITS_COLUMNS))
+
+
 TABLE_BUILDERS: dict[str, Callable[[dict[str, Any]], pd.DataFrame]] = {
     "strategies": build_strategies_table,
     "leverage": build_leverage_table,
@@ -117,11 +134,12 @@ TABLE_BUILDERS: dict[str, Callable[[dict[str, Any]], pd.DataFrame]] = {
     "yearly": build_yearly_table,
     "exposure": build_exposure_table,
     "tail": build_tail_table,
+    "stop_exits": build_stop_exits_table,
 }
 
 
 def build_index_strategies_table(report: dict[str, Any], table: str) -> pd.DataFrame:
-    """table（strategies・leverage・variants・yearly・exposure・tail）の表を返す。
+    """table（strategies・leverage・variants・yearly・exposure・tail・stop_exits）の表を返す。
 
     Raises:
         ValueError: table が知らない名前のとき

@@ -32,7 +32,10 @@ from src.backtest.index_strategies import (
     simulate_regime_leverage,
     synthetic_leveraged_returns,
 )
-from src.backtest.index_strategies_stop import simulate_regime_leverage_with_stop
+from src.backtest.index_strategies_stop import (
+    regime_stop_exit_counts,
+    simulate_regime_leverage_with_stop,
+)
 from src.utils.atomic_json import write_json_atomic
 from src.utils.logger import get_logger
 
@@ -367,6 +370,20 @@ def build_index_strategies_report(
         "max_drawdown_period": {key: max_drawdown_period(curves[key]) for key in STRATEGY_KEYS},
         "regime_exposure_stats": regime_exposure_stats(regime_ohlc["Close"]),
         "regime_tail_returns": tails,
+        "regime_atr_stop_exits": regime_atr_stop_exits(regime_ohlc, params.atr_mult),
+    }
+
+
+def regime_atr_stop_exits(ohlc: pd.DataFrame, atr_mult: float) -> dict[str, Any]:
+    """損切りつきの形の、atr_mult での入った回・出方ごとの回・持った日の割合を返す（#3238）。"""
+    counts = regime_stop_exit_counts(ohlc, atr_mult)
+    return {
+        "atr_mult": atr_mult,
+        "entries": counts.entries,
+        "stop_exits": counts.stop_exits,
+        "regime_exits": counts.regime_exits,
+        "same_day_reentries": counts.same_day_reentries,
+        "exposure": counts.exposure,
     }
 
 

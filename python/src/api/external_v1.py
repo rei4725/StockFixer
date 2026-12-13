@@ -178,7 +178,8 @@ def register_routes(flask_app: Flask) -> None:
         """月次KPIサマリーを外部向けに返す。
 
         内部執行コスト・内部ファイル参照を除外した公開フィールドのみを返す。
-        ?month=YYYY-MM で対象月を指定可（省略時は当月）。
+        ?month=YYYY-MM は今の月だけを指定できる（省略時も今の月）。
+        数字は今の窓からしか出せないため、形の違う月と今でない月は 400 を返す。
         """
         api_key = request.headers.get("X-API-Key")
         if not _check_api_key(api_key):
@@ -189,6 +190,8 @@ def register_routes(flask_app: Flask) -> None:
 
         target_month = request.args.get("month")
 
+        from src.reporting.query_service import MonthlyReportMonthError
+
         try:
             from src.infrastructure.persistence.analytics_query import PostgresAnalyticsQuery
             from src.reporting.query_service import get_monthly_report_summary
@@ -198,6 +201,8 @@ def register_routes(flask_app: Flask) -> None:
             )
             return jsonify(_to_public_monthly_dict(summary)), 200
 
+        except MonthlyReportMonthError as exc:
+            return jsonify({"error": str(exc)}), 400
         except Exception:
             logger.error("月次レポートAPIエンドポイントで例外発生", exc_info=True)
             return jsonify({"error": "Internal Server Error"}), 500

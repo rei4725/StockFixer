@@ -14,6 +14,8 @@ index_strategies.week_end_flags を同じく使って決める。
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
+from typing import Iterator, Optional
 
 import numpy as np
 import pandas as pd
@@ -65,40 +67,99 @@ def simulate_regime_leverage_with_stop(
     持つ量が変わる次の営業日、損切りで出るときはその日に引く。0 なら前と同じ曲線（#3187）。
     """
     close = ohlc["Close"].to_numpy(dtype=float)
-    low = ohlc["Low"].to_numpy(dtype=float)
-    day_open = ohlc["Open"].to_numpy(dtype=float)
-    ma = ohlc["Close"].rolling(ma_window, min_periods=ma_window).mean().to_numpy()
-    atr = wilder_atr(ohlc).to_numpy()
-    is_week_end = week_end_flags(ohlc.index).to_numpy()
     borrow_cost = max(leverage - 1.0, 0.0) * annual_interest / TRADING_DAYS_PER_YEAR
     trade_cost = leverage * one_way_cost
 
-    holding = False
-    stop = math.nan
     equity = 1.0
     pending_cost = 0.0  # 週の判定で入る・出る費用。持つ量が変わる次の営業日に引く
     values = []
-    for i in range(len(close)):
-        if i > 0 and holding:
+    for i, day in enumerate(_stop_path(ohlc, atr_mult, ma_window)):
+        if day.held:
             cost = pending_cost
-            if low[i] <= stop:
-                day_return = _stop_fill_price(stop, day_open[i]) / close[i - 1] - 1
-                holding = False
+            if day.stop_fill is not None:
+                day_return = day.stop_fill / close[i - 1] - 1
                 cost += trade_cost
             else:
                 day_return = close[i] / close[i - 1] - 1
             equity = max(equity * (1 + leverage * day_return - borrow_cost - cost), 0.0)
         elif pending_cost:
             equity = max(equity * (1 - pending_cost), 0.0)
-        pending_cost = 0.0
+        pending_cost = trade_cost if day.entered or day.regime_exited else 0.0
         values.append(equity)
+    return pd.Series(values, index=ohlc.index, dtype=float)
+
+
+@dataclass(frozen=True)
+class _StopDay:
+    """1日の持ち方の動き。held はその日の騰落を受けるか（前の日から持っているか）。"""
+
+    held: bool
+    stop_fill: Optional[float]  # 損切りで出た日の約定の値段。出なければ None
+    entered: bool  # 週の最後の営業日の終値の判定で入った
+    regime_exited: bool  # 週の最後の営業日の終値の判定で、流れの転換で出た
+
+
+def _stop_path(ohlc: pd.DataFrame, atr_mult: float, ma_window: int) -> Iterator[_StopDay]:
+    """損切りつきのレジームの決め方で、日ごとの持ち方の動きを順に返す。
+
+    simulate_regime_leverage_with_stop と regime_stop_exit_counts が同じ決め方を使うための
+    共通の判定（#3238）。週の最後の営業日の終値と200日線で入る・出る、入る日の終値−倍率×ATR14
+    の線、持っている日の安値が線以下ならその日に出る、週末に損切りで出た日は終値の判定で入り直せる。
+    """
+    close = ohlc["Close"].to_numpy(dtype=float)
+    low = ohlc["Low"].to_numpy(dtype=float)
+    day_open = ohlc["Open"].to_numpy(dtype=float)
+    ma = ohlc["Close"].rolling(ma_window, min_periods=ma_window).mean().to_numpy()
+    atr = wilder_atr(ohlc).to_numpy()
+    is_week_end = week_end_flags(ohlc.index).to_numpy()
+
+    holding = False
+    stop = math.nan
+    for i in range(len(close)):
+        held = i > 0 and holding
+        stop_fill: Optional[float] = None
+        if held and low[i] <= stop:
+            stop_fill = _stop_fill_price(stop, day_open[i])
+            holding = False
+        entered = regime_exited = False
         if is_week_end[i]:
             up = not math.isnan(ma[i]) and close[i] > ma[i]
             if holding and not up:
                 holding = False
-                pending_cost = trade_cost
+                regime_exited = True
             elif not holding and up and not math.isnan(atr[i]):
                 holding = True
                 stop = close[i] - atr_mult * atr[i]
-                pending_cost = trade_cost
-    return pd.Series(values, index=ohlc.index, dtype=float)
+                entered = True
+        yield _StopDay(held, stop_fill, entered, regime_exited)
+
+
+@dataclass(frozen=True)
+class StopExitCounts:
+    """損切りつきのレジームの形の、入った回・出た回の数と持った日の割合（#3238）。"""
+
+    entries: int
+    stop_exits: int
+    regime_exits: int
+    same_day_reentries: int  # 週の最後の営業日に損切りで出て、その日の終値で入り直した回
+    exposure: float  # その日の騰落を受けた日（損切りで出た日を含む）÷全部の日
+    stop_exit_dates: tuple[pd.Timestamp, ...]
+
+
+def regime_stop_exit_counts(
+    ohlc: pd.DataFrame, atr_mult: float, ma_window: int = 200
+) -> StopExitCounts:
+    """simulate_regime_leverage_with_stop と同じ決め方で、出方ごとの回の数を数えて返す。
+
+    見える化のためだけの数で、曲線や成績は変えない。倍率・金利・費用は出方に効かないので受けない。
+    """
+    days = list(_stop_path(ohlc, atr_mult, ma_window))
+    stop_dates = tuple(ohlc.index[i] for i, day in enumerate(days) if day.stop_fill is not None)
+    return StopExitCounts(
+        entries=sum(day.entered for day in days),
+        stop_exits=len(stop_dates),
+        regime_exits=sum(day.regime_exited for day in days),
+        same_day_reentries=sum(day.stop_fill is not None and day.entered for day in days),
+        exposure=sum(day.held for day in days) / len(days) if days else 0.0,
+        stop_exit_dates=stop_dates,
+    )
