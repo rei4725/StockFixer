@@ -23,6 +23,7 @@ from src.prediction.backtest_promotion import (
     save_state,
 )
 from src.prediction.backtest_promotion.old_production import with_base_market_day
+from src.prediction.backtest_promotion.state import production_matches_digests
 from src.prediction.baseline_metrics import baseline_metrics
 from src.prediction.db import load_prediction_accuracy
 from src.prediction.types import BacktestPromotionState
@@ -77,6 +78,20 @@ def _split_watch_days(rows: pd.DataFrame, need_symbols: float) -> tuple[list[str
     return counted, skipped
 
 
+def _production_replaced(watch: dict) -> bool:
+    """本番が、入れ替えた夜に置いた候補の中身（印）から別の中身に替わったなら True（#3226）。
+
+    印の無い古い見張りは今までの動きのまま False。本番がもう写しと同じ中身のとき（戻した後に
+    保存だけ落ちた夜、#3212）も False にし、判定の道で戻し済みに数えさせる。
+    """
+    digests = watch.get("production_sha256")
+    if not isinstance(digests, dict) or not digests:
+        return False
+    if production_matches_digests(digests):
+        return False
+    return not production_matches_backups(watch.get("backups") or [])
+
+
 def _check_watch(state: BacktestPromotionState, result: dict) -> None:
     """採点済みの日が5日たまっていれば1回だけ判定し、見張りを消す。たまっていなければ何もしない。
 
@@ -88,6 +103,16 @@ def _check_watch(state: BacktestPromotionState, result: dict) -> None:
     assert watch is not None
     verdict: dict = {"version": watch.get("version"), "scored_days": 0, "judged": False}
     result["watch"] = verdict
+    if _production_replaced(watch):
+        verdict["production_replaced"] = True
+        verdict["note"] = (
+            "本番が入れ替えた候補の中身から替わった（週次の昇格や手の学習）ため、"
+            "判定も戻しもせず見張りだけ消す"
+        )
+        logger.warning("仮の入れ替えの見張り: %s（版 %s）", verdict["note"], watch.get("version"))
+        state.watch = None
+        save_state(state)
+        return
     n_universe = len({t.symbol for t in load_target_symbols() if t.market == _WATCH_MARKET})
     if n_universe == 0:
         verdict["note"] = f"ウォッチリストに {_WATCH_MARKET} の銘柄が無いため判定しない"

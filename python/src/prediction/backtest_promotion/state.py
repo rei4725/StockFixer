@@ -378,6 +378,38 @@ def production_matches_backups(backups: list[str]) -> bool:
     return True
 
 
+def production_digests() -> dict[str, str]:
+    """今の本番のファイルごとの中身の sha256。
+
+    更新時刻に頼らず中身で印を取る（copy2 は更新時刻を写すため）。入れ替えた夜に見張りへ残し、
+    次の夜から本番がまだ入れ替えた候補のままかを見るのに使う（#3226）。
+    """
+    unified = _unified_dir()
+    digests: dict[str, str] = {}
+    for production in SWAP_PRODUCTION_NAMES:
+        digest = hashlib.sha256()
+        with open(os.path.join(unified, f"{production}.joblib"), "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                digest.update(chunk)
+        digests[production] = digest.hexdigest()
+    return digests
+
+
+def production_matches_digests(digests: dict[str, str]) -> bool:
+    """今の本番のファイルの中身が、印（production_digests の値）とすべて同じなら True。
+
+    印が空・本番のファイルが読めないときは False。
+    """
+    if not digests:
+        return False
+    try:
+        current = production_digests()
+    except OSError:
+        logger.error("本番のモデルの中身の印を取れなかった", exc_info=True)
+        return False
+    return all(current.get(name) == value for name, value in digests.items())
+
+
 def _same_bytes(path_a: str, path_b: str) -> bool:
     """2つのファイルの中身をバイトで比べる。
 
