@@ -18,6 +18,7 @@ from src.prediction.backtest_promotion import (
     WATCH_TRADING_DAYS,
     judge_rollback,
     measure_old_production,
+    production_matches_backups,
     restore_backups,
     save_state,
 )
@@ -135,7 +136,14 @@ def _check_watch(state: BacktestPromotionState, result: dict) -> None:
     if old["reason"] is not None:
         logger.warning("仮の入れ替えの見張り: 同じ5日の旧 production を測れない: %s", old["reason"])
     if decision.rollback:
-        restore_backups(watch["backups"])
+        # 前の夜に戻したが状態を保存できなかったときは、本番がもう写しと同じ中身である。
+        # もう一度戻すと中身の変わらない写しができ、本番の変わり目に数えられる（#3212）
+        if production_matches_backups(watch["backups"]):
+            verdict["already_restored"] = True
+            verdict["note"] = "本番はもう写しと同じ中身のため、戻しを流さず見張りだけ消す"
+            logger.info("仮の入れ替えの見張り: %s", verdict["note"])
+        else:
+            restore_backups(watch["backups"])
         verdict["rolled_back"] = True
         if watch["version"] not in state.rolled_back_versions:
             state.rolled_back_versions.append(watch["version"])
