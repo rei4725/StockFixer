@@ -16,7 +16,7 @@ regime_leverage_log を読み、日本時間の日付ごとに最後の action �
 
 import argparse
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime
 
 import pandas as pd
 
@@ -31,14 +31,11 @@ from src.reporting.regime_leverage_trend import (
     format_regime_leverage_trend_markdown,
 )
 from src.trading.paper_drawdown import annualized_return, calmar, max_drawdown
-from src.trading.regime_leverage_strategy.indicators import build_weekly_frame
 from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
+from src.trading.regime_leverage_strategy.service import load_spy_daily_frame
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-# 200日線は営業日で200本要るので、表に出す週の分に足して取る暦日の日数（判定の読み方と同じ余裕）
-_MA200_LOOKBACK_DAYS = 400
 
 
 def parse_args():
@@ -76,12 +73,10 @@ def parse_args():
 
 
 def _load_spy_daily(weeks: int) -> pd.DataFrame:
-    end = datetime.now()
-    start = end - timedelta(days=_MA200_LOOKBACK_DAYS + weeks * 7)
-    df = YFinanceMarketDataAdapter().get_stock_data(
-        REGIME_LEVERAGE_SYMBOL, "us", start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
+    # 判定と同じ取り方の日足に、表に出す週の分の暦日を足して読む（#3182）
+    return load_spy_daily_frame(
+        YFinanceMarketDataAdapter(), REGIME_LEVERAGE_SYMBOL, extra_days=weeks * 7
     )
-    return build_weekly_frame(df)
 
 
 def _build_table(args) -> pd.DataFrame:
