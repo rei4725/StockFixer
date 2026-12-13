@@ -23,10 +23,8 @@ from config.settings import (
 )
 from src.domain.ports import MarketDataPort
 
-# 米国の引けのタイムゾーンと時刻は bar_calendar が表から読む。service の名前でも同じ物を指す（#2121・#2181）
-from src.trading.regime_leverage_strategy.bar_calendar import (  # noqa: F401
-    _US_MARKET_CLOSE,
-    _US_MARKET_TZ,
+# 米国の引けのタイムゾーンと時刻は bar_calendar だけが表から読んで持つ（#2121・#2181・#3207）
+from src.trading.regime_leverage_strategy.bar_calendar import (
     _as_aware,
     _bar_close_at,
     _last_bar_date,

@@ -74,5 +74,28 @@ class TestWeeklyFrameParity(unittest.TestCase):
         self.assertFalse(frame["MA200"].iloc[199:].isna().any())
 
 
+class TestOneWayCostParity(unittest.TestCase):
+    """バックテストの片道の費用が、紙の手数料の率とスリッページの既定を写しているかを照らす（#3206）。"""
+
+    def test_backtest_commission_matches_paper_commission(self):
+        from src.backtest import index_strategies_report as report
+        from src.trading.regime_leverage_strategy import service
+
+        self.assertEqual(report.PAPER_COMMISSION_PCT, service._COMMISSION_PCT_USD)
+
+    def test_backtest_slippage_matches_paper_slippage(self):
+        import config.settings as settings
+        from src.backtest import index_strategies_report as report
+
+        self.assertEqual(report.PAPER_SLIPPAGE_PCT, settings.REGIME_LEVERAGE_SLIPPAGE_PCT)
+
+    def test_weekly_stage_cost_matches_default_cost(self):
+        from src.backtest import index_strategies_report as report
+        from src.orchestration.jobs import index_strategies_stage as stage
+
+        self.assertEqual(stage._default_params().one_way_cost, report.DEFAULT_ONE_WAY_COST)
+        self.assertEqual(report.IndexStrategyParams().one_way_cost, report.DEFAULT_ONE_WAY_COST)
+
+
 if __name__ == "__main__":
     unittest.main()
