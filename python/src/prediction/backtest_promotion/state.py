@@ -345,10 +345,23 @@ def _production_for_backup(backup: str) -> str:
     raise ValueError(f"本番のモデルの写しではありません: {backup}")
 
 
-def restore_backups(backups: list[str]) -> None:
+def discard_backups(backups: list[str]) -> None:
+    """要らなくなった写しを消す。消せない写しは ERROR を残して次へ進む。
+
+    写しの名前の時刻は本番が変わった時刻に数えられるので、本番を元に戻せた取り消しの
+    写しを残さないために使う（#3195）。
+    """
+    for backup in backups:
+        _remove_backup(backup)
+
+
+def restore_backups(backups: list[str]) -> list[str]:
     """写しから本番のファイルに戻す。戻す前に今の本番のファイルも写す。
 
     写しが無い・本番の写しでないものがあれば、何も触らずに例外を投げる。
+
+    Returns:
+        戻す前の本番のファイルの写しのパス
     """
     unified = _unified_dir()
     pairs = []
@@ -358,5 +371,6 @@ def restore_backups(backups: list[str]) -> None:
             raise FileNotFoundError(f"戻す写しが見つかりません: {backup}")
         pairs.append((backup, os.path.join(unified, f"{production}.joblib")))
     stamp = now_jst().strftime("%Y%m%d_%H%M%S")
-    copy_with_backup(pairs, stamp)
+    new_backups = copy_with_backup(pairs, stamp)
     logger.info(f"写しから本番のモデルに戻した: {backups}")
+    return new_backups
