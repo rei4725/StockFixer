@@ -215,6 +215,24 @@ class TestDiscordBotHelpers(unittest.TestCase):
         full_text = " ".join(str(c) for c in calls)
         self.assertIn("失敗", full_text)
 
+    @patch("src.reporting.discord.discord_bot.get_analytics_query")
+    @patch("src.reporting.query_service._current_month", return_value="2026-12")
+    @patch("src.reporting.monthly.run_monthly_report")
+    def test_handle_monthlyreport_command_explains_other_month(self, mock_run, _month, _aq):
+        from src.reporting.discord.discord_bot import handle_monthlyreport_command
+
+        message = MagicMock()
+        message.content = "/monthlyreport 2026-10"
+        message.channel = MagicMock()
+        message.channel.send = AsyncMock()
+
+        asyncio.run(handle_monthlyreport_command(message))
+
+        mock_run.assert_not_called()
+        last_text = str(message.channel.send.call_args_list[-1])
+        self.assertIn("失敗", last_text)
+        self.assertIn("今の窓の数字しか出せない", last_text)
+
 
 class TestHandleForecastCommand(unittest.TestCase):
     def _make_message(self):

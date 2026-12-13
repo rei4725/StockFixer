@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import os
+import re
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -220,12 +221,46 @@ def get_scheduler_job_statuses(state_file_path: str | None = None) -> list[Sched
     ]
 
 
+class MonthlyReportMonthError(ValueError):
+    """月次KPIで、出せない月を指定されたことを表す。"""
+
+
+_MONTH_PATTERN = re.compile(r"\d{4}-(0[1-9]|1[0-2])")
+
+
+def _current_month() -> str:
+    """今の月（run_monthly_report の省略時と同じ datetime.now() の月）を YYYY-MM で返す。"""
+    return datetime.now().strftime("%Y-%m")
+
+
+def _check_target_month(target_month: str | None) -> None:
+    """指定の月が、今の窓の数字で答えられる月かを確かめる。だめなら例外を投げる。"""
+    if target_month is None:
+        return
+    if not _MONTH_PATTERN.fullmatch(target_month):
+        raise MonthlyReportMonthError(
+            f"月は YYYY-MM の形で指定してください（受け取った値: {target_month!r}）"
+        )
+    current = _current_month()
+    if target_month != current:
+        raise MonthlyReportMonthError(
+            f"月次KPIは今の窓の数字しか出せないため、今の月（{current}）だけを指定できます"
+            f"（指定: {target_month}）"
+        )
+
+
 def get_monthly_report_summary(
     target_month: str | None = None,
     *,
     analytics: AnalyticsQuery,
 ) -> MonthlyReportSummary:
-    """月次KPIサマリーを取得する。Discord /monthlyreport コマンド向け。"""
+    """月次KPIサマリーを取得する。Discord /monthlyreport コマンド向け。
+
+    数字は今の窓（最新の WF と今日から30日）からしか出せないため、
+    target_month は省略か今の月だけを受け付ける。それ以外は数字を計算せず
+    MonthlyReportMonthError（ValueError）を投げる。
+    """
+    _check_target_month(target_month)
     from src.reporting.monthly import run_monthly_report
 
     return run_monthly_report(target_month=target_month, analytics=analytics)
