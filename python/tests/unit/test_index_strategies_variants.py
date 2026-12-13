@@ -6,6 +6,7 @@ import pytest
 from tests.unit.test_index_strategies_stage import _fake_fetch
 
 from src.backtest.index_strategies import (
+    drawdown_stats,
     regime_exposure,
     simulate_regime_leverage,
     vol_target_multiplier,
@@ -14,6 +15,7 @@ from src.backtest.index_strategies_report import (
     LEVERAGE_SWEEP,
     VARIANT_FIXED_LEVERAGES,
     VARIANT_TARGET_VOLS,
+    IndexStrategyParams,
     build_index_strategies_report,
 )
 
@@ -96,6 +98,7 @@ def test_report_has_variant_sweep_rows_and_keeps_old_sweep():
             "max_drawdown",
             "cagr",
             "calmar",
+            "max_recovery_days",
             "trades",
             "one_way_cost",
         }
@@ -107,3 +110,27 @@ def test_report_has_variant_sweep_rows_and_keeps_old_sweep():
     vt = [r for r in rows if r["sizing"] == "vol_target"]
     assert {r["target_vol"] for r in vt} == set(VARIANT_TARGET_VOLS)
     assert all(r["leverage"] == 2.0 for r in vt)
+
+
+def test_variant_rows_carry_max_recovery_days_of_the_same_curve():
+    # 組の行の戻るまでの日数は、同じ組の曲線の drawdown_stats の値と等しい（#3197）
+    params = IndexStrategyParams()
+    report = build_index_strategies_report(_fake_fetch, "1999-03-10", "2026-12-06", params)
+    frames = {
+        ticker: _fake_fetch(ticker, "1999-03-10", "2026-12-06").sort_index()
+        for ticker in ("QQQ", "SPY")
+    }
+    index = frames["QQQ"].index.intersection(frames["SPY"].index)
+    close = frames["SPY"]["Close"].reindex(index)
+
+    for row in report["regime_variant_sweep"]:
+        curve = simulate_regime_leverage(
+            close,
+            row["leverage"],
+            params.annual_interest,
+            daily=row["speed"] == "daily",
+            target_vol=row["target_vol"],
+            one_way_cost=params.one_way_cost,
+        )
+        assert row["max_recovery_days"] == drawdown_stats(curve).max_recovery_days
+        assert list(row).index("max_recovery_days") == list(row).index("calmar") + 1
