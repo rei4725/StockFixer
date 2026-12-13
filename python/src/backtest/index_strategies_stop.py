@@ -53,12 +53,16 @@ def simulate_regime_leverage_with_stop(
     atr_mult: float,
     annual_interest: float = 0.0,
     ma_window: int = 200,
+    one_way_cost: float = 0.0,
 ) -> pd.Series:
     """ATR の初期損切りを足したレジームレバレッジ戦略の資産の曲線（初めを1.0）を返す。
 
     ohlc は Open・High・Low・Close の列を持つ日次の表。持つ日は「倍率×騰落 − 借りた分の金利」、
     持たない日は0で数える。資産が0以下になったら0で止める。週の最後の営業日に損切りで
     出た回は、その日の終値の判定で入り直せる（判定は終値で、損切りはその前の場中のため）。
+    one_way_cost は片道の売買の費用の率で、simulate_regime_leverage と同じく、持つ量が
+    変わった日に変わった量（倍率）×率をその日の騰落から引く。週の判定で入る・出るときは
+    持つ量が変わる次の営業日、損切りで出るときはその日に引く。0 なら前と同じ曲線（#3187）。
     """
     close = ohlc["Close"].to_numpy(dtype=float)
     low = ohlc["Low"].to_numpy(dtype=float)
@@ -67,25 +71,34 @@ def simulate_regime_leverage_with_stop(
     atr = wilder_atr(ohlc).to_numpy()
     is_week_end = week_end_flags(ohlc.index).to_numpy()
     borrow_cost = max(leverage - 1.0, 0.0) * annual_interest / TRADING_DAYS_PER_YEAR
+    trade_cost = leverage * one_way_cost
 
     holding = False
     stop = math.nan
     equity = 1.0
+    pending_cost = 0.0  # 週の判定で入る・出る費用。持つ量が変わる次の営業日に引く
     values = []
     for i in range(len(close)):
         if i > 0 and holding:
+            cost = pending_cost
             if low[i] <= stop:
                 day_return = _stop_fill_price(stop, day_open[i]) / close[i - 1] - 1
                 holding = False
+                cost += trade_cost
             else:
                 day_return = close[i] / close[i - 1] - 1
-            equity = max(equity * (1 + leverage * day_return - borrow_cost), 0.0)
+            equity = max(equity * (1 + leverage * day_return - borrow_cost - cost), 0.0)
+        elif pending_cost:
+            equity = max(equity * (1 - pending_cost), 0.0)
+        pending_cost = 0.0
         values.append(equity)
         if is_week_end[i]:
             up = not math.isnan(ma[i]) and close[i] > ma[i]
             if holding and not up:
                 holding = False
+                pending_cost = trade_cost
             elif not holding and up and not math.isnan(atr[i]):
                 holding = True
                 stop = close[i] - atr_mult * atr[i]
+                pending_cost = trade_cost
     return pd.Series(values, index=ohlc.index, dtype=float)
