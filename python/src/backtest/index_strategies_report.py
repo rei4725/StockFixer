@@ -167,6 +167,7 @@ def regime_variant_sweep(
 
     荒さの倍率の行の leverage は上限（VOL_TARGET_CAP）を書く（#2748）。各行に、持つ量が
     前の日から変わった日の数（trades）と、曲線に引いた片道の費用の率を書く（#3165）。
+    calmar の次に、同じ成績の戻るまでの日数（max_recovery_days）を書く（#3197）。
     """
     combos: list[tuple[float, str, Optional[float]]] = []
     for speed in VARIANT_SPEEDS:
@@ -197,6 +198,7 @@ def regime_variant_sweep(
                 "max_drawdown": stats["max_drawdown"],
                 "cagr": stats["cagr"],
                 "calmar": stats["calmar"],
+                "max_recovery_days": stats["max_recovery_days"],
                 "trades": int((position_changes(position) > 0).sum()),
                 "one_way_cost": one_way_cost,
             }
@@ -272,7 +274,11 @@ def build_index_strategies_report(
 
     def regime_stop_curve(leverage: float) -> pd.Series:
         return simulate_regime_leverage_with_stop(
-            regime_ohlc, leverage, params.atr_mult, params.annual_interest
+            regime_ohlc,
+            leverage,
+            params.atr_mult,
+            params.annual_interest,
+            one_way_cost=params.one_way_cost,
         )
 
     curves = {
