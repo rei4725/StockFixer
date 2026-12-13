@@ -48,6 +48,7 @@ from src.prediction.backtest_promotion.production_overlap import (
     record_swapped_train_end,
     swapped_train_end,
 )
+from src.prediction.backtest_promotion.state import production_digests
 from src.prediction.predict_unified import predict_with_unified_model
 from src.prediction.types import BacktestPromotionState, HoldoutEvaluation
 from src.prediction.unified_model_pipeline import load_unified_model, train_unified_model
@@ -427,6 +428,13 @@ def _swap(
         "backtest_candidate": evaluation.candidate,
         "backtest_old_production": evaluation.production,
     }
+    # 本番に置いた候補の中身の印。次の夜から本番がまだ候補のままかを見る（#3226）
+    try:
+        state.watch["production_sha256"] = production_digests()
+    except OSError:
+        logger.error(
+            "本番に置いた候補の中身の印を取れなかった（印の無い見張りにする）", exc_info=True
+        )
 
 
 # ---------------------------------------------------------------------------
