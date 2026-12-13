@@ -51,7 +51,9 @@ def split_factor_since(splits: Any, since: Any) -> float | None:
 
 def looks_like_split_gap(avg_price: float, current_price: float) -> bool:
     """買値と現在値の比が分割の比（0.5 刻み）ほど違うか"""
-    if avg_price <= 0 or current_price <= 0 or math.isnan(current_price):
+    if math.isnan(avg_price) or math.isnan(current_price):
+        return False
+    if avg_price <= 0 or current_price <= 0:
         return False
     gap = avg_price / current_price
     ratio = max(gap, 1 / gap)

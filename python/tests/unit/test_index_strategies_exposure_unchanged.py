@@ -25,6 +25,11 @@ _PARAMS = IndexStrategyParams(
     regime_leverage=1.5, atr_mult=2.5, annual_interest=0.04, one_way_cost=0.0
 )
 _ADDED_KEYS = {"one_way_cost", "trades"}
+# 組の行に足した戻るまでの日数（#3197）は組の行からだけ除く。strategies と
+# regime_leverage_sweep の max_recovery_days は前からある値なので指紋に残す
+_ADDED_BY_SECTION = {
+    "regime_variant_sweep": frozenset(_ADDED_KEYS | {"max_recovery_days"}),
+}
 _EXISTING_KEYS = (
     "period",
     "rows",
@@ -59,18 +64,21 @@ def _fetch(ticker: str, start: str, end: str) -> pd.DataFrame:
     return _ohlc(starts.get(ticker, "2000-01-03"), _DAYS, sum(map(ord, ticker)))
 
 
-def _rounded(value):
+def _rounded(value, added=frozenset(_ADDED_KEYS)):
     if isinstance(value, float):
         return round(value, 9)
     if isinstance(value, dict):
-        return {key: _rounded(item) for key, item in value.items() if key not in _ADDED_KEYS}
+        return {key: _rounded(item, added) for key, item in value.items() if key not in added}
     if isinstance(value, list):
-        return [_rounded(item) for item in value]
+        return [_rounded(item, added) for item in value]
     return value
 
 
 def _fingerprint(report: dict) -> str:
-    existing = {key: _rounded(report[key]) for key in _EXISTING_KEYS}
+    existing = {
+        key: _rounded(report[key], _ADDED_BY_SECTION.get(key, frozenset(_ADDED_KEYS)))
+        for key in _EXISTING_KEYS
+    }
     text = json.dumps(existing, ensure_ascii=False, sort_keys=False)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

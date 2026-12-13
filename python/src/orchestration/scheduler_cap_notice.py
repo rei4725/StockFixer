@@ -364,6 +364,17 @@ def _rule_signals_past_detail() -> str:
     )
 
 
+def _regime_daily_margin_past_detail() -> str:
+    # 営業日は東証の暦で数える。米国の休場日は回が動いても新しい足が無く、
+    # 日本の祝日で米国が開いている日の抜けは知らせに出ない
+    return (
+        "この日の回はやり直さない。次に動くのは次の平日の 7:30 の定時の回である\n"
+        "保有中なら、次の回が抜けた日の足も古い順に判定する。"
+        "損切り・追証の決済に当たっていれば、その分遅れて書かれる\n"
+        "保有が無ければ、この回が見るものは無く、何も抜けていない"
+    )
+
+
 class _CapNotice(NamedTuple):
     """知らせの題に入れるジョブの名前と、何が古いままかの本文を作る関数"""
 
@@ -392,6 +403,10 @@ _MISSED_DAY_NOTICES = {
 _PAST_DAY_NOTICES = {
     "daily_auto_order": _CapNotice("自動発注", _auto_order_past_detail),
     "daily_rule_signals": _CapNotice("ルールシグナルの発注", _rule_signals_past_detail),
+    # 決済は抜けた日の足も次の回で拾われるが遅れる（#3199）
+    "regime_leverage_daily_margin": _CapNotice(
+        "レジームの日次の損切り判定", _regime_daily_margin_past_detail
+    ),
 }
 
 
