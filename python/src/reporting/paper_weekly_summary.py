@@ -3,6 +3,8 @@
 results/paper/YYYY-Www.json の中身（dict）を受けて、市場ごとに週の騰落率・
 ベンチマークの騰落率・超過の騰落率・投資比率・約定の数などを並べた文を返す。
 null の値は「-」と書き、0 と分ける。週のファイルの中身と書き方は変えない（見える化だけ）。
+市場の2行の後の3行目に、始まりからの最大の落ち込み・年率・Calmar と、ベンチマークの
+同じ3つを書く（#3239）。落ち込みと年率は百分率、Calmar は小数2桁。
 """
 
 from typing import Any, Mapping
@@ -34,8 +36,22 @@ def _flag(value: Any) -> str:
     return "はい" if value else "いいえ"
 
 
+def _ratio(value: Any) -> str:
+    """Calmar を小数2桁の文にする。None は「-」"""
+    return _MISSING if value is None else f"{float(value):.2f}"
+
+
+def _drawdown_part(row: Mapping[str, Any], prefix: str) -> str:
+    """最大の落ち込み・年率・Calmar の3つを1つの文にする（#3239）"""
+    return (
+        f"最大の落ち込み {_pct(row.get(prefix + 'max_drawdown'), signed=False)}"
+        f"｜年率 {_pct(row.get(prefix + 'annualized_return'))}"
+        f"｜Calmar {_ratio(row.get(prefix + 'calmar'))}"
+    )
+
+
 def _market_lines(market: str, row: Mapping[str, Any]) -> list[str]:
-    """1市場の2行を返す"""
+    """1市場の3行を返す（3行目は始まりからの落ち込み・年率・Calmar。#3239）"""
     ticker = row.get("benchmark_ticker") or _MISSING
     return [
         f"【{market}】週 {_pct(row.get('weekly_return'))}"
@@ -46,6 +62,7 @@ def _market_lines(market: str, row: Mapping[str, Any]) -> list[str]:
         f"　部分の週 {_flag(row.get('partial_week'))}"
         f"｜分割の取れない銘柄 {_count(row.get('split_fetch_failed'))}"
         f"｜週末の終値の無い銘柄 {_count(row.get('missing_week_end_close'))}",
+        f"　{_drawdown_part(row, '')}｜ベンチマーク {_drawdown_part(row, 'benchmark_')}",
     ]
 
 

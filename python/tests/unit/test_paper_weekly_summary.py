@@ -151,6 +151,75 @@ class TestFormatPaperWeeklySummary(unittest.TestCase):
         self.assertNotIn("いいえ", text)
 
 
+_DRAWDOWN_KEYS = (
+    "max_drawdown",
+    "annualized_return",
+    "calmar",
+    "benchmark_max_drawdown",
+    "benchmark_annualized_return",
+    "benchmark_calmar",
+)
+
+
+class TestDrawdownLine(unittest.TestCase):
+    """市場の2行の後の3行目に、落ち込み・年率・Calmar を書くこと（#3239）"""
+
+    def test_full_fields_written(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        row = {
+            **_WEEK["markets"]["jp"],
+            "max_drawdown": 0.130,
+            "annualized_return": 0.071,
+            "calmar": 0.549,
+            "benchmark_max_drawdown": 0.123,
+            "benchmark_annualized_return": 0.138,
+            "benchmark_calmar": 1.119,
+        }
+        lines = format_paper_weekly_summary({**_WEEK, "markets": {"jp": row}}).split("\n")
+        self.assertEqual(len(lines), 4)
+        self.assertEqual(
+            lines[3],
+            "　最大の落ち込み 13.00%｜年率 +7.10%｜Calmar 0.55"
+            "｜ベンチマーク 最大の落ち込み 12.30%｜年率 +13.80%｜Calmar 1.12",
+        )
+
+    def test_zero_is_written_as_zero(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        row = {**_WEEK["markets"]["jp"], **{key: 0.0 for key in _DRAWDOWN_KEYS}}
+        lines = format_paper_weekly_summary({**_WEEK, "markets": {"jp": row}}).split("\n")
+        self.assertIn("最大の落ち込み 0.00%", lines[3])
+        self.assertIn("年率 +0.00%", lines[3])
+        self.assertIn("Calmar 0.00", lines[3])
+
+    def test_null_and_missing_written_as_dash(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        null_row = {**_WEEK["markets"]["jp"], **{key: None for key in _DRAWDOWN_KEYS}}
+        missing_row = dict(_WEEK["markets"]["jp"])
+        expected = (
+            "　最大の落ち込み -｜年率 -｜Calmar -"
+            "｜ベンチマーク 最大の落ち込み -｜年率 -｜Calmar -"
+        )
+        for name, row in (("null", null_row), ("missing", missing_row), ("none_row", None)):
+            with self.subTest(row=name):
+                lines = format_paper_weekly_summary({**_WEEK, "markets": {"jp": row}}).split("\n")
+                self.assertEqual(lines[3], expected)
+                self.assertNotIn("0.00%", lines[3])
+                self.assertNotIn("0.00", lines[3])
+
+    def test_third_line_follows_each_market(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        lines = format_paper_weekly_summary(_WEEK).split("\n")
+        self.assertEqual(len(lines), 7)
+        self.assertTrue(lines[1].startswith("【jp】"))
+        self.assertTrue(lines[3].startswith("　最大の落ち込み"))
+        self.assertTrue(lines[4].startswith("【us】"))
+        self.assertTrue(lines[6].startswith("　最大の落ち込み"))
+
+
 class TestJobSendsWeeklySummary(unittest.TestCase):
     """週の道が、書けた回だけ成績の知らせを1通送ること"""
 
