@@ -115,3 +115,20 @@ def test_report_uses_params_one_way_cost():
     assert report["strategies"]["regime"]["cagr"] < free["strategies"]["regime"]["cagr"]
     for paid_row, free_row in zip(report["regime_leverage_sweep"], free["regime_leverage_sweep"]):
         assert paid_row["regime"]["cagr"] <= free_row["regime"]["cagr"]
+
+
+def test_report_charges_atr_stop_with_same_one_way_cost():
+    # 損切りつきの形も、regime と同じ params.one_way_cost で費用を引く（#3187）
+    paid = build_index_strategies_report(
+        _fake_fetch, "1999-03-10", "2026-12-06", IndexStrategyParams(one_way_cost=0.0043)
+    )
+    free = build_index_strategies_report(
+        _fake_fetch, "1999-03-10", "2026-12-06", IndexStrategyParams(one_way_cost=0.0)
+    )
+
+    assert (
+        paid["strategies"]["regime_atr_stop"]["cagr"]
+        < free["strategies"]["regime_atr_stop"]["cagr"]
+    )
+    for paid_row, free_row in zip(paid["regime_leverage_sweep"], free["regime_leverage_sweep"]):
+        assert paid_row["regime_atr_stop"]["cagr"] < free_row["regime_atr_stop"]["cagr"]

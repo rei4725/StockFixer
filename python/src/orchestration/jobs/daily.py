@@ -7,7 +7,6 @@
 import threading
 from collections import Counter
 from datetime import date
-from typing import TYPE_CHECKING
 
 from src.orchestration.jobs.accuracy_check_stage import accuracy_check_stage
 from src.orchestration.jobs.accuracy_json import (
@@ -58,18 +57,14 @@ from src.orchestration.jobs.scoring_stage import (
 from src.orchestration.jobs.stale_prediction_notice import notify_stale_prediction
 from src.orchestration.jobs.unavailable_gates import (
     _raise_if_fetch_mostly_unavailable,
-    _raise_if_no_effective_rules,
     _raise_if_order_market_predictions_missing,
-    _raise_if_rule_signals_mostly_unavailable,
     _rule_signals_mostly_unavailable,
     order_market_predictions_mostly_missing,
+    raise_rule_signal_failures_after_notify,
 )
 from src.orchestration.jobs.weekly_training_guarded import weekly_training_stage_in_daily_run
 from src.orchestration.types import PipelineStage
 from src.utils.logger import get_logger
-
-if TYPE_CHECKING:
-    from src.rule_engine.types import RuleSignalBatch
 
 logger = get_logger(__name__)
 
@@ -556,31 +551,5 @@ def run_daily_rule_signals() -> None:
         raise
 
     notify_rule_signals(signals, market, trade_stats, batch.total, batch.unavailable)
-
-    # 注文の失敗は知らせを送った後にジョブの失敗にする（#1075）。run_scheduler の
-    # daily_rule_signals は max_retries: 0 のため、同じ回の中では呼び直されない。
-    # 間を空けた同じ日の補完は1回動き、出した約定待ちを飛ばして落ちた注文だけ出す（#1676）。
-    errors = trade_stats.get("errors", 0)
-    if errors > 0:
-        logger.error("日次ルールシグナルで注文の失敗が %d 件あった", errors)
-    if trade_stats.get("buy_step_error") is not None:  # 新規買いの判定の手順の失敗（#3122）
-        raise trade_stats["buy_step_error"]
-    if mostly_unavailable:
-        _raise_rule_signals_mostly_unavailable_after_notify(batch, errors)
-    if errors > 0:
-        raise RuntimeError(f"日次ルールシグナルで注文の失敗が {errors} 件あった")
-    _raise_if_no_effective_rules(batch)
-
-
-def _raise_rule_signals_mostly_unavailable_after_notify(
-    batch: "RuleSignalBatch", errors: int
-) -> None:
-    """線を超えた日のジョブの失敗を投げる。注文の失敗もあれば、その件数を文に足す（#3107）。"""
-    try:
-        _raise_if_rule_signals_mostly_unavailable(batch)
-    except RuntimeError as e:
-        message = str(e)
-        if errors > 0:
-            message = f"{message}。日次ルールシグナルで注文の失敗が {errors} 件あった"
-        logger.error("日次ルールシグナル失敗: %s", message)
-        raise RuntimeError(message) from e
+    # 注文の失敗などのジョブの失敗は知らせの後に投げる（#1075・#3107・#3122）
+    raise_rule_signal_failures_after_notify(batch, trade_stats, mostly_unavailable, logger)

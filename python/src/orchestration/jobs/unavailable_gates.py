@@ -3,6 +3,7 @@
 daily.py からの責務分離（ファイル行数ガード対策）。
 """
 
+import logging
 from collections import Counter
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -354,6 +355,46 @@ def _raise_if_no_effective_rules(batch: "RuleSignalBatch") -> None:
     message = "有効ルールが0銘柄のため、保有の SELL も含めて判定できなかった"
     logger.error("日次ルールシグナル: %s", message)
     raise NonRetryableJobError(message)
+
+
+def raise_rule_signal_failures_after_notify(
+    batch: "RuleSignalBatch",
+    trade_stats: dict[str, Any],
+    mostly_unavailable: bool,
+    log: logging.Logger,
+) -> None:
+    """日次ルールシグナルの知らせの後に、ジョブの失敗を投げる（daily.py から移した）。
+
+    ログは呼び手の logger（log）で出す。投げる順は buy_step_error、線を超えた日、
+    注文の失敗、有効なルールなしである。
+    """
+    # 注文の失敗は知らせを送った後にジョブの失敗にする（#1075）。run_scheduler の
+    # daily_rule_signals は max_retries: 0 のため、同じ回の中では呼び直されない。
+    # 間を空けた同じ日の補完は1回動き、出した約定待ちを飛ばして落ちた注文だけ出す（#1676）。
+    errors = trade_stats.get("errors", 0)
+    if errors > 0:
+        log.error("日次ルールシグナルで注文の失敗が %d 件あった", errors)
+    if trade_stats.get("buy_step_error") is not None:  # 新規買いの判定の手順の失敗（#3122）
+        raise trade_stats["buy_step_error"]
+    if mostly_unavailable:
+        _raise_rule_signals_mostly_unavailable_after_notify(batch, errors, log)
+    if errors > 0:
+        raise RuntimeError(f"日次ルールシグナルで注文の失敗が {errors} 件あった")
+    _raise_if_no_effective_rules(batch)
+
+
+def _raise_rule_signals_mostly_unavailable_after_notify(
+    batch: "RuleSignalBatch", errors: int, log: logging.Logger
+) -> None:
+    """線を超えた日のジョブの失敗を投げる。注文の失敗もあれば、その件数を文に足す（#3107）。"""
+    try:
+        _raise_if_rule_signals_mostly_unavailable(batch)
+    except RuntimeError as e:
+        message = str(e)
+        if errors > 0:
+            message = f"{message}。日次ルールシグナルで注文の失敗が {errors} 件あった"
+        log.error("日次ルールシグナル失敗: %s", message)
+        raise RuntimeError(message) from e
 
 
 def _order_market_prediction_gap(market_totals: dict[str, int], output_rows: list) -> Optional[str]:
