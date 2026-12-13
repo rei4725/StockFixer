@@ -147,8 +147,9 @@ class TestDiscordQueryService(unittest.TestCase):
     # get_monthly_report_summary
     # ------------------------------------------------------------------
 
+    @patch("src.reporting.query_service._current_month", return_value="2026-04")
     @patch("src.reporting.monthly.run_monthly_report")
-    def test_get_monthly_report_summary_delegates_to_pipeline(self, mock_run):
+    def test_get_monthly_report_summary_delegates_to_pipeline(self, mock_run, _mock_month):
         from src.reporting.query_service import get_monthly_report_summary
         from src.reporting.types import MonthlyReportSummary
 
@@ -191,6 +192,40 @@ class TestDiscordQueryService(unittest.TestCase):
         get_monthly_report_summary(analytics=analytics)
 
         mock_run.assert_called_once_with(target_month=None, analytics=analytics)
+
+    @patch("src.reporting.query_service._current_month", return_value="2026-12")
+    @patch("src.reporting.monthly.run_monthly_report")
+    def test_get_monthly_report_summary_rejects_other_month(self, mock_run, _mock_month):
+        from src.reporting.query_service import MonthlyReportMonthError, get_monthly_report_summary
+
+        with self.assertRaises(MonthlyReportMonthError) as ctx:
+            get_monthly_report_summary("2026-11", analytics=InMemoryAnalyticsQuery())
+
+        self.assertIsInstance(ctx.exception, ValueError)
+        self.assertIn("今の窓の数字しか出せない", str(ctx.exception))
+        self.assertIn("2026-11", str(ctx.exception))
+        mock_run.assert_not_called()
+
+    @patch("src.reporting.query_service._current_month", return_value="2026-12")
+    @patch("src.reporting.monthly.run_monthly_report")
+    def test_get_monthly_report_summary_rejects_malformed_month(self, mock_run, _mock_month):
+        from src.reporting.query_service import get_monthly_report_summary
+
+        for bad in ("abc", "2026-12-01", "2026-1", "202612", "2026-13", " 2026-12"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError) as ctx:
+                    get_monthly_report_summary(bad, analytics=InMemoryAnalyticsQuery())
+                self.assertIn("YYYY-MM", str(ctx.exception))
+        mock_run.assert_not_called()
+
+    def test_current_month_uses_datetime_now(self):
+        from datetime import datetime as real_datetime
+
+        from src.reporting import query_service
+
+        with patch("src.reporting.query_service.datetime") as mock_dt:
+            mock_dt.now.return_value = real_datetime(2026, 12, 14, 4, 0)
+            self.assertEqual(query_service._current_month(), "2026-12")
 
     # ------------------------------------------------------------------
     # get_latest_market_prediction_snapshots — no timestamp
