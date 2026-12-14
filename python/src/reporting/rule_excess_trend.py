@@ -14,7 +14,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.markdown_table import format_markdown_table
+from src.reporting.markdown_table import f4_cell, format_markdown_table
 
 OVERALL = "overall"
 EXCESS_TREND_COLUMNS = [
@@ -79,12 +79,6 @@ def build_rule_excess_trend(outcomes: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=EXCESS_TREND_COLUMNS)
 
 
-def _cell(value: Any) -> str:
-    if isinstance(value, float):
-        return "" if math.isnan(value) else f"{value:.4f}"
-    return str(value)
-
-
 def format_rule_excess_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。NaN は空で出す。"""
-    return format_markdown_table(df, _cell)
+    return format_markdown_table(df, f4_cell)

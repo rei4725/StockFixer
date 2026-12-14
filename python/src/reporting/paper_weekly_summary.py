@@ -5,6 +5,8 @@ results/paper/YYYY-Www.json の中身（dict）を受けて、市場ごとに週
 null の値は「-」と書き、0 と分ける。週のファイルの中身と書き方は変えない（見える化だけ）。
 市場の2行の後の3行目に、始まりからの最大の落ち込み・年率・Calmar と、ベンチマークの
 同じ3つを書く（#3239）。落ち込みと年率は百分率、Calmar は小数2桁。
+2行目の末に、記録待ちの分割の段差で欠けにした銘柄（pending_split_step）の数を書く。
+欄の無い古い週は「-」と書く（#3317）。
 """
 
 from typing import Any, Mapping
@@ -61,7 +63,8 @@ def _market_lines(market: str, row: Mapping[str, Any]) -> list[str]:
         f"｜約定 {_fills(row.get('fills'))}",
         f"　部分の週 {_flag(row.get('partial_week'))}"
         f"｜分割の取れない銘柄 {_count(row.get('split_fetch_failed'))}"
-        f"｜週末の終値の無い銘柄 {_count(row.get('missing_week_end_close'))}",
+        f"｜週末の終値の無い銘柄 {_count(row.get('missing_week_end_close'))}"
+        f"｜記録待ちの分割の銘柄 {_count(row.get('pending_split_step'))}",
         f"　{_drawdown_part(row, '')}｜ベンチマーク {_drawdown_part(row, 'benchmark_')}",
     ]
 

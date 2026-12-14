@@ -10,6 +10,7 @@ from src.reporting.drift_check_trend import format_drift_check_markdown
 from src.reporting.factory_runs_trend import format_factory_runs_trend_markdown
 from src.reporting.markdown_table import (
     blank_cell,
+    f4_cell,
     format_markdown_table,
     null_cell,
     null_str_cell,
@@ -260,3 +261,38 @@ def test_null_str_sample_hand_written():
         ]
     )
     assert format_markdown_table(_null_str_sample(), null_str_cell) == expected
+
+
+def _old_f4_cell(value: Any) -> str:
+    # 置き換えの前に accuracy_trend.py・rule_accuracy_trend.py・rule_excess_trend.py にあった
+    # _cell の本文の写し（#3310）
+    if isinstance(value, float):
+        return "" if math.isnan(value) else f"{value:.4f}"
+    return str(value)
+
+
+def test_f4_cell_matches_old_cell():
+    values: list[Any] = [
+        None,
+        float("nan"),
+        0.123456,
+        1.5,
+        12345.678,
+        7,
+        0,
+        True,
+        False,
+        "jp",
+        "",
+    ]
+    for value in values:
+        assert f4_cell(value) == _old_f4_cell(value)
+
+
+def test_f4_cell_hand_written():
+    assert f4_cell(None) == "None"
+    assert f4_cell(float("nan")) == ""
+    assert f4_cell(0.123456) == "0.1235"
+    assert f4_cell(7) == "7"
+    assert f4_cell(True) == "True"
+    assert f4_cell("jp") == "jp"

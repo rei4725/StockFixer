@@ -14,7 +14,6 @@ n・hit_rate・baseline_rate・edge・mean_signed_return を1行にした表を�
 import glob
 import json
 import logging
-import math
 import os
 import re
 from typing import Any, Callable
@@ -22,7 +21,7 @@ from typing import Any, Callable
 import pandas as pd
 
 from src.reporting.json_reports import finite_number
-from src.reporting.markdown_table import format_markdown_table
+from src.reporting.markdown_table import f4_cell, format_markdown_table
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -200,12 +199,6 @@ def load_rule_accuracy_trend(accuracy_dir: str, market: str | None = None) -> pd
     return build_rule_accuracy_trend(load_rule_accuracy_reports(accuracy_dir), market)
 
 
-def _cell(value: Any) -> str:
-    if isinstance(value, float):
-        return "" if math.isnan(value) else f"{value:.4f}"
-    return str(value)
-
-
 def format_rule_trend_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。null は空で出す。"""
-    return format_markdown_table(df, _cell)
+    return format_markdown_table(df, f4_cell)

@@ -138,6 +138,28 @@ class TestWeeklyPendingSplitStep(unittest.TestCase):
             self.assertAlmostEqual(jp["weekly_return"], 0.0)
             self.assertIsNotNone(jp["excess_return"])
 
+    def test_remaining_reason_names_pending_split_symbols(self):
+        """記録が届かず欠けが残る週の理由の文に、その市場の記録待ちの分割の銘柄を添える（#3317）"""
+        with tempfile.TemporaryDirectory() as tmp:
+            first = self._compute(_raw_loader, _no_split)
+            write_week_file_unless_worse(tmp, first)
+            sent = []
+
+            def notify(text):
+                sent.append(text)
+                return True
+
+            backfill_previous_weeks(
+                date(2026, 10, 23),
+                lambda day: self._compute(_raw_loader, _no_split, day),
+                tmp,
+                notify=notify,
+            )
+
+        self.assertEqual(len(sent), 1)
+        self.assertIn(f"{first['week']}: jp 超過の騰落率が null（記録待ちの分割: 7203）", sent[0])
+        self.assertNotIn("us 超過", sent[0])
+
 
 if __name__ == "__main__":
     unittest.main()
