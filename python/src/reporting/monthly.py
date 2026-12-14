@@ -31,6 +31,7 @@ from src.reporting.monthly_drift import drift_section_lines
 from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_horizon_exit import horizon_exit_lines
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
+from src.reporting.monthly_ops_alerts import ops_alerts_lines
 from src.reporting.monthly_order_gate import order_gate_lines
 from src.reporting.monthly_paper_roundtrips import (
     OrdersLoader,
@@ -398,6 +399,7 @@ def save_monthly_report_to_file(
             summary.target_month, roundtrip_orders_loader, roundtrip_split_loader
         ),
         *regime_leverage_lines(summary.target_month, regime_leverage_rows_loader),
+        *ops_alerts_lines(str(Path(get_results_dir()) / "ops_alerts"), summary.target_month),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
