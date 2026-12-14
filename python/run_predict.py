@@ -77,6 +77,45 @@ def run_check_accuracy(horizon: int = 1):
         print("精度チェック: 採点対象データなし")
 
 
+def ignored_args_error(
+    mode: str | None,
+    market: str | None,
+    symbol: str | None,
+    individual: bool,
+    check_accuracy: bool,
+) -> str | None:
+    """選んだ道で使わない引数が来たら断る理由を返す。使わない引数が無ければ None（#3280）
+
+    黙って捨てると、1銘柄のつもりの呼び出しが全銘柄の production の予想の回を足す。
+    """
+    if check_accuracy:
+        extra = [
+            name
+            for name, given in (
+                ("--mode", mode is not None),
+                ("--market", market is not None),
+                ("--symbol", symbol is not None),
+                ("--individual", individual),
+            )
+            if given
+        ]
+        if extra:
+            return (
+                f"--check-accuracy は全件を採点し {' と '.join(extra)} を使いません。"
+                "--check-accuracy だけで呼んでください"
+            )
+        return None
+    if mode != "single" and (market is not None or symbol is not None):
+        return (
+            "--market と --symbol は単一銘柄の予想でだけ使います。"
+            "1銘柄を予想するなら --mode single を付けてください"
+            "（付けないと全銘柄の予想を保存します）"
+        )
+    if mode is not None and individual:
+        return f"--individual は全銘柄の予想でだけ使い、--mode {mode} では使いません"
+    return None
+
+
 def main():
     from src.orchestration.port_wiring import wire_ports
 
@@ -102,6 +141,15 @@ def main():
         help="予測精度チェックを実行し Discord に通知する",
     )
     args = parser.parse_args()
+    error = ignored_args_error(
+        mode=args.mode,
+        market=args.market,
+        symbol=args.symbol,
+        individual=args.individual,
+        check_accuracy=args.check_accuracy,
+    )
+    if error is not None:
+        parser.error(error)
 
     if args.check_accuracy:
         run_check_accuracy()
