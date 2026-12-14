@@ -1,6 +1,6 @@
-"""売買シグナル生成ユーティリティ
+"""バックテストの売買シグナル生成
 
-trading BC と backtest BC の両方から参照する SignalGenerator。
+backtest BC（src.backtest.pipeline.runner）から参照する SignalGenerator。
 判断の本体は src.domain.signal_rules。このクラスは optimal_params と設定の値を渡す入れ物。
 """
 

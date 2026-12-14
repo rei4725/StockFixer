@@ -62,6 +62,35 @@ class FetchSymbol:
 
 
 @dataclass
+class OtherSkipSymbol:
+    """そのほかで外した1銘柄と、取れた足の行の数・最後の行の日・品質の検査の名前（#3254）。"""
+
+    market: str
+    symbol: str
+    raw_rows: int = 0
+    last_raw_date: Optional[str] = None
+    checks: list[str] = field(default_factory=list)
+
+
+def _other_skip(item: object, market: str, symbol: str) -> OtherSkipSymbol:
+    """飛ばしの結果の raw_data と quality_result から、そのほかの1件を組む。"""
+    raw = _field(item, "raw_data")
+    rows = len(raw) if raw is not None else 0
+    last_date: Optional[str] = None
+    if rows > 0:
+        try:
+            last_date = raw.index[-1].strftime("%Y-%m-%d")
+        except AttributeError:
+            last_date = str(raw.index[-1])
+    quality = _field(item, "quality_result")
+    issues = getattr(quality, "issues", None) or []
+    checks = [str(getattr(i, "check", "")) for i in issues]
+    return OtherSkipSymbol(
+        market=market, symbol=symbol, raw_rows=rows, last_raw_date=last_date, checks=checks
+    )
+
+
+@dataclass
 class StaleBarSymbol:
     """営業日の足が欠けたまま特徴量を作った1銘柄。"""
 
@@ -81,7 +110,7 @@ class DataFetchRecord:
     price_step_symbols: list[FetchSymbol] = field(default_factory=list)
     stale_bar_symbols: list[StaleBarSymbol] = field(default_factory=list)
     skipped_macro_symbols: list[FetchSymbol] = field(default_factory=list)
-    skipped_other_symbols: list[FetchSymbol] = field(default_factory=list)
+    skipped_other_symbols: list[OtherSkipSymbol] = field(default_factory=list)
 
 
 def _field(item: object, name: str) -> Any:
@@ -116,7 +145,7 @@ def build_fetch_record(
     }
     price_steps: list[FetchSymbol] = []
     macro_skips: list[FetchSymbol] = []
-    other_skips: list[FetchSymbol] = []
+    other_skips: list[OtherSkipSymbol] = []
     for item in batch_result.skipped:
         market, symbol = _key(item)
         c = _counts(market)
@@ -129,7 +158,7 @@ def build_fetch_record(
             macro_skips.append(FetchSymbol(market=market, symbol=symbol))
         else:
             c.skipped_other += 1
-            other_skips.append(FetchSymbol(market=market, symbol=symbol))
+            other_skips.append(_other_skip(item, market, symbol))
 
     failed_symbols: list[FetchErrorSymbol] = []
     for item in batch_result.failed:

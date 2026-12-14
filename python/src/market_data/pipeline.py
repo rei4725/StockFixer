@@ -18,6 +18,7 @@ from config.settings import SENTIMENT_LOOKBACK_DAYS, STALE_BARS_MAX_WEEKDAYS
 from src.domain.business_days import count_business_days_behind
 from src.domain.market_codes import MARKET_CODES
 from src.domain.ports import NotificationPort
+from src.domain.split_steps import warmup_after_steps
 from src.market_data.adapters.wikipedia_pageviews import resolve_article
 from src.market_data.bar_close import drop_nan_ohlc_bars, drop_unclosed_bars
 from src.market_data.base import DataSourceBase
@@ -401,6 +402,7 @@ def _warmup_bars(
     """窓の最初の足より前の足を、週足・月足の暖めの分として返す（#2363）。
 
     取り直した足があれば、DB の分割前の足ではなくその窓より前の分を使う（#3243）。
+    分割の比の段差があれば、段差より前の暖めの足は使わない（#3252）。
     """
     if df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
         return None
@@ -408,9 +410,10 @@ def _warmup_bars(
     warm_start = (first - timedelta(days=_MTF_WARMUP_DAYS)).strftime("%Y-%m-%d")
     warm_end = (first - timedelta(days=1)).strftime("%Y-%m-%d")
     if refetched is not None:
-        return refetched[(refetched.index >= warm_start) & (refetched.index < first)]
+        refetched = refetched[(refetched.index >= warm_start) & (refetched.index < first)]
+        return warmup_after_steps(refetched, df)
     try:
-        return get_raw_ohlcv_from_db(market, symbol, warm_start, warm_end)
+        return warmup_after_steps(get_raw_ohlcv_from_db(market, symbol, warm_start, warm_end), df)
     except Exception as e:
         logger.error(
             f"暖めの足の読み込みに失敗（暖めずに続ける）: {market}/{symbol}: {e}", exc_info=True

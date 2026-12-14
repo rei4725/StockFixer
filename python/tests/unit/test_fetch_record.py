@@ -2,10 +2,12 @@
 
 import json
 import os
+from dataclasses import asdict
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pandas as pd
 import pytest
 
 from src.domain.types import (
@@ -110,7 +112,73 @@ def test_skipped_macro_and_other_symbols_are_named(tmp_path):
         {"market": "jp", "symbol": "4063"},
         {"market": "us", "symbol": "NVDA"},
     ]
-    assert data["skipped_other_symbols"] == [{"market": "us", "symbol": "TSLA"}]
+    assert data["skipped_other_symbols"] == [
+        {"market": "us", "symbol": "TSLA", "raw_rows": 0, "last_raw_date": None, "checks": []}
+    ]
+
+
+def _other_skip_record(raw_data=None, quality=None) -> dict:
+    batch = BatchResult(
+        skipped=[
+            {
+                "market": "us",
+                "symbol": "KVUE",
+                "status": "skip",
+                "raw_data": raw_data,
+                "quality_result": quality,
+            }
+        ]
+    )
+    record = build_fetch_record(1, batch, {"us": 1})
+    return asdict(record)
+
+
+def test_other_skip_without_bars_records_zero_rows():
+    """足が1行も取れなかった飛ばしは、行の数 0・最後の日 None・検査の名前は空で残ること（#3254）"""
+    data = _other_skip_record(raw_data=None)
+
+    assert data["skipped_other_symbols"] == [
+        {"market": "us", "symbol": "KVUE", "raw_rows": 0, "last_raw_date": None, "checks": []}
+    ]
+    assert data["markets"][0]["skipped_other"] == 1
+
+
+def test_other_skip_with_few_bars_records_rows_and_last_date():
+    """足が数行取れた飛ばしは、行の数と最後の行の日が残ること（#3254）"""
+    raw = pd.DataFrame(
+        {"Close": [10.0, 11.0, 12.0]},
+        index=pd.to_datetime(["2026-12-09", "2026-12-10", "2026-12-11"]),
+    )
+    data = _other_skip_record(raw_data=raw)
+
+    assert data["skipped_other_symbols"] == [
+        {
+            "market": "us",
+            "symbol": "KVUE",
+            "raw_rows": 3,
+            "last_raw_date": "2026-12-11",
+            "checks": [],
+        }
+    ]
+
+
+def test_other_skip_records_quality_check_names():
+    """品質の検査の名前を持つ飛ばしは、その名前の list が残ること（#3254）"""
+    quality = SimpleNamespace(
+        issues=[SimpleNamespace(check="ohlc_consistency"), SimpleNamespace(check="volume_zero")]
+    )
+    data = _other_skip_record(raw_data=pd.DataFrame(), quality=quality)
+
+    assert data["skipped_other_symbols"] == [
+        {
+            "market": "us",
+            "symbol": "KVUE",
+            "raw_rows": 0,
+            "last_raw_date": None,
+            "checks": ["ohlc_consistency", "volume_zero"],
+        }
+    ]
+    assert data["price_step_symbols"] == []
 
 
 def test_market_total_from_results_without_market_totals():
