@@ -27,6 +27,24 @@ def run_single(market: str, symbol: str, horizon: int = 1):
         logger.error(f"{market}/{symbol} のモデル作成に失敗: {result.get('error', '不明')}")
 
 
+def batch_ignored_args_error(batch: bool, market: str | None, symbol: str | None) -> str | None:
+    """--batch で使わない引数が来たら断る理由を返す。使わない引数が無ければ None（#3295）
+
+    黙って捨てると、1銘柄のつもりの呼び出しが全銘柄の銘柄別モデルの学習し直しになる。
+    """
+    if not batch:
+        return None
+    extra = [
+        name for name, value in (("--market", market), ("--symbol", symbol)) if value is not None
+    ]
+    if not extra:
+        return None
+    return (
+        f"--batch はウォッチリストの全銘柄のモデルを作り {' と '.join(extra)} を使いません。"
+        "1銘柄のモデルを作るなら --batch を外して --market と --symbol で呼んでください"
+    )
+
+
 def main():
     from src.orchestration.port_wiring import wire_ports
 
@@ -46,6 +64,9 @@ def main():
         help="予測ホライズン（営業日）。複数指定可（例: --horizons 1 3 5 10）",
     )
     args = parser.parse_args()
+    error = batch_ignored_args_error(batch=args.batch, market=args.market, symbol=args.symbol)
+    if error is not None:
+        parser.error(error)
 
     if args.batch:
         tasks = load_target_symbols()
