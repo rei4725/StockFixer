@@ -1,6 +1,6 @@
 """
 バックテスト最適化で生成された optimal_params.json を読み込むユーティリティ。
-SignalGenerator / RiskManager から参照する。
+backtest の SignalGenerator・optimizer と、trading の RiskManager・execution から参照する。
 
 週の最適化の結果は results/optimal_params.json に書く（本番でホストにマウントされ、
 デプロイの起き直しで消えない）。まだ無いときは config/ の初めの値を読む（#1081）。

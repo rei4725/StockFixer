@@ -31,6 +31,9 @@ SUMMARY_KEYS = (
     # 飛ばしのうち売りだけで残した数と、選ばれたルールごとの銘柄の数（#2722）
     "skipped_kept_sell_only",
     "best_rule_counts",
+    # 有効ルールなしで行を消した銘柄と売りだけで残した銘柄の名前（#3253）
+    "skipped_deleted_symbols",
+    "skipped_kept_sell_only_symbols",
 )
 
 

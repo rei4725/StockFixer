@@ -39,6 +39,34 @@ def find_price_steps(df: Optional[pd.DataFrame]) -> List[Tuple[str, float]]:
     return [(day.strftime("%Y-%m-%d"), float(r)) for day, r in zip(days, steps)]
 
 
+def warmup_after_steps(
+    warmup: Optional[pd.DataFrame], df: Optional[pd.DataFrame]
+) -> Optional[pd.DataFrame]:
+    """
+    週足・月足の暖めの足のうち、最後の分割の比の段差より後の足だけを返す（#3252）。
+
+    窓 df より前の暖めの足の中と、暖めの最後の足と窓の最初の足の間を、find_price_steps と
+    同じ線で見る。段差の日の足は段差の後の値段なので残す。窓の最初の足が段差なら空を返す。
+    段差が無ければ（判定できないときも）warmup をそのまま返す。
+    """
+    if warmup is None or warmup.empty or df is None or df.empty:
+        return warmup
+    if "Close" not in warmup.columns or "Close" not in df.columns:
+        return warmup
+    warm_days = day_index(warmup.index)
+    first_day = day_index(df.index).min()
+    prior = warm_days < first_day
+    first_close = df["Close"].to_numpy()[day_index(df.index) == first_day][:1]
+    closes = pd.Series(
+        np.concatenate([warmup["Close"].to_numpy()[prior], first_close]),
+        index=warm_days[prior].append(pd.DatetimeIndex([first_day])),
+    ).sort_index()
+    steps = find_price_steps(closes.to_frame("Close"))
+    if not steps:
+        return warmup
+    return warmup[warm_days >= pd.Timestamp(steps[-1][0])]
+
+
 def is_pending_split(step_day: np.datetime64, ratio: float, latest_day: np.datetime64) -> bool:
     """
     記録がまだ無い分割・併合とみなす段差か（#2031）。
