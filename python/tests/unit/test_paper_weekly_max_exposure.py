@@ -23,10 +23,13 @@ _ORDERS = pd.DataFrame(
 
 
 def _price_loader(market, symbol):
-    """火曜（2026-10-13）だけ 300 円、ほかの日は 100 円。"""
+    """火曜（2026-10-13）だけ 160 円、ほかの日は 100 円。
+
+    前日比は分割の比の段差の線（0.55〜1.8）の内にし、記録待ちの分割の欠け（#3302）に当てない。
+    """
     idx = pd.bdate_range("2026-09-28", "2026-10-16")
     prices = pd.Series(100.0, index=idx)
-    prices[pd.Timestamp("2026-10-13")] = 300.0
+    prices[pd.Timestamp("2026-10-13")] = 160.0
     return prices
 
 
@@ -38,9 +41,9 @@ def test_max_exposure_is_daily_max_and_exposure_stays_mean():
     result = compute_weekly_results(_ORDERS, _price_loader, _INITIAL, date(2026, 10, 17), _fetcher)
     jp = result["markets"]["jp"]
     # 数える日は前週金曜 10-09 と月〜木 10-12〜10-15 の5日。
-    # 100 円の日は 500,000 ÷ 1,000,000 = 0.5、300 円の 10-13 は 1,500,000 ÷ 2,000,000 = 0.75
-    assert jp["exposure"] == pytest.approx((0.5 * 4 + 0.75) / 5)
-    assert jp["max_exposure"] == pytest.approx(0.75)
+    # 100 円の日は 500,000 ÷ 1,000,000 = 0.5、160 円の 10-13 は 800,000 ÷ 1,300,000
+    assert jp["exposure"] == pytest.approx((0.5 * 4 + 8 / 13) / 5)
+    assert jp["max_exposure"] == pytest.approx(8 / 13)
     # 保有の無い市場は平均も最大も 0
     us = result["markets"]["us"]
     assert us["exposure"] == 0.0
