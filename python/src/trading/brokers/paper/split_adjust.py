@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from src.domain.ports import MarketDataPort
+from src.domain.split_steps import SPLIT_RECORD_NEAR_WEEKDAYS, pending_split_steps
 from src.trading.brokers.base import OrderSide
 from src.utils.db._connection import _db_connection
 from src.utils.logger import get_logger
@@ -22,6 +23,9 @@ _SPLIT_SUSPECT_RATIO = 1.8
 # 比を分割の比（0.5 刻み）に丸めたときに許す、丸めとの相対の差（採点の側と同じ）
 _SPLIT_RATIO_TOLERANCE = 0.1
 _JST = "Asia/Tokyo"
+# 記録待ちの分割の段差を見る足の期間（#3316）。SPLIT_RECORD_NEAR_WEEKDAYS 営業日と
+# その前の1本を、週末と休場日を込めて覆う暦の日数
+_PENDING_SPLIT_PERIOD = f"{SPLIT_RECORD_NEAR_WEEKDAYS * 2 + 4}d"
 
 
 def _now_utc() -> datetime:
@@ -185,6 +189,39 @@ def fetch_splits(market_data: MarketDataPort, sym: str) -> Any:
         return None
 
 
+def pending_split_after(
+    market_data: MarketDataPort, sym: str, since: Any, splits: Any = None
+) -> list[tuple[str, float]]:
+    """since の日より後の、分割の記録にまだ載っていない記録待ちの分割の段差（#3316）
+
+    yfinance は分割の記録を数日遅れて入れるので、記録が取れて新しい分割が載っていない間も、
+    直近の足は分割の後の値段で来る。直近の足を domain/split_steps の pending_split_steps で見て、
+    段差の日が分割の記録に無いものを (日付, 比) で返す。段差が無い・足を読めないときは空。
+    splits を渡さなければ、段差があるときだけ分割の記録を取る。記録が取れなければ段差を全部返す。
+    """
+    try:
+        bars = market_data.get_ohlcv(f"{sym}.T", _PENDING_SPLIT_PERIOD)
+    except Exception:
+        logger.warning("[paper] %s: 分割の段差を見る足の取得失敗", sym, exc_info=True)
+        return []
+    if not isinstance(bars, pd.DataFrame) or bars.empty:
+        return []
+    since_date = _to_jst_date(since)
+    steps = [
+        (day, ratio)
+        for day, ratio in pending_split_steps(bars, pd.Timestamp(bars.index.max()))
+        if date.fromisoformat(day) > since_date
+    ]
+    if not steps:
+        return []
+    if splits is None:
+        splits = fetch_splits(market_data, sym)
+    if not isinstance(splits, pd.Series):
+        return steps
+    recorded = {_to_jst_date(ex_date) for ex_date, ratio in splits.items() if float(ratio) > 0}
+    return [(day, ratio) for day, ratio in steps if date.fromisoformat(day) not in recorded]
+
+
 def adjust_order_for_splits(
     market_data: MarketDataPort, sym: str, order: tuple[Any, ...], open_price: float
 ) -> tuple[int, float, float | None] | None:
@@ -194,6 +231,7 @@ def adjust_order_for_splits(
     保有は get_positions と同じ直しにかけ、注文は出した後に権利落ちした分割の比で
     株数・指値・signal_price を直す。分割の記録が取れず、値段が分割の比ほど違うときは約定させない。
     SHORT・SHORT_COVER は空売りの保有を同じ直しにかける（#1086）。
+    記録が取れて新しい分割が無くても、注文か保有の後に記録待ちの分割の段差があれば約定させない（#3316）。
     """
     side, qty, limit_price, signal_price, created_at = order
     short = side in (int(OrderSide.SHORT), int(OrderSide.SHORT_COVER))
@@ -206,12 +244,16 @@ def adjust_order_for_splits(
     with _db_connection() as con:
         pos = con.execute(sql, [sym]).fetchone()
     pos_avg = None
+    since = created_at
     if pos:
         pos_qty, raw_avg, pos_updated_at = pos
         _, pos_avg, _ = _adjust_holding(
             market_data, sym, pos_qty, raw_avg, pos_updated_at, short=short
         )
-    factor = split_factor_since(fetch_splits(market_data, sym), created_at)
+        if _to_jst_date(pos_updated_at) < _to_jst_date(created_at):
+            since = pos_updated_at
+    splits = fetch_splits(market_data, sym)
+    factor = split_factor_since(splits, created_at)
     if factor is None:
         refs = [signal_price, limit_price, pos_avg]
         if any(ref and looks_like_split_gap(float(ref), open_price) for ref in refs):
@@ -222,6 +264,13 @@ def adjust_order_for_splits(
             return None
         return qty, limit_price, signal_price
     if factor == 1.0:
+        steps = pending_split_after(market_data, sym, since, splits)
+        if steps:
+            logger.warning(
+                f"[paper] {sym}: 分割の記録に無い記録待ちの分割の段差（日付と比={steps}）が"
+                "注文か保有の後にあるため約定スキップ（pending 据え置き）"
+            )
+            return None
         return qty, limit_price, signal_price
     new_qty = int(round(qty * factor))
     new_signal = None if signal_price is None else float(signal_price) / factor

@@ -16,6 +16,24 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 
+def _unless_pending_split(
+    market_data: MarketDataPort, sym: str, updated_at: Any, current_price: float
+) -> float:
+    """保有の後に記録待ちの分割の段差があれば NaN（評価できない保有）、無ければ現在値（#3316）
+
+    分割の記録が取れて新しい分割がまだ載っていない間は、分割の後の現在値と分割の前の単価で
+    分割の比ほどの偽の損益が出て、SL/TP が誤って出る。
+    """
+    steps = sa.pending_split_after(market_data, sym, updated_at)
+    if not steps:
+        return current_price
+    logger.warning(
+        f"[paper] {sym}: 分割の記録に無い記録待ちの分割の段差（日付と比={steps}）が"
+        "保有の後にあるため評価しない"
+    )
+    return math.nan
+
+
 def long_position_row(
     market_data: MarketDataPort, latest_close: Callable[[str], float], row: tuple[Any, ...]
 ) -> dict[str, Any]:
@@ -29,6 +47,8 @@ def long_position_row(
         if not split_known and sa.looks_like_split_gap(avg, current_price):
             logger.warning(f"[paper] {sym}: 分割の記録が取れず、買値と現在値の比が分割の比ほど違う")
             current_price = math.nan
+        if split_known and not math.isnan(current_price):
+            current_price = _unless_pending_split(market_data, sym, updated_at, current_price)
         unrealized_pnl = (current_price - avg) * qty
     except Exception:
         # qty と avg は、分割の直しが通っていれば直した値（DB に書き戻した値）のまま
@@ -70,6 +90,8 @@ def short_position_row(
                 f"[paper] {sym}: 分割の記録が取れず、売り建ての単価と現在値の比が分割の比ほど違う"
             )
             current_price = math.nan
+        if filled_qty > 0 and split_known and not math.isnan(current_price):
+            current_price = _unless_pending_split(market_data, sym, updated_at, current_price)
         # 空売りの未実現損益: 売り単価 - 現在価格が正なら利益。約定待ちの分は評価しない
         unrealized_pnl = (avg_short - current_price) * filled_qty if filled_qty > 0 else 0.0
     except Exception:

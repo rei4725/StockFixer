@@ -9,14 +9,20 @@
     # 全銘柄を評価（約 30〜60 分かかる）
     py run_rule_evaluate.py --market jp
 
-    # 特定銘柄のみ評価（テスト用）
-    py run_rule_evaluate.py --market jp --symbols 6920 9984 7203
+    # ウォッチリストの中の一部の銘柄だけを評価し直す（本番の rule_best_by_symbol に書く）
+    py run_rule_evaluate.py --market jp --symbols 6920 9984
 
     # 評価済み結果を表示するだけ
     py run_rule_evaluate.py --market jp --show-only
 
-    # バックテスト期間を変更（省略時は週次ジョブと同じ実行日までの直近 RULE_EVAL_YEARS 年）
+    # 期間を変えて評価し本番の rule_best_by_symbol に書く
+    # 省略時は週次ジョブと同じ実行日までの直近 RULE_EVAL_YEARS 年
     py run_rule_evaluate.py --market jp --start 2021-01-01 --end 2025-01-01
+
+評価の結果は本番の rule_best_by_symbol に書かれ、16:30 のルールの発注がその行を使う。
+そのため、ウォッチリストの外の銘柄の --symbols、週次ジョブの既定と違う
+--initial-cash・--fee-rate・--slippage・--stop-loss、--no-stop-loss は評価の前に
+終了コード 2 で断る（#3324）。表に書かない試しの評価は run_rule_backtest.py を使う。
 
 評価の失敗（summary の errors）が1件以上なら、知らせを送った後に終了コード 1 で終える。
 """
@@ -27,14 +33,54 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from src.backtest.rule_selector import _load_symbols as load_rule_watchlist  # noqa: E402
 from src.backtest.rule_selector import evaluate_all_symbols  # noqa: E402
 from src.backtest.rule_selector import print_rule_summary  # noqa: E402
 from src.utils.logger import get_logger  # noqa: E402
 
 logger = get_logger(__name__)
 
+# 週次ジョブが evaluate_all_symbols を呼ぶときの既定（rule_selector.py の引数の既定と同じ）
+_WEEKLY_INITIAL_CASH = 1_000_000.0
+_WEEKLY_FEE_RATE = 0.001
+_WEEKLY_SLIPPAGE = 0.001
+_WEEKLY_STOP_LOSS = 0.07
 
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+
+def rule_evaluate_write_error(args: argparse.Namespace, watchlist: list[str]) -> str | None:
+    """本番の rule_best_by_symbol に書いてはいけない引数なら断る理由を返す。無ければ None（#3324）
+
+    書いた行は 16:30 のルールの発注に使われ、週次ジョブの行と見分けがつかない。
+    watchlist は args.market のウォッチリスト（--symbols が無いときは見ない）。
+    """
+    if args.show_only:
+        return None
+    reasons: list[str] = []
+    if args.symbols:
+        outside = [s for s in args.symbols if s not in set(watchlist)]
+        if outside:
+            reasons.append(
+                f"--symbols の {' '.join(outside)} は {args.market} のウォッチリストにありません"
+            )
+    for name, value, weekly in (
+        ("--initial-cash", args.initial_cash, _WEEKLY_INITIAL_CASH),
+        ("--fee-rate", args.fee_rate, _WEEKLY_FEE_RATE),
+        ("--slippage", args.slippage, _WEEKLY_SLIPPAGE),
+        ("--stop-loss", args.stop_loss, _WEEKLY_STOP_LOSS),
+    ):
+        if value != weekly:
+            reasons.append(f"{name} {value} は週次ジョブの既定 {weekly} と違います")
+    if args.no_stop_loss:
+        reasons.append("--no-stop-loss は週次ジョブと違い損切りを外します")
+    if not reasons:
+        return None
+    return (
+        "この評価は本番の rule_best_by_symbol に書き、16:30 のルールの発注に使われます。"
+        f"{'。'.join(reasons)}。表に書かない試しの評価は run_rule_backtest.py を使ってください"
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         description="銘柄×ルール週次評価ジョブ",
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -44,10 +90,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--symbols", nargs="+", help="評価対象銘柄（省略で全ウォッチリスト）")
     p.add_argument("--start", default=None, help="バックテスト開始日（省略で週次ジョブと同じ）")
     p.add_argument("--end", default=None, help="バックテスト終了日（省略で週次ジョブと同じ）")
-    p.add_argument("--initial-cash", type=float, default=1_000_000)
-    p.add_argument("--fee-rate", type=float, default=0.001)
-    p.add_argument("--slippage", type=float, default=0.001)
-    p.add_argument("--stop-loss", type=float, default=0.07)
+    p.add_argument("--initial-cash", type=float, default=_WEEKLY_INITIAL_CASH)
+    p.add_argument("--fee-rate", type=float, default=_WEEKLY_FEE_RATE)
+    p.add_argument("--slippage", type=float, default=_WEEKLY_SLIPPAGE)
+    p.add_argument("--stop-loss", type=float, default=_WEEKLY_STOP_LOSS)
     p.add_argument("--no-stop-loss", action="store_true")
     p.add_argument(
         "--show-only",
@@ -59,7 +105,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Discord 通知を送らない",
     )
-    return p.parse_args(argv)
+    return p
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    return build_parser().parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -69,11 +119,17 @@ def main(argv: list[str] | None = None) -> int:
     from src.utils.japan_time import now_jst
 
     wire_ports()
-    args = parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
 
     if args.show_only:
         print_rule_summary(args.market)
         return 0
+
+    watchlist = load_rule_watchlist(args.market) if args.symbols else []
+    refusal = rule_evaluate_write_error(args, watchlist)
+    if refusal is not None:
+        parser.error(refusal)
 
     stop_loss = None if args.no_stop_loss else args.stop_loss
     # 週次ジョブと同じ rule_best に書くため、省いたときは同じ期間で評価する
