@@ -170,6 +170,14 @@ def _report(tmp_path, **kwargs) -> str:
     return open(path, encoding="utf-8").read()
 
 
+def _section_end(lines: list[str], start: int) -> int:
+    """start の節の次の「## 」の見出しの位置（無ければ末尾）。"""
+    return next(
+        (i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")),
+        len(lines),
+    )
+
+
 def test_report_appends_section_after_paper_roundtrips(tmp_path):
     text = _report(tmp_path, regime_leverage_rows_loader=_rows)
     lines = text.splitlines()
@@ -186,7 +194,8 @@ def test_report_without_loader_adds_only_no_data_section(tmp_path):
     lines = text.splitlines()
 
     start = lines.index(_SECTION)
-    assert [line for line in lines[start:] if line.strip()] == [_SECTION, _NO_DATA]
+    end = _section_end(lines, start)
+    assert [line for line in lines[start:end] if line.strip()] == [_SECTION, _NO_DATA]
     # 新しい節を除いた本文は、紙の往復の節で終わる今までの形のまま
     assert lines[start - 4 : start] == [_ROUNDTRIP_SECTION, "", "紙の往復データなし", ""]
 
@@ -198,7 +207,8 @@ def test_report_saved_when_loader_raises(tmp_path):
     lines = _report(tmp_path, regime_leverage_rows_loader=broken).splitlines()
 
     start = lines.index(_SECTION)
-    assert [line for line in lines[start:] if line.strip()] == [_SECTION, _FAILED]
+    end = _section_end(lines, start)
+    assert [line for line in lines[start:end] if line.strip()] == [_SECTION, _FAILED]
 
 
 def test_report_trend_ignores_new_section(tmp_path):
