@@ -75,11 +75,19 @@ def _read_week_file(path: str) -> Optional[dict[str, Any]]:
 
 
 def _week_defects(result: dict[str, Any]) -> dict[tuple[str, str], str]:
-    """週の結果の欠け（(市場, 種類) -> 理由の文）を返す。"""
+    """週の結果の欠け（(市場, 種類) -> 理由の文）を返す。
+
+    超過の騰落率が null の市場に記録待ちの分割の銘柄（pending_split_step）があれば、
+    理由の文に添える（#3317）。欠けの種類（鍵）は変えない。
+    """
     defects: dict[tuple[str, str], str] = {}
     for market, values in sorted(result["markets"].items()):
         if values.get("excess_return") is None:
-            defects[(market, "excess")] = f"{market} 超過の騰落率が null"
+            reason = f"{market} 超過の騰落率が null"
+            pending = values.get("pending_split_step") or []
+            if pending:
+                reason += f"（記録待ちの分割: {', '.join(pending)}）"
+            defects[(market, "excess")] = reason
         if values.get("partial_week"):
             symbols = ", ".join(values.get("missing_week_end_close") or [])
             defects[(market, "partial")] = f"{market} 部分の週（{symbols}）"
