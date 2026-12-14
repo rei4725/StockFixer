@@ -13,10 +13,12 @@ import math
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from config.settings import STALE_BARS_MAX_WEEKDAYS
 from src.domain.jp_market_holidays import is_jp_business_day
+from src.domain.split_steps import find_price_steps, is_pending_split
 from src.domain.types import TrendCandidate
 from src.domain.us_market_holidays import is_us_business_day
 from src.utils.db.market_data import load_all_raw_ohlcv_symbols, load_raw_ohlcv
@@ -97,6 +99,29 @@ def _report_stale_symbols(
         raise ScreeningDataError(
             f"全 {len(stale)} 銘柄の足が基準の日 {base_day} より古い ({market})"
         )
+
+
+def _has_split_step(df: pd.DataFrame, bars: int = 252) -> bool:
+    """終値が有効な足の最後の bars 本に、比が分割・併合の比に近い段差があれば True（#3266）。
+
+    判定は domain/split_steps の is_pending_split に段差の日自身を最新の足として渡し、
+    日の近さの条件を外して比の近さだけで見る。比が近くない本当の値動きは段差としない。
+    """
+    for day, ratio in find_price_steps(_drop_invalid_closes(df).tail(bars)):
+        step_day = np.datetime64(day, "D")
+        if is_pending_split(step_day, ratio, step_day):
+            return True
+    return False
+
+
+def _report_split_step_symbols(stepped: list[str], fresh: int, market: str) -> None:
+    """判定の窓に分割の比の段差があって外した銘柄の数をログに出す。"""
+    if not stepped:
+        return
+    logger.warning(
+        f"分割の比の段差がある銘柄を外した: {len(stepped)}/{fresh} 銘柄 ({market}) "
+        f"（最後の252本に段差。先頭 {stepped[:10]}）"
+    )
 
 
 def _compute_metrics(df: pd.DataFrame) -> Optional[dict]:
@@ -198,6 +223,7 @@ def screen_trend_candidates(
     base_day = pd.Timestamp(as_of).date() if as_of is not None else _today()
     rows: list[dict] = []
     stale: list[str] = []
+    stepped: list[str] = []
     fresh = 0
     loaded = 0
     for m, symbol in symbols:
@@ -213,6 +239,9 @@ def screen_trend_candidates(
             continue
         fresh += 1
         if len(df) < min_data_days:
+            continue
+        if _has_split_step(df):
+            stepped.append(symbol)
             continue
 
         metrics = _compute_metrics(df)
@@ -239,6 +268,7 @@ def screen_trend_candidates(
         raise ScreeningDataError(f"全 {len(symbols)} 銘柄の値段を読めず ({market})")
 
     _report_stale_symbols(stale, fresh, base_day, market, as_of)
+    _report_split_step_symbols(stepped, fresh, market)
 
     if not rows:
         logger.warning("スクリーニング結果が空です（ゲート通過銘柄なし）")
