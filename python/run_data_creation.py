@@ -54,6 +54,37 @@ def run_single(market: str, symbol: str, start_date=None, end_date=None, fetch_o
     return True
 
 
+def batch_ignored_args_error(
+    batch: bool,
+    market: str | None,
+    symbol: str | None,
+    start_date: str | None,
+    end_date: str | None,
+) -> str | None:
+    """--batch で使わない引数が来たら断る理由を返す。使わない引数が無ければ None（#3295）
+
+    黙って捨てると、1銘柄・指定の期間のつもりの呼び出しが全銘柄の取得と DB の書き込みになる。
+    """
+    if not batch:
+        return None
+    extra = [
+        name
+        for name, value in (
+            ("--market", market),
+            ("--symbol", symbol),
+            ("--start_date", start_date),
+            ("--end_date", end_date),
+        )
+        if value is not None
+    ]
+    if not extra:
+        return None
+    return (
+        f"--batch はウォッチリストの全銘柄を既定の期間で取得し {' と '.join(extra)} を使いません。"
+        "1銘柄や期間を指定するなら --batch を外して --market と --symbol で呼んでください"
+    )
+
+
 def main():
     from src.orchestration.port_wiring import wire_ports
 
@@ -71,6 +102,15 @@ def main():
         "--no-cache", action="store_true", help="キャッシュを無効化して強制再取得する"
     )
     args = parser.parse_args()
+    error = batch_ignored_args_error(
+        batch=args.batch,
+        market=args.market,
+        symbol=args.symbol,
+        start_date=args.start_date,
+        end_date=args.end_date,
+    )
+    if error is not None:
+        parser.error(error)
 
     if args.no_cache:
         yf_client.set_no_cache(True)
