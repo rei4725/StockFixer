@@ -15,7 +15,6 @@ import pandas as pd
 
 from config.data import MAX_DATA_WORKERS
 from config.settings import SENTIMENT_LOOKBACK_DAYS, STALE_BARS_MAX_WEEKDAYS
-from src.domain.business_days import count_business_days_behind
 from src.domain.market_codes import MARKET_CODES
 from src.domain.ports import NotificationPort
 from src.domain.split_steps import warmup_after_steps
@@ -27,6 +26,11 @@ from src.market_data.batch_db_write import log_pipeline_summary as _log_pipeline
 from src.market_data.batch_db_write import write_batch_to_db
 from src.market_data.batch_fetch import collect_fetch_results
 from src.market_data.feature_save import _notify_quality_issues, save_features_to_db
+from src.market_data.fetch_outcome import (
+    _count_weekdays_behind,
+    _price_step_result,
+    _raw_only_result,
+)
 from src.market_data.history_backfill import backfill_old_bars
 from src.market_data.loader import (
     fetch_cross_asset_features,
@@ -41,7 +45,7 @@ from src.market_data.macro_features import (
     fetch_additional_macro_features,
 )
 from src.market_data.macro_join import join_macro_frame, macro_columns_unusable
-from src.market_data.quality_check import QualityCheckResult, price_step_issue, run_quality_checks
+from src.market_data.quality_check import run_quality_checks
 from src.market_data.saver import save_raw_ohlcv
 from src.market_data.sentiment_features import add_sentiment_features, fetch_news_sentiment_with_llm
 from src.market_data.split_refetch import (
@@ -421,13 +425,6 @@ def _warmup_bars(
         return None
 
 
-def _raw_only_result(market: str, symbol: str, raw_data_to_save) -> Optional[tuple]:
-    """特徴量を作れなかった銘柄の結果を返す。保存を任された足が無ければ None。"""
-    if raw_data_to_save is None or raw_data_to_save.empty:
-        return None
-    return (market, symbol, None, raw_data_to_save, None)
-
-
 def _save_or_defer_raw(market: str, symbol: str, bars: pd.DataFrame, defer_raw_save: bool):
     """defer_raw_save なら足を呼び出し元に返し、そうでなければ今保存して None を返す。"""
     if defer_raw_save:
@@ -437,24 +434,6 @@ def _save_or_defer_raw(market: str, symbol: str, bars: pd.DataFrame, defer_raw_s
     except Exception as e:
         logger.error(f"Raw OHLCV保存エラー（処理継続）: {e}", exc_info=True)
     return None
-
-
-def _price_step_result(market: str, symbol: str, steps: list, raw_data_to_save) -> tuple:
-    """段差の足が残る銘柄を、特徴量なし・品質の WARNING つきの結果にする（#1386）。"""
-    issue = price_step_issue(steps)
-    logger.warning(f"[品質チェック] {market}/{symbol}: {issue.detail}")
-    quality = QualityCheckResult(market=market, symbol=symbol, passed=True, issues=[issue])
-    return (market, symbol, None, raw_data_to_save, quality)
-
-
-def _count_weekdays_behind(db_latest_date: pd.Timestamp, end_date: str, market: str = "us") -> int:
-    """
-    DB の最新の足の翌日から end_date（YYYY-MM-DD）までの、足りない営業日の数を返す。
-
-    end_date までに数えるのは、あるべき最新の営業日までに数えるのと同じ数になる。
-    jp は東証の休場日も除き（#1105）、ほかの市場は土日だけを除く（祝日は数え分けない）。
-    """
-    return count_business_days_behind(db_latest_date.date(), pd.Timestamp(end_date).date(), market)
 
 
 def save_stock_data_with_features(
