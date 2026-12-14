@@ -5,7 +5,7 @@ urllib3>=2.8.0
 tabulate==0.10.0
 python-dotenv==1.2.4
 yfinance==1.8.0
-scikit-learn==1.9.1
+scikit-learn==1.10.0
 scipy>=1.18.1
 lightgbm==4.7.0
 xgboost==3.4.1
@@ -21,14 +21,14 @@ lxml>=6.2.1
 discord.py==2.7.1
 ta==0.11.0
 duckdb==2.0.1
-psycopg[binary,pool]>=3.3.9
+psycopg[binary,pool]>=3.3.10
 apscheduler==3.11.3
 plotly>=7.2.0
-filelock>=4.3.1
+filelock>=4.5.0
 optuna>=5.1.0
 pydantic-settings>=2.16.4
 prometheus-client>=0.26.0
-anthropic>=2.17.0
+anthropic>=2.20.0
 opentelemetry-api>=1.45.3,<1.46  # anthropic 経由の推移的依存。1.46.0 で _logs.get_logger の引数が変わり fastapi 0.165.0 の計装と合わない（Issue #2608）。requirements-service.txt と同じ上限
 xlrd>=2.0.2             # JPX の東証上場銘柄一覧（.xls）を pandas で読む（run_symbol_master.py）
 openpyxl>=3.1.5         # 同じ一覧の .xlsx 版（2026-10 に JPX が .xlsx に切り替えた）
