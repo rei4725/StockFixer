@@ -16,6 +16,7 @@ import pandas as pd
 from src.backtest.execution import default_slippage_for
 from src.backtest.pipeline import run_backtest_walk_forward
 from src.backtest.walk_forward_progress import (
+    PartialState,
     append_partial_row,
     done_keys,
     load_partial_state,
@@ -123,6 +124,24 @@ def _build_comparison(current_df: pd.DataFrame, prev_df: Optional[pd.DataFrame])
     col = merged.get("total_return_prev")
     merged["has_previous"] = col.notna() if col is not None else False
     return merged
+
+
+# 週のジョブ（orchestration/jobs/weekly.py）が渡す条件の写し。これと違う条件の回は試しの回（#3331）
+WEEKLY_JOB_PARAMS: dict[str, Any] = {
+    "model_type": "XGBoostModel",
+    "source": "file",
+    "n_splits": 5,
+    "threshold": 0.0,
+    "initial_cash": 1_000_000,
+    "fee_rate": 0.001,
+    "slippage": None,
+    "ensemble": False,
+}
+
+
+def _is_weekly_job_params(run_params: dict[str, Any]) -> bool:
+    """条件が週のジョブと同じか（#3331）。"""
+    return run_params == WEEKLY_JOB_PARAMS
 
 
 def _is_trial_run(
@@ -283,17 +302,23 @@ def _to_markdown_summary(
     return "\n".join(lines)
 
 
-def _record_row(rows: list[dict[str, Any]], progress_path: Path, row: dict[str, Any]) -> None:
-    """結果の行を溜め、途中のファイルにも書き足す（#1931）。"""
+def _record_row(
+    rows: list[dict[str, Any]], progress_path: Optional[Path], row: dict[str, Any]
+) -> None:
+    """結果の行を溜め、途中のファイルにも書き足す（#1931）。条件の違う回は書かない（#3331）。"""
     rows.append(row)
+    if progress_path is None:
+        return
     try:
         append_partial_row(progress_path, row)
     except Exception as exc:
         logger.error(f"[WF] 途中のファイルへの書き足し失敗: {progress_path}: {exc}", exc_info=True)
 
 
-def _mark(writer: Callable[[Path, Any], None], progress_path: Path, value: Any) -> None:
+def _mark(writer: Callable[[Path, Any], None], progress_path: Optional[Path], value: Any) -> None:
     """途中のファイルに印を書き足す。落ちてもレポートは書き終える（#2950）。"""
+    if progress_path is None:
+        return
     try:
         writer(progress_path, value)
     except Exception as exc:
@@ -343,17 +368,26 @@ def run_walk_forward_comparison_report(
         "slippage": slippage,
         "ensemble": ensemble,
     }
-    week_key = week_key_at()
-    remove_other_weeks(report_dir, week_key)
-    progress_path = partial_path(report_dir, week_key)
     target_keys = {(str(t.market), str(t.symbol)) for t in targets}
     # 印は対象の銘柄の組が同じ回のときだけ使う。試しの回の印で週の分を縮めない（#3152）
     target_set = targets_key(target_keys)
-    state = load_partial_state(progress_path, run_params, target_set)
+    # 条件が週のジョブと違う回は、途中のファイルを読まず書き直さず、本番の週の分を消さない（#3331）
+    weekly_params = _is_weekly_job_params(run_params)
+    progress_path: Optional[Path] = None
+    state = PartialState()
+    if weekly_params:
+        week_key = week_key_at()
+        remove_other_weeks(report_dir, week_key)
+        progress_path = partial_path(report_dir, week_key)
+        state = load_partial_state(progress_path, run_params, target_set)
+    else:
+        logger.info(
+            f"[WF] 条件が週のジョブと違うので試しの回として途中のファイルを使わない: {run_params}"
+        )
     # 同じ週・同じ条件で全部済んでいれば、回し直さず前に書いたファイルの道を返す（#2950）
     if state.done is not None and Path(str(state.done.get("summary_path"))).exists():
         logger.info(
-            f"[WF] この週は済んでいるので回さない: {progress_path.name} "
+            f"[WF] この週は済んでいるので回さない: {Path(str(progress_path)).name} "
             f"summary={Path(str(state.done['summary_path'])).name}"
         )
         return dict(state.done)
@@ -366,10 +400,11 @@ def run_walk_forward_comparison_report(
     finished = done_keys(rows)
     resumed = len(rows)
     failed = sum(1 for r in rows if r.get("error") is not None)
-    if rows:
-        logger.info(f"[WF] 途中のファイルから続ける: {progress_path.name} 済み={len(rows)}")
-    # 対象の外の銘柄の済んだ行とほかの回の印も残し、全銘柄の回の続きを消さない（#3152）
-    start_partial(progress_path, run_params, state.rows, marks=state.marks)
+    if progress_path is not None:
+        if rows:
+            logger.info(f"[WF] 途中のファイルから続ける: {progress_path.name} 済み={len(rows)}")
+        # 対象の外の銘柄の済んだ行とほかの回の印も残し、全銘柄の回の続きを消さない（#3152）
+        start_partial(progress_path, run_params, state.rows, marks=state.marks)
 
     for task in targets:
         market = task.market
@@ -446,11 +481,9 @@ def run_walk_forward_comparison_report(
     if state.writing_ts is None:
         _mark(lambda p, v: mark_writing(p, v, target_set), progress_path, ts)
     # 試しの回は wf_summary_ で始まらない名前で書き、月報・流れの表・翌週の比べに読ませない（#3163）
-    prefix = (
-        "wf_trial_"
-        if _is_trial_run(limit_symbols, state.marks, len(targets), target_set)
-        else "wf_"
-    )
+    # 条件が週のジョブと違う回も試しの回とする（#3331）
+    trial = not weekly_params or _is_trial_run(limit_symbols, state.marks, len(targets), target_set)
+    prefix = "wf_trial_" if trial else "wf_"
     summary_path = report_dir / f"{prefix}summary_{ts}.csv"
     current_df.to_csv(summary_path, index=False, encoding="utf-8-sig")
 
