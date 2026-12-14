@@ -38,3 +38,18 @@ def test_weekday_daily_pipeline_window_exists() -> None:
         if w["start"] == "07:10" and w["end"] == "08:30" and "daily" not in w and "day" not in w
     ]
     assert len(hits) == 1
+
+
+def test_nightly_strategy_factory_window_exists() -> None:
+    windows = _load()["windows"]
+    hits = [
+        w
+        for w in windows
+        if w["start"] == "04:40"
+        and w.get("daily") is True
+        and "戦略ファクトリー" in w["name"]
+        and "05:00" in w["name"]
+    ]
+    assert len(hits) == 1
+    # 04:40 から見送り、終わりは直近の最長（05:00 開始で約31分）より後
+    assert hits[0]["end"] > "05:31"
