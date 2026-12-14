@@ -117,7 +117,9 @@ def get_paper_equity_curve(days: int = 180) -> pd.Series:
         days: 評価対象の直近日数
 
     Returns:
-        日次評価額 Series（約定が1件もない場合は空 Series）
+        日次評価額 Series（約定が1件もない場合は空 Series）。
+        系列の期間に持った銘柄の生の終値に記録待ちの分割の比の段差があれば、偽の下げを
+        図と CSV に残さないよう空 Series を返す（#3318、判定は週の成績と同じ #3302）
     """
     orders = _load_filled_orders()
     if orders.empty:
@@ -129,15 +131,27 @@ def get_paper_equity_curve(days: int = 180) -> pd.Series:
     start = max(first_fill, end - timedelta(days=days))
     index = pd.bdate_range(start=start, end=end)
 
-    return build_equity_series(
+    loaded: dict[tuple[str, str], Optional[pd.Series]] = {}
+    equity = build_equity_series(
         orders,
-        _default_price_loader,
+        _caching_price_loader(_default_price_loader, loaded),
         float(PAPER_INITIAL_BALANCE),
         index,
         split_loader=_default_split_loader,
         # 読めない回は投げ、元手100万円の曲線を出さない（#2416）
         deposits=load_cash_events(raise_on_error=True),
     )
+    if equity.empty:
+        return equity
+    work = orders.copy()
+    work["filled_at"] = pd.to_datetime(work["filled_at"]).dt.tz_localize(None).dt.normalize()
+    pending = _pending_split_held(work, loaded, (), equity.index[0], equity.index[-1])
+    if pending:
+        logger.warning(
+            "記録待ちの分割の段差を含む保有があるためエクイティ系列を空にする: %s", pending
+        )
+        return pd.Series(dtype=float)
+    return equity
 
 
 def _fetch_benchmark_return(
