@@ -14,6 +14,9 @@ from src.prediction.baseline_metrics import baseline_metrics
 
 # 予想の動きの大きさの内訳（by_magnitude）の分位の数
 MAGNITUDE_BINS = 5
+# by_magnitude の切り方の印（#3279）。"market" は市場ごとの順位で切った分位。
+# 印の無い前の日の JSON は、市場を混ぜた順位で切っている
+MAGNITUDE_BASIS = "market"
 
 _ACCURACY_COLUMNS = [
     "market",
@@ -76,17 +79,25 @@ def _breakdown(rows: pd.DataFrame, keys: pd.Series) -> dict:
 def _magnitude_breakdown(rows: pd.DataFrame) -> dict:
     """|predicted_ratio| の五分位（q1 が小さい側）ごとの件数・的中率・平均の誤差を返す（#1813）。
 
-    予想の値の読めない行は数えない。読める行が MAGNITUDE_BINS 件より少ない日は
-    五分位を切れないので空にする。同じ値は行の順で分け、各分位の件数をそろえる。
+    順位は市場ごとに取り、市場の中で五分位に切る（MAGNITUDE_BASIS、#3279）。市場を混ぜて
+    切ると、予想の大きさの水準の違う市場の割合が分位ごとに偏り、分位の差が市場の割合の差になる。
+    予想の値の読めない行は数えない。読める行が MAGNITUDE_BINS 件より少ない市場は
+    五分位を切れないので分位に入れず、どの市場も切れない日は空にする。
+    同じ値は行の順で分け、市場の中の各分位の件数をそろえる。
     """
     magnitude = pd.to_numeric(rows["predicted_ratio"], errors="coerce").abs().dropna()
-    if len(magnitude) < MAGNITUDE_BINS:
-        return {}
-    ranks = magnitude.rank(method="first")
     labels = [f"q{i + 1}" for i in range(MAGNITUDE_BINS)]
-    bins = pd.qcut(ranks, MAGNITUDE_BINS, labels=labels)
-    scored = rows.loc[magnitude.index]
-    return {str(label): _summary(scored[bins == label]) for label in labels}  # 小さい順に並べる
+    parts: list[pd.Series] = []
+    for _, market_magnitude in magnitude.groupby(rows.loc[magnitude.index, "market"], sort=True):
+        if len(market_magnitude) < MAGNITUDE_BINS:
+            continue
+        ranks = market_magnitude.rank(method="first")
+        parts.append(pd.qcut(ranks, MAGNITUDE_BINS, labels=labels).astype(str))
+    if not parts:
+        return {}
+    bins = pd.concat(parts)
+    scored = rows.loc[bins.index]
+    return {label: _summary(scored[bins == label]) for label in labels}  # 小さい順に並べる
 
 
 def _top_misses(rows: pd.DataFrame, top_n: int) -> list[dict]:

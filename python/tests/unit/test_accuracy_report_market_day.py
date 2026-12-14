@@ -66,16 +66,21 @@ def test_sector_and_magnitude_are_split_by_market():
     report = build_horizon_report(rows, rows, lambda market, symbol: "Tech")
     assert report["by_sector"]["Tech"]["daily_rank_corr"] == pytest.approx(-0.9)
 
-    # 10行の五分位は2行ずつ。q3 は jp 1行と us 1行なので、同じ束の2行が無い
+    # 五分位は市場ごとに切る（#3279）。各市場10行なら各分位は jp 2行と us 2行で、
+    # 束（市場と取引日）ごとの順位相関の平均になる
+    jp_pred = [0.001 * (i + 1) for i in range(10)]
+    us_pred = [0.02 + 0.001 * i for i in range(10)]
+    jp_actual = [0.01 - 0.001 * i for i in range(10)]  # jp の中は逆順
+    us_actual = [0.02 + 0.001 * i for i in range(10)]  # us の中は同順
     rows = _concat(
-        _rows("jp", MORNING, JP_PRED + [0.005], JP_ACTUAL + [0.0]),
-        _rows("us", MORNING, US_PRED + [0.029], US_ACTUAL + [0.02]),
+        _rows("jp", MORNING, jp_pred, jp_actual),
+        _rows("us", MORNING, us_pred, us_actual),
     )
     by_magnitude = build_horizon_report(rows, rows, None)["by_magnitude"]
-    assert by_magnitude["q3"]["n_scored"] == 2
-    assert by_magnitude["q3"]["daily_rank_corr"] is None
-    assert by_magnitude["q3"]["prediction_std"] is None
-    assert by_magnitude["q1"]["daily_rank_corr"] == pytest.approx(-1.0)
+    for group in by_magnitude.values():
+        assert group["n_scored"] == 4
+        # jp の束は -1、us の束は +1。混ぜた4行の順位相関なら市場の水準の差で正に寄る
+        assert group["daily_rank_corr"] == pytest.approx(0.0)
 
 
 def test_rerun_on_same_trading_day_is_one_group():
@@ -121,6 +126,7 @@ def test_other_values_and_shape_are_unchanged():
         "top_misses",
         "by_market",
         "by_magnitude",
+        "magnitude_basis",
         "by_sector",
     }
     for group in (*report["by_market"].values(), *report["by_magnitude"].values()):

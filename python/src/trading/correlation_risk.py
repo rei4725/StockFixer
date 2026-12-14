@@ -17,6 +17,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from src.domain.split_steps import day_index, find_price_steps, is_pending_split
 from src.trading.types import CorrelationGateResult
 from src.utils.db._connection import _db_connection
 from src.utils.logger import get_logger
@@ -29,6 +30,43 @@ class CorrelationDataUnavailable(Exception):
 
     データが足りないだけ（新しい銘柄・行数不足）は空の表で返し、この例外にはしない。
     """
+
+
+def _split_step_days(pivot: pd.DataFrame) -> dict[str, list[pd.Timestamp]]:
+    """銘柄ごとの終値の窓で、比が分割・併合の比に近い段差の日を返し、WARNING に出す（#3288）。
+
+    判定は domain/split_steps の is_pending_split に段差の日自身を最新の足として渡し、
+    日の近さの条件を外して比の近さだけで見る（#3266 と同じ線）。
+    """
+    days = day_index(pivot.index)
+    out: dict[str, list[pd.Timestamp]] = {}
+    for sym in pivot.columns:
+        steps = []
+        for day, ratio in find_price_steps(pivot[sym].to_frame("Close")):
+            step_day = np.datetime64(day, "D")
+            if is_pending_split(step_day, ratio, step_day):
+                steps.append((day, ratio))
+        if not steps:
+            continue
+        logger.warning(
+            "[corr] 分割の比の段差の日のリターンを相関の計算に入れない: %s (段差の日と比=%s)",
+            sym,
+            [(day, round(ratio, 4)) for day, ratio in steps],
+        )
+        step_set = {pd.Timestamp(day) for day, _ in steps}
+        out[sym] = [ts for ts, d in zip(pivot.index, days) if d in step_set]
+    return out
+
+
+def _step_masked_returns(
+    pivot: pd.DataFrame, step_days: dict[str, list[pd.Timestamp]]
+) -> pd.DataFrame:
+    """終値のリターンを取り、段差の日のリターンを欠けにしてから、欠けのある日を落とす。"""
+    returns = pivot.pct_change()
+    for sym, step_ts in step_days.items():
+        if sym in returns.columns:
+            returns.loc[returns.index.isin(step_ts), sym] = np.nan
+    return returns.dropna()
 
 
 def _load_recent_returns(symbols: list[str], market: str, window: int) -> pd.DataFrame:
@@ -69,6 +107,8 @@ def _load_recent_returns(symbols: list[str], market: str, window: int) -> pd.Dat
         return pd.DataFrame()
 
     pivot = df.pivot(index="ts", columns="symbol", values="close")
+    # 記録待ちの分割の約 -50% の1本で相関が 0 に近づき、ゲートを素通りする（#3288）
+    step_days = _split_step_days(pivot)
     # 日足の短い銘柄を残すと dropna() が全銘柄の行を落とし、ゲートが素通しになる（#1001）
     min_returns = max(2, window / 2)
     return_counts = pivot.count() - 1
@@ -82,7 +122,7 @@ def _load_recent_returns(symbols: list[str], market: str, window: int) -> pd.Dat
         pivot = pivot.drop(columns=short_symbols)
     if pivot.empty:
         return pd.DataFrame()
-    returns = pivot.pct_change().dropna()
+    returns = _step_masked_returns(pivot, step_days)
     # 日足の止まった銘柄は古い日付で本数がそろい、dropna() が共通の行を減らす（#1141）
     while len(returns) < min_returns and len(pivot.columns) > 1:
         last_dates = pd.Series({sym: pivot[sym].last_valid_index() for sym in pivot.columns})
@@ -96,7 +136,7 @@ def _load_recent_returns(symbols: list[str], market: str, window: int) -> pd.Dat
             min_returns,
         )
         pivot = pivot.drop(columns=stale_symbols).dropna(how="all")
-        returns = pivot.pct_change().dropna()
+        returns = _step_masked_returns(pivot, step_days)
     # 窓の途中で日足の欠けた銘柄は本数も最後の日もそろい、上の2つで外れない（#1254）
     while len(returns) < min_returns and len(pivot.columns) > 1:
         missing = pivot.iloc[-(window + 1) :].isna().sum()
@@ -111,7 +151,7 @@ def _load_recent_returns(symbols: list[str], market: str, window: int) -> pd.Dat
             min_returns,
         )
         pivot = pivot.drop(columns=gap_symbols).dropna(how="all")
-        returns = pivot.pct_change().dropna()
+        returns = _step_masked_returns(pivot, step_days)
     if len(returns) < min_returns and len(pivot.columns) > 1:
         # 数本の相関は大きく振れ、1本なら NaN になる。判定に使わずデータ不足として返す
         logger.warning(
