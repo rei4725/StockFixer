@@ -19,6 +19,13 @@ def blank_cell(value: Any) -> str:
     return str(value)
 
 
+def f4_cell(value: Any) -> str:
+    """セルの値を文字列にする（NaN は空、float は小数4桁、ほかは str。None は "None" のまま）。"""
+    if isinstance(value, float):
+        return "" if math.isnan(value) else f"{value:.4f}"
+    return str(value)
+
+
 def null_cell(value: Any) -> str:
     """セルの値を文字列にする（None・pd.NA・NaN は null、float は有効4桁、ほかは str）。"""
     if value is None or value is pd.NA:
