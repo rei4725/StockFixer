@@ -14,9 +14,11 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 from typing import Any, Callable, Optional, Sequence
 
+import numpy as np
 import pandas as pd
 
 from config.settings import PAPER_INITIAL_BALANCE
+from src.domain.split_steps import day_index, find_price_steps, is_pending_split
 from src.trading.paper_cash_events import (
     Deposit,
     PaperCashEventsUnavailableError,
@@ -207,7 +209,9 @@ def compute_weekly_results(
         excess_return_unscaled は全額のベンチマークとの差、excess_basis は計算の印（#1792）。
         入金のある週だけ、投資比率を入金後の元手で割った印 exposure_deposit_basis を足す（#2177）
         split_fetch_failed は、週に持つのに分割の記録が取れない銘柄。あれば騰落率・投資比率・
-        落ち込みを null にして欠けとする（#2702）
+        落ち込みを null にして欠けとする（#2702）。
+        pending_split_step は、週に持つのに生の終値に記録待ちの分割の比の段差がある銘柄。
+        あれば同じく欠けとする（#3302）
     """
     day = pd.Timestamp(as_of)
     # 直前の金曜（as_of が金曜なら1週前）
@@ -230,15 +234,17 @@ def compute_weekly_results(
         missing_week_end_close: list[str] = []
         curve: Optional[pd.Series] = None
         split_failed: list[str] = []
+        pending_split: list[str] = []
         if not market_orders.empty:
             in_week = market_orders["filled_at"].between(week_start, week_end)
             fills = int(in_week.sum())
             first_fill = market_orders["filled_at"].min()
             index = pd.bdate_range(start=min(first_fill, base_day), end=week_end)
             failed: list[str] = []
+            loaded: dict[tuple[str, str], Optional[pd.Series]] = {}
             equity, gross, fallbacks, missing = _build_equity_parts(
                 market_orders,
-                price_loader,
+                _caching_price_loader(price_loader, loaded),
                 initial_balance,
                 index,
                 recording_split_loader(split_loader, failed),
@@ -275,6 +281,18 @@ def compute_weekly_results(
                     split_failed,
                 )
                 weekly_return = exposure = max_exposure = curve = None
+            pending_split = _pending_split_held(
+                market_orders, loaded, split_failed, base_day, week_end
+            )
+            if pending_split:
+                # 記録待ちの分割の比の段差で偽の騰落が入るため欠けとして書き、記録が届いた後の
+                # 見直しで計算し直す（#3302）
+                logger.warning(
+                    "記録待ちの分割の段差を含む保有があるため週の成績を欠けにする: %s %s",
+                    market,
+                    pending_split,
+                )
+                weekly_return = exposure = max_exposure = curve = None
 
         benchmark_return = _fetch_benchmark_return(
             benchmark_fetcher,
@@ -309,6 +327,7 @@ def compute_weekly_results(
             "partial_week": bool(missing_week_end_close),
             "missing_week_end_close": missing_week_end_close,
             "split_fetch_failed": split_failed,
+            "pending_split_step": pending_split,
             **drawdown_fields(
                 curve,
                 (
@@ -356,6 +375,62 @@ def _held_in_week(
         if net != 0 or rows["filled_at"].between(base_day, week_end).any():
             held.append(symbol)
     return held
+
+
+def _caching_price_loader(
+    loader: Callable[[str, str], Optional[pd.Series]],
+    loaded: dict[tuple[str, str], Optional[pd.Series]],
+) -> Callable[[str, str], Optional[pd.Series]]:
+    """読んだ終値を loaded に残し、同じ銘柄を2度読まない読み手を返す（#3302）。"""
+
+    def load(market: str, symbol: str) -> Optional[pd.Series]:
+        key = (market, symbol)
+        if key not in loaded:
+            loaded[key] = loader(market, symbol)
+        return loaded[key]
+
+    return load
+
+
+def _pending_split_held(
+    orders: pd.DataFrame,
+    loaded: dict[tuple[str, str], Optional[pd.Series]],
+    skip: Sequence[str],
+    base_day: pd.Timestamp,
+    week_end: pd.Timestamp,
+) -> list[str]:
+    """週に持つ銘柄のうち、生の終値に記録待ちの分割の比の段差がある銘柄を返す（#3302）。
+
+    保有の初日の前の足から週の終わりまでの終値を find_price_steps で見て、最新の足を基準に
+    is_pending_split に当たる段差を数える。skip（分割の記録が取れない銘柄）は見ない。
+    """
+    candidates = sorted(set(orders["symbol"].astype(str)) - set(skip))
+    out: list[str] = []
+    for symbol in _held_in_week(orders, candidates, base_day, week_end):
+        rows = orders[orders["symbol"].astype(str) == symbol]
+        prices = loaded.get((str(rows["market"].iloc[0]), symbol))
+        if prices is None or prices.empty:
+            continue
+        prices = prices.sort_index()
+        days = day_index(prices.index)
+        first_fill = pd.Timestamp(rows["filled_at"].min())
+        before = days[days < first_fill]
+        start = before.max() if not before.empty else days.min()
+        window = prices[(days >= start) & (days <= week_end)]
+        latest = days.max().to_datetime64().astype("datetime64[D]")
+        steps = [
+            (day, ratio)
+            for day, ratio in find_price_steps(window.to_frame("Close"))
+            if is_pending_split(np.datetime64(day, "D"), ratio, latest)
+        ]
+        if steps:
+            logger.warning(
+                "記録待ちの分割の段差: %s (段差の日と比=%s)",
+                symbol,
+                [(day, round(ratio, 4)) for day, ratio in steps],
+            )
+            out.append(symbol)
+    return out
 
 
 def _deposit_days(deposits: Sequence[Deposit]) -> list[date]:
