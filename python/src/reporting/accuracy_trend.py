@@ -22,14 +22,13 @@
   #2703）にする。鍵の無い古い JSON の欄は行を作らない
 """
 
-import math
 from typing import Any
 
 import pandas as pd
 
 from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
 from src.reporting.json_reports import finite_number, read_json_reports
-from src.reporting.markdown_table import format_markdown_table
+from src.reporting.markdown_table import f4_cell, format_markdown_table
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -304,12 +303,6 @@ def load_accuracy_trend(accuracy_dir: str, window: int) -> pd.DataFrame:
     return add_moving_average(build_accuracy_trend(load_accuracy_reports(accuracy_dir)), window)
 
 
-def _cell(value: Any) -> str:
-    if isinstance(value, float):
-        return "" if math.isnan(value) else f"{value:.4f}"
-    return str(value)
-
-
 def format_trend_markdown(df: pd.DataFrame) -> str:
     """表を Markdown の表の文字列にする（行が無ければ「データなし」）。"""
-    return format_markdown_table(df, _cell)
+    return format_markdown_table(df, f4_cell)
