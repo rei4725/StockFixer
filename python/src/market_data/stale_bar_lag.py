@@ -12,10 +12,9 @@ from datetime import date, timedelta
 
 import pandas as pd
 
-from src.domain.business_days import count_business_days_behind
+from src.domain.business_days import count_business_days_behind, count_us_business_days_behind
 from src.domain.market_close import MARKET_CLOSE
 from src.domain.types import StaleBarLag
-from src.domain.us_market_holidays import is_us_business_day
 from src.market_data import bar_close
 from src.utils.logger import get_logger
 
@@ -47,8 +46,7 @@ def last_closed_day(market: str, end_date: str) -> date:
 def _business_days_behind(market: str, last_day: date, base_day: date) -> int:
     """last_day の翌日から base_day までの、その市場の営業日の数を返す。"""
     if market == "us":
-        days = (last_day + timedelta(days=i) for i in range(1, (base_day - last_day).days + 1))
-        return sum(1 for day in days if is_us_business_day(day))
+        return count_us_business_days_behind(last_day, base_day)
     return count_business_days_behind(last_day, base_day, market)
 
 

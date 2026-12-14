@@ -14,14 +14,17 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from config.settings import STALE_BARS_MAX_WEEKDAYS
-from src.domain.types import PositionEvent, TrendCandidate
+from src.domain.split_steps import find_price_steps, is_pending_split
+from src.domain.types import HoldRules, PositionEvent, TrendCandidate
 from src.market_data.fundamentals import fetch_fundamentals
 from src.orchestration.job_errors import NonRetryableJobError
 from src.screening.hold_engine import simulate_position
@@ -175,7 +178,7 @@ def _failure_reasons(result: dict) -> list[str]:
 
 
 class _PositionSkipped(Exception):
-    """保有の判定ができなかったこと（価格データなし・足が古い・イベントなし）を表す。"""
+    """保有の判定ができなかったこと（価格データなし・足が古い・分割の段差・イベントなし）を表す。"""
 
 
 def _screen_new_candidates(
@@ -289,7 +292,8 @@ def _load_position_prices(pos: Position) -> pd.DataFrame:
     止まった日の終値で判定しない。
 
     Raises:
-        _PositionSkipped: 有効な足が無いか、最後の足が線より古いとき。
+        _PositionSkipped: 有効な足が無いか、最後の足が線より古いか、判定に使う足に
+            分割の比の段差があるとき。
     """
     raw = load_raw_ohlcv(pos.market, pos.symbol)
     last_bar = last_valid_bar_day(raw)
@@ -310,7 +314,38 @@ def _load_position_prices(pos: Position) -> pd.DataFrame:
         raise _PositionSkipped("stale_prices")
 
     dates = pd.DatetimeIndex(raw.index).strftime("%Y-%m-%d")
-    return pd.DataFrame({"date": dates, "Close": raw["Close"].to_numpy()})
+    prices = pd.DataFrame({"date": dates, "Close": raw["Close"].to_numpy()})
+    _raise_if_split_step(pos, prices)
+    return prices
+
+
+def _raise_if_split_step(pos: Position, prices: pd.DataFrame) -> None:
+    """判定に使う足に分割・併合の比に近い段差があれば、判定できない保有にする（#3287）。
+
+    見るのは、終値が有効な足のうち買いの日の MA の窓の分だけ前から最後までである
+    （hold_engine の MA と trail_stop が読む範囲）。比の判定は trend_screener と同じく
+    is_pending_split に段差の日自身を最新の足として渡し、日の近さの条件を外して比だけで見る。
+
+    Raises:
+        _PositionSkipped: 範囲の内に分割の比の段差があるとき。
+    """
+    close = pd.to_numeric(prices["Close"], errors="coerce")
+    valid = prices[close.gt(0) & close.lt(math.inf)]
+    entry_idx = int(valid["date"].astype(str).searchsorted(pos.entry_date))
+    start = max(0, entry_idx - HoldRules().trail_ma_weeks * 5)
+    window = valid.iloc[start:]
+    window = window.set_index(pd.DatetimeIndex(window["date"]))
+    for day, ratio in find_price_steps(window):
+        step_day = np.datetime64(day, "D")
+        if is_pending_split(step_day, ratio, step_day):
+            logger.warning(
+                "分割の比の段差がある保有（判定スキップ）: %s/%s 段差の日 %s、前日比 %.3f",
+                pos.market,
+                pos.symbol,
+                day,
+                ratio,
+            )
+            raise _PositionSkipped("split_step")
 
 
 def _evaluate_one_position(pos: Position) -> dict:
