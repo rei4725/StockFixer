@@ -361,6 +361,59 @@ class TestGetPaperEquityCurve(unittest.TestCase):
         self.assertEqual(mock_build.call_args.kwargs["deposits"], deposits)
 
 
+def _stepped_loader(step_back_bdays, ratio=0.5, price=1000.0):
+    """今日までの終値で、step_back_bdays 営業日前の足から ratio の段差がある読み手を返す（#3318）。"""
+    today = pd.Timestamp.now().normalize()
+    idx = pd.bdate_range(end=today, periods=60)
+
+    def loader(market, symbol):
+        series = pd.Series(price, index=idx)
+        if step_back_bdays is not None:
+            series.iloc[len(idx) - 1 - step_back_bdays :] = price * ratio
+        return series
+
+    return loader, idx
+
+
+class TestGetPaperEquityCurvePendingSplit(unittest.TestCase):
+    """記録待ちの分割の段差を系列に入れない（#3318）"""
+
+    def _curve(self, step_back_bdays):
+        loader, idx = _stepped_loader(step_back_bdays)
+        orders = _orders([("jp", "7203", 1, 100, 1000.0, idx[10])])
+        with patch("src.trading.paper_equity._load_filled_orders", return_value=orders), patch(
+            "src.trading.paper_equity._default_price_loader", loader
+        ), patch(
+            "src.trading.paper_equity._default_split_loader", lambda market, symbol: None
+        ), patch(
+            "src.trading.paper_equity.load_cash_events", return_value=[]
+        ):
+            return get_paper_equity_curve(days=180)
+
+    def test_pending_split_step_does_not_enter_curve(self):
+        """最新の足から5営業日の内の比 0.5 の段差で分割の記録が空なら、偽の下げを入れない"""
+        with patch("src.trading.paper_equity.logger.warning") as warning:
+            result = self._curve(step_back_bdays=2)
+
+        self.assertEqual(result.dropna().min() if not result.empty else _INITIAL, _INITIAL)
+        self.assertTrue(result.empty)
+        warning.assert_called()
+
+    def test_no_step_returns_curve_as_before(self):
+        """段差が無いときは今までどおりの系列を返す"""
+        result = self._curve(step_back_bdays=None)
+
+        self.assertFalse(result.empty)
+        self.assertTrue(np.allclose(result.to_numpy(), _INITIAL))
+
+    def test_old_step_is_real_move_and_stays(self):
+        """is_pending_split の日数を過ぎた段差は本当の値動きとして系列に残す"""
+        result = self._curve(step_back_bdays=10)
+
+        self.assertFalse(result.empty)
+        self.assertAlmostEqual(result.iloc[-1], _INITIAL - 50_000.0)
+
+
 class TestBuildEquitySeriesDeposits(unittest.TestCase):
     """build_equity_series に入金を渡したときのテスト（#2036）"""
 
