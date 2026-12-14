@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from src.domain.business_days import count_business_days_behind, count_us_business_days_behind
 from src.domain.market_close import MARKET_CLOSE
 from src.domain.us_market_holidays import is_us_business_day
 
@@ -47,10 +48,7 @@ def _last_bar_date(df: pd.DataFrame) -> date:
 
 def _us_business_days_behind(last_bar: date, expected_bar: date) -> int:
     """last_bar の翌日から expected_bar までの米国の営業日の数を返す。"""
-    calendar_days = (expected_bar - last_bar).days
-    return sum(
-        is_us_business_day(last_bar + timedelta(days=n)) for n in range(1, calendar_days + 1)
-    )
+    return count_us_business_days_behind(last_bar, expected_bar)
 
 
 def _missing_business_days(df: pd.DataFrame, since: datetime, last_bar: date) -> list[date]:
@@ -88,4 +86,4 @@ def select_unchecked_closed_bars(
 
 def _weekdays_behind(last_bar: date, expected_bar: date) -> int:
     """last_bar の翌日から expected_bar までの平日の数を返す(週末は数えない)。"""
-    return len(pd.bdate_range(last_bar + timedelta(days=1), expected_bar))
+    return count_business_days_behind(last_bar, expected_bar)

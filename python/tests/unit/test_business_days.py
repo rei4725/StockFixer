@@ -4,7 +4,11 @@ from datetime import date
 
 import pytest
 
-from src.domain.business_days import count_business_days_behind, previous_jp_business_day
+from src.domain.business_days import (
+    count_business_days_behind,
+    count_us_business_days_behind,
+    previous_jp_business_day,
+)
 
 
 @pytest.mark.parametrize(
@@ -37,6 +41,28 @@ def test_market_defaults_to_weekdays_only():
 @pytest.mark.parametrize("last_day", [date(2026, 10, 22), date(2026, 10, 23), date(2026, 12, 1)])
 def test_last_day_on_or_after_base_day_is_zero(last_day, market):
     assert count_business_days_behind(last_day, date(2026, 10, 22), market) == 0
+
+
+@pytest.mark.parametrize(
+    "last_day, base_day, expected",
+    [
+        # 米国の休場日（2026-11-26 感謝祭）は数えない。11-27（金曜）は営業日
+        (date(2026, 11, 25), date(2026, 11, 27), 1),
+        (date(2026, 11, 25), date(2026, 11, 26), 0),
+        # 土日は数えない（2026-11-20 は金曜、11-23 は月曜）
+        (date(2026, 11, 20), date(2026, 11, 22), 0),
+        (date(2026, 11, 20), date(2026, 11, 23), 1),
+        # 平日だけの週（2026-11-16 月曜〜11-20 金曜）
+        (date(2026, 11, 16), date(2026, 11, 20), 4),
+    ],
+)
+def test_counts_us_business_days(last_day, base_day, expected):
+    assert count_us_business_days_behind(last_day, base_day) == expected
+
+
+@pytest.mark.parametrize("last_day", [date(2026, 11, 25), date(2026, 11, 30)])
+def test_us_last_day_on_or_after_base_day_is_zero(last_day):
+    assert count_us_business_days_behind(last_day, date(2026, 11, 25)) == 0
 
 
 @pytest.mark.parametrize(
