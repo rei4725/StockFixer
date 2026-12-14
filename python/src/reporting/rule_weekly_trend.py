@@ -20,9 +20,13 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import finite_number, text_or_none
+from src.reporting.json_reports import (
+    finite_number,
+    read_named_rule_reports,
+    text_or_none,
+)
 from src.reporting.markdown_table import format_markdown_table
-from src.reporting.rule_accuracy_trend import RULE_METRICS, read_named_rule_reports
+from src.reporting.rule_accuracy_trend import RULE_METRICS
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)

@@ -14,6 +14,7 @@ float を切り捨てず int だけを受ける exact_int_or_none もここに�
 JSON の値を文字列・真偽として読む text_or_none・bool_or_none もここに置く（#2709）。
 欠けを pd.NA にして読む number_or_na・bool_or_na・text_or_na もここに置く（#2860）。
 置き場を listdir で読み名前の正規表現に合う JSON を読む read_listed_json_files もここに置く（#2943）。
+名前の形に合う JSON を読み name_key を上書きする read_named_rule_reports もここに置く（#2880）。
 """
 
 import glob
@@ -202,3 +203,34 @@ def read_listed_json_files(
             continue
         records.append((name, data))
     return records
+
+
+def read_named_rule_reports(
+    report_dir: str,
+    name_pattern: re.Pattern[str],
+    label: str,
+    name_key: str,
+    log: logging.Logger,
+) -> list[dict]:
+    """report_dir の直下の名前の形に合う *.json を名前の順に読む（#2880）。
+
+    形に合わない名前は警告を出さずに飛ばす。読めないもの・dict でないものは log に
+    label を頭にした警告を出して飛ばす。拡張子を除いた名前を name_key に入れる（既にあっても上書きする）。
+    """
+    reports: list[dict] = []
+    for path in sorted(glob.glob(os.path.join(report_dir, "*.json"))):
+        name = os.path.basename(path)
+        if not name_pattern.match(name):
+            continue
+        try:
+            with open(path, encoding="utf-8") as f:
+                report = json.load(f)
+        except (OSError, ValueError) as e:
+            log.warning("%s を読めず飛ばす: %s (%s)", label, path, e)
+            continue
+        if not isinstance(report, dict):
+            log.warning("%s の形が違うため飛ばす: %s", label, path)
+            continue
+        report[name_key] = os.path.splitext(name)[0]
+        reports.append(report)
+    return reports
