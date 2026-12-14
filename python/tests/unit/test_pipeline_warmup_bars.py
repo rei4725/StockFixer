@@ -14,7 +14,8 @@ _DB = "src.market_data.pipeline.get_raw_ohlcv_from_db"
 
 
 def _daily(dates: list[str]) -> pd.DataFrame:
-    return pd.DataFrame({"Close": range(len(dates))}, index=pd.DatetimeIndex(dates))
+    # 終値は分割の段差の線（#3252）に当たらない値にする
+    return pd.DataFrame({"Close": range(100, 100 + len(dates))}, index=pd.DatetimeIndex(dates))
 
 
 def test_warmup_days_is_five_years() -> None:
