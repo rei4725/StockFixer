@@ -104,7 +104,7 @@ def run_backtest_single(
         (result_df, metrics, None) のタプル
     """
     from src.backtest.backtester import Backtester
-    from src.utils.signal_generator import SignalGenerator
+    from src.backtest.signal_generator import SignalGenerator
 
     prepared = prepare_backtest_signals(
         market,
@@ -317,8 +317,8 @@ def run_backtest_walk_forward(
     Returns:
         (None, None, wf_df) のタプル
     """
+    from src.backtest.signal_generator import SignalGenerator
     from src.backtest.walk_forward import WalkForwardValidator
-    from src.utils.signal_generator import SignalGenerator
 
     task = _build_task(task_name, threshold)
     model_name = model_name or f"Backtest{model_type}"

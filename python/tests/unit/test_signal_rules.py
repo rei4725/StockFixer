@@ -5,8 +5,8 @@ import pandas as pd
 import pytest
 
 from config.settings import VOLUME_FILTER_MULTIPLIER, VOLUME_FILTER_WINDOW_DAYS
+from src.backtest.signal_generator import SignalGenerator
 from src.domain.signal_rules import generate_trade_signals
-from src.utils.signal_generator import SignalGenerator
 
 
 def _frame(with_rsi: bool, with_volume: bool) -> pd.DataFrame:
