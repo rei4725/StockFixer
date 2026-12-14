@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from bisect import bisect_left
 
+import numpy as np
 import pandas as pd
 
+from src.domain.split_steps import find_price_steps, is_pending_split
 from src.utils.db.market_data import load_raw_closes
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 # rescreen_freq -> pandas DateOffset（リスクリーン間隔）
 FREQ_OFFSETS: dict[str, pd.DateOffset] = {
@@ -19,6 +24,34 @@ FREQ_OFFSETS: dict[str, pd.DateOffset] = {
 
 
 AVG_VOLUME_WINDOW = 20
+
+
+def split_ratio_steps(df: pd.DataFrame) -> list[tuple[str, float]]:
+    """df（date 列か日付の index と Close）の段差のうち、比が分割・併合の比に近いものを返す。
+
+    判定は domain/split_steps の is_pending_split に段差の日自身を最新の足として渡し、
+    日の近さの条件を外して比の近さだけで見る（#3266）。比が近くない本当の値動きは返さない。
+    """
+    frame = df.set_index(pd.to_datetime(df["date"])) if "date" in df.columns else df
+    out = []
+    for day, ratio in find_price_steps(frame):
+        step_day = np.datetime64(day, "D")
+        if is_pending_split(step_day, ratio, step_day):
+            out.append((day, ratio))
+    return out
+
+
+def _drop_before_split_steps(symbol: str, df: pd.DataFrame) -> pd.DataFrame:
+    """分割の比の段差があれば、最後の段差より前の足を落として警告を出す（#3266）。"""
+    steps = split_ratio_steps(df)
+    if not steps:
+        return df
+    last_day = steps[-1][0]
+    logger.warning(
+        f"分割の比の段差より前の足を落とした: {symbol} {last_day} より前 "
+        f"（段差 {[(d, round(r, 4)) for d, r in steps]}）"
+    )
+    return df[df["date"] >= last_day].reset_index(drop=True)
 
 
 def load_price_map(market: str, end: str) -> dict[str, pd.DataFrame]:
@@ -49,6 +82,7 @@ def load_price_map(market: str, end: str) -> dict[str, pd.DataFrame]:
         df = group[["date", "Close", "Volume"]].sort_values("date").reset_index(drop=True)
         if df.empty:
             continue
+        df = _drop_before_split_steps(str(symbol), df)
         avg = df["Volume"].rolling(AVG_VOLUME_WINDOW, min_periods=1).mean().shift(1)
         df["AvgVolume"] = avg.fillna(0.0)
         price_map[str(symbol)] = df[["date", "Close", "AvgVolume"]]
