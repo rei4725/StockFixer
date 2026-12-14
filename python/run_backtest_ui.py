@@ -11,7 +11,7 @@ Streamlit によるインタラクティブなバックテストUIです。
 """
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Optional
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -39,6 +39,22 @@ def resolve_ui_slippage(
     if use_market_default or manual_slippage is None:
         return None
     return float(manual_slippage)
+
+
+def walk_forward_period_warning(
+    start_date: Optional[Any], end_date: Optional[Any]
+) -> Optional[str]:
+    """Walk-Forward のタブで開始日か終了日が入っていれば、流さない理由を返す（#3258）。
+
+    WF は銘柄の全期間を分割して流し、期間の絞りを受け取らない。黙って流すと、
+    期間を指定したつもりの人に全期間の成績を見せるので流さない。
+    """
+    if start_date is None and end_date is None:
+        return None
+    return (
+        "Walk-Forward は銘柄の全期間を分割して流すため、開始日と終了日の期間を使えません。"
+        "開始日と終了日を空にして流すか、単一銘柄のタブで期間を指定して流してください。"
+    )
 
 
 def applied_slippage(slippage: Optional[float], market: str) -> float:
@@ -1156,10 +1172,10 @@ def build_optimize_heatmap(result_df: pd.DataFrame, sort_by: str) -> go.Figure:
 # タブ3: Walk-Forward バックテスト
 # ──────────────────────────────────────────────
 with tab_wf:
-    if wf_run_button:
-        start_str_wf = start_date.strftime("%Y-%m-%d") if start_date else None
-        end_str_wf = end_date.strftime("%Y-%m-%d") if end_date else None
-
+    wf_period_warning = walk_forward_period_warning(start_date, end_date)
+    if wf_run_button and wf_period_warning:
+        st.warning(wf_period_warning)
+    elif wf_run_button:
         try:
             wf_df = _run_walk_forward(
                 market=market,
