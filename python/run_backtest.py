@@ -27,6 +27,7 @@ r"""
 
 import argparse
 import sys
+from typing import Optional
 
 from src.backtest.pipeline import (
     fetch_benchmark_for_result,
@@ -196,11 +197,32 @@ def parse_args():
     return parser.parse_args()
 
 
+def walk_forward_period_error(
+    walk_forward: bool, start_date: Optional[str], end_date: Optional[str]
+) -> Optional[str]:
+    """Walk-Forward に期間が指定されていれば、使えない理由を返す（#3258）。
+
+    WF は銘柄の全期間を分割して流し、期間の絞りを受け取らない。黙って捨てると、
+    期間を指定したつもりの人に全期間の成績を見せるので断る。
+    """
+    if not walk_forward or (start_date is None and end_date is None):
+        return None
+    return (
+        "--walk-forward は銘柄の全期間を分割して流すため、"
+        "--start-date と --end-date の期間を使えません。"
+        "期間を外して流すか、期間を指定して単一期間モードで流してください"
+    )
+
+
 def main():
     from src.orchestration.port_wiring import wire_ports
 
     wire_ports()
     args = parse_args()
+    period_error = walk_forward_period_error(args.walk_forward, args.start_date, args.end_date)
+    if period_error:
+        print(f"Walk-Forward のバックテストを流せません: {period_error}", file=sys.stderr)
+        sys.exit(2)
     model_label = "Ensemble(XGB+LGB)" if args.ensemble else args.model_type
     logger.info(
         f"バックテスト開始: {args.market}/{args.symbol} | task={args.task} | model={model_label}"

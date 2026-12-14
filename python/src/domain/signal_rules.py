@@ -1,6 +1,6 @@
 """売買シグナルの判断の、domain の純粋なルール関数。
 
-backtest と trading の両 BC から src.utils.signal_generator.SignalGenerator を通して使う。
+backtest BC から src.backtest.signal_generator.SignalGenerator を通して使う。
 しきい値と出来高フィルターの値はすべて引数で受け取り、設定やファイルは読まない。
 """
 
