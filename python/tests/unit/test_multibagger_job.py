@@ -403,6 +403,79 @@ def test_bars_without_a_valid_close_are_no_prices(tmp_positions, monkeypatch):
     assert [s["reason"] for s in payload["skipped_positions"]] == ["no_prices"]
 
 
+# ── 分割の比の段差のある足（#3287）────────────────────────────
+
+
+def _assert_split_step_skipped(payload: dict) -> None:
+    assert payload["position_actions"] == []
+    assert payload["skipped_positions"] == [
+        {"market": "us", "symbol": "AAPL", "reason": "split_step"}
+    ]
+    opened = list_positions(status="open")
+    assert [p.symbol for p in opened] == ["AAPL"]
+    assert opened[0].last_action == "entry"
+    assert list_positions(status="closed") == []
+    with pytest.raises(NonRetryableJobError, match="判定できない保有 1 件"):
+        multibagger_job.raise_if_multibagger_failed(payload)
+
+
+def test_split_step_after_the_entry_is_skipped_not_exit(tmp_positions, monkeypatch):
+    """買いの後に終値が約半分になる段差は、記録待ちの分割とみて trail_stop で閉じない。"""
+    bars = _raw_bars([100.0, 120.0, 140.0, 160.0, 180.0, 200.0, 210.0, 105.0, 106.0])
+    closed = MagicMock()
+    monkeypatch.setattr(multibagger_job, "close_position", closed)
+
+    payload = _run_with_bars(monkeypatch, bars, _bar_day(bars, 5))
+
+    _assert_split_step_skipped(payload)
+    closed.assert_not_called()
+
+
+def test_split_step_within_ma_window_before_entry_is_skipped(tmp_positions, monkeypatch):
+    """買いの前 200本の内の段差は、MA が分割前の値を含むので ma_break で閉じない。"""
+    bars = _raw_bars([200.0] * 120 + [100.0] * 100 + [101.0, 102.0])
+    closed = MagicMock()
+    monkeypatch.setattr(multibagger_job, "close_position", closed)
+
+    payload = _run_with_bars(monkeypatch, bars, _bar_day(bars, 219))
+
+    _assert_split_step_skipped(payload)
+    closed.assert_not_called()
+
+
+def test_split_step_logs_day_and_ratio(tmp_positions, monkeypatch):
+    bars = _raw_bars([100.0, 120.0, 140.0, 160.0, 180.0, 200.0, 210.0, 105.0, 106.0])
+    warned = MagicMock()
+    monkeypatch.setattr(multibagger_job.logger, "warning", warned)
+
+    _run_with_bars(monkeypatch, bars, _bar_day(bars, 5))
+
+    texts = [call.args[0] % call.args[1:] for call in warned.call_args_list]
+    assert any(_bar_day(bars, 7) in t and "0.500" in t for t in texts)
+
+
+def test_split_step_before_ma_window_is_still_judged(tmp_positions, monkeypatch):
+    """買いの前 200本より古い段差は判定に効かないので、今までどおり判定する。"""
+    bars = _raw_bars([200.0] * 10 + [100.0] * 250 + [101.0])
+
+    payload = _run_with_bars(monkeypatch, bars, _bar_day(bars, 259))
+
+    assert payload["skipped_positions"] == []
+    assert payload["position_actions"][0]["action"] == "HOLD"
+
+
+def test_large_move_far_from_split_ratio_is_still_judged(tmp_positions, monkeypatch):
+    """前日比 0.6 の下げは分割の比から遠いので、本当の値動きとして trail_stop で閉じる。"""
+    bars = _raw_bars([100.0, 100.0, 130.0, 78.0])
+
+    payload = _run_with_bars(monkeypatch, bars, _bar_day(bars, 1))
+
+    assert payload["skipped_positions"] == []
+    action = payload["position_actions"][0]
+    assert (action["action"], action["reason"]) == ("EXIT", "trail_stop")
+    assert [p.last_reason for p in list_positions(status="closed")] == ["trail_stop"]
+
+
 # ── 読めない台帳（#885）──────────────────────────────────────
 
 _BROKEN_LEDGER = '[{"market": "us", "symbol": "AAPL" "entry_date": "2024-01-01"}]'
