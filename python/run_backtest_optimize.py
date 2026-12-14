@@ -17,6 +17,10 @@ Walk-Forward検証で実行し、最適パラメータを特定する。
     # カスタム閾値レンジ
     py run_backtest_optimize.py --market jp --symbol 7203 \
         --threshold-min 0.0 --threshold-max 0.02 --threshold-step 0.002
+
+コストと予想の入力（--model-type・--ensemble・--source・--n-splits・--initial-cash・
+--fee-rate・--slippage・--no-dynamic-slippage）が週の最適化と違えば、CSV と表示だけを
+出し、本番の最適パラメータ（JSON）は保存しない（#3323）。
 """
 
 import argparse
@@ -31,6 +35,63 @@ from src.backtest.optimizer import (
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# 週の最適化（orchestration/jobs/weekly_optimization.py のグリッド）が当てるコストと予想の入力。
+# 手数料・スリッページ・動的スリッページ・初期資金は run_optimize_batch の既定のまま。
+# 週の側と一致することは tests/unit/test_optimize_cli_weekly_guard.py が固定する（#3323）
+WEEKLY_OPTIMIZATION_SETTINGS: dict[str, object] = {
+    "model_type": "XGBoostModel",
+    "ensemble": False,
+    "source": "file",
+    "n_splits": 5,
+    "initial_cash": 1_000_000,
+    "fee_rate": 0.001,
+    "slippage": None,
+    "dynamic_slippage": True,
+}
+
+_WEEKLY_SETTING_FLAGS = {
+    "model_type": "--model-type",
+    "ensemble": "--ensemble",
+    "source": "--source",
+    "n_splits": "--n-splits",
+    "initial_cash": "--initial-cash",
+    "fee_rate": "--fee-rate",
+    "slippage": "--slippage",
+    "dynamic_slippage": "--no-dynamic-slippage",
+}
+
+
+def weekly_settings_mismatch(
+    *,
+    model_type: str,
+    ensemble: bool,
+    source: str,
+    n_splits: int,
+    initial_cash: float,
+    fee_rate: float,
+    slippage: float | None,
+    dynamic_slippage: bool,
+) -> list[str]:
+    """コストと予想の入力のうち、週の最適化と違う引数の名前を返す（#3323）。
+
+    空なら週と同じ設定で、本番の最適パラメータに書いてよい。
+    """
+    given = {
+        "model_type": model_type,
+        "ensemble": ensemble,
+        "source": source,
+        "n_splits": n_splits,
+        "initial_cash": initial_cash,
+        "fee_rate": fee_rate,
+        "slippage": slippage,
+        "dynamic_slippage": dynamic_slippage,
+    }
+    return [
+        _WEEKLY_SETTING_FLAGS[key]
+        for key, value in given.items()
+        if value != WEEKLY_OPTIMIZATION_SETTINGS[key]
+    ]
 
 
 def _parse_csv_floats(raw: str) -> list[float]:
@@ -180,6 +241,26 @@ def main():
 
     csv_path = save_optimization_results(result_df, args.market, args.symbol)
     logger.info(f"\n結果保存（CSV）: {csv_path}")
+
+    # 週の最適化と違うコストや予想の入力で選んだ値は、本番の最適パラメータに書かない（#3323）
+    mismatched = weekly_settings_mismatch(
+        model_type=args.model_type,
+        ensemble=args.ensemble,
+        source=args.source,
+        n_splits=args.n_splits,
+        initial_cash=args.initial_cash,
+        fee_rate=args.fee_rate,
+        slippage=args.slippage,
+        dynamic_slippage=not args.no_dynamic_slippage,
+    )
+    if mismatched:
+        logger.warning(
+            "週の最適化と違う設定のため最適パラメータ（JSON）を保存しなかった: %s/%s 引数=%s",
+            args.market,
+            args.symbol,
+            ", ".join(mismatched),
+        )
+        return
 
     json_path = save_optimal_params_json(result_df, args.market, args.symbol, sort_by=args.sort_by)
     if not json_path:
