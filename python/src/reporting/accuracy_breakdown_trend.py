@@ -12,6 +12,10 @@ by_magnitude（|予想| の五分位 q1〜q5）を毎日書くが、読み返す
 - version_since の列（両方の表の右端、#2336）は、各欄の版の境の時刻（鍵の無い古い JSON・None は
   空。accuracy_trend の _set_version と同じ扱い）。要約は版の境ごとにも分け、同じ版の日だけで直近
   N 日と重み付き平均を取り、入れ替え・学び直しの前の版の日を今の版の平均に入れない
+- magnitude_basis の列（区分の右、#3279）は、by_magnitude の五分位の切り方の印（欄の
+  magnitude_basis）。印の無い前の JSON は市場を混ぜて切った分位なので LEGACY_MAGNITUDE_BASIS に
+  する。by_sector の行は空。要約は切り方ごとにも分け、混ぜて切った日と市場ごとに切った日を
+  同じ平均に入れない
 """
 
 import math
@@ -26,6 +30,9 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 BREAKDOWN_KINDS: dict[str, str] = {"sector": "by_sector", "magnitude": "by_magnitude"}
+MAGNITUDE_BASIS_COLUMN = "magnitude_basis"
+# 印の無い前の JSON の by_magnitude の切り方（市場を混ぜた順位）
+LEGACY_MAGNITUDE_BASIS = "pooled"
 BREAKDOWN_METRICS: tuple[str, ...] = (
     "direction_accuracy",
     "majority_baseline_accuracy",
@@ -35,13 +42,23 @@ BREAKDOWN_METRICS: tuple[str, ...] = (
 )
 _GROUP_COLUMNS = ["model", "horizon", "kind", "bucket"]
 _KEY_COLUMNS = ["date"] + _GROUP_COLUMNS
-_BASE_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(BREAKDOWN_METRICS) + [VERSION_COLUMN]
+_BASE_COLUMNS = (
+    _KEY_COLUMNS + [MAGNITUDE_BASIS_COLUMN, "n_scored"] + list(BREAKDOWN_METRICS) + [VERSION_COLUMN]
+)
 _SUMMARY_COLUMNS = (
     _GROUP_COLUMNS
+    + [MAGNITUDE_BASIS_COLUMN]
     + ["first_date", "last_date", "n_days", "n_scored_total"]
     + [f"{metric}_wavg" for metric in BREAKDOWN_METRICS]
     + [VERSION_COLUMN]
 )
+
+
+def _magnitude_basis(section: dict, kind: str) -> str:
+    if kind != "magnitude":
+        return ""
+    basis = section.get(MAGNITUDE_BASIS_COLUMN)
+    return basis if isinstance(basis, str) else LEGACY_MAGNITUDE_BASIS
 
 
 def _report_rows(report: dict, kind: str) -> list[dict]:
@@ -63,6 +80,7 @@ def _report_rows(report: dict, kind: str) -> list[dict]:
                 continue
             since = section.get(VERSION_COLUMN)
             version = since if isinstance(since, str) else ""
+            basis = _magnitude_basis(section, kind)
             for bucket, bucket_section in sorted(breakdown.items()):
                 if not isinstance(bucket_section, dict):
                     continue
@@ -72,6 +90,7 @@ def _report_rows(report: dict, kind: str) -> list[dict]:
                     "horizon": str(horizon),
                     "kind": kind,
                     "bucket": str(bucket),
+                    MAGNITUDE_BASIS_COLUMN: basis,
                     "n_scored": number_or_nan(bucket_section.get("n_scored")),
                 }
                 for metric in BREAKDOWN_METRICS:
@@ -105,17 +124,21 @@ def summarize_breakdown_trend(df: pd.DataFrame, window: int) -> pd.DataFrame:
 
     直近 window 日は、モデル・ホライズン・版の境（version_since）の組ごとに行のある日を新しい
     順に数える。列の <物差し>_wavg は、値と n_scored の読める行の sum(値×n_scored)/sum(n_scored)。
-    版の境の違う日は別の行にし、同じ平均に入れない（#2336）。
+    版の境の違う日は別の行にし、同じ平均に入れない（#2336）。by_magnitude の切り方の違う日も
+    同じように別の行にする（#3279）。
     """
     if window < 1:
         raise ValueError(f"window は1以上: {window}")
     summaries: list[dict] = []
-    for _, pair in df.groupby(["model", "horizon", VERSION_COLUMN], sort=True):
+    pair_keys = ["model", "horizon", VERSION_COLUMN, MAGNITUDE_BASIS_COLUMN]
+    for _, pair in df.groupby(pair_keys, sort=True):
         version = str(pair[VERSION_COLUMN].iloc[0])
+        basis = str(pair[MAGNITUDE_BASIS_COLUMN].iloc[0])
         recent_days = sorted(pair["date"].unique())[-window:]
         recent = pair[pair["date"].isin(recent_days)]
         for keys, group in recent.groupby(_GROUP_COLUMNS, sort=True):
             summary: dict[str, Any] = dict(zip(_GROUP_COLUMNS, keys))
+            summary[MAGNITUDE_BASIS_COLUMN] = basis
             summary[VERSION_COLUMN] = version
             summary.update(
                 {

@@ -31,6 +31,7 @@ from src.domain.daily_rank_corr_basis import DAILY_RANK_CORR_BASIS
 from src.prediction import challenger_window
 from src.prediction.accuracy_report_summary import (
     _ACCURACY_COLUMNS,
+    MAGNITUDE_BASIS,
     _base_days,
     _breakdown,
     _magnitude_breakdown,
@@ -171,6 +172,7 @@ def build_horizon_report(
             "top_misses": _top_misses(today, top_n),
             "by_market": _breakdown(today, today["market"]),
             "by_magnitude": _magnitude_breakdown(today),
+            "magnitude_basis": MAGNITUDE_BASIS,
             "by_sector": (
                 _sector_breakdown(today_rows, sector_getter) if sector_getter is not None else {}
             ),
