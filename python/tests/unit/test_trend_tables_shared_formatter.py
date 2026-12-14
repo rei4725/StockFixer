@@ -10,6 +10,7 @@ import pandas as pd
 
 from src.reporting.accuracy_trend import format_trend_markdown
 from src.reporting.rule_accuracy_trend import format_rule_trend_markdown
+from src.reporting.rule_excess_trend import format_rule_excess_markdown
 from src.reporting.shadow_trend import format_shadow_markdown
 
 
@@ -69,6 +70,12 @@ def test_format_trend_markdown_same_as_before():
 def test_format_rule_trend_markdown_same_as_before():
     for df in (_sample(), _empty()):
         assert format_rule_trend_markdown(df) == _old_format(df, _old_f4_cell)
+
+
+def test_format_rule_excess_markdown_same_as_before():
+    # rule_excess_trend.py にあった _cell も同じ本文の写しだった（#3310）
+    for df in (_sample(), _empty()):
+        assert format_rule_excess_markdown(df) == _old_format(df, _old_f4_cell)
 
 
 def test_format_shadow_markdown_same_as_before():
