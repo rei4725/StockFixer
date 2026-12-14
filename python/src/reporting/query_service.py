@@ -249,6 +249,15 @@ def _check_target_month(target_month: str | None) -> None:
         )
 
 
+def check_target_month(target_month: str | None) -> None:
+    """月次KPIの対象の月を確かめる公開の入口（CLI の --month 向け、#3248）。
+
+    決まりは get_monthly_report_summary と同じ。省略か今の月だけを通し、
+    それ以外は MonthlyReportMonthError を投げる。
+    """
+    _check_target_month(target_month)
+
+
 def get_monthly_report_summary(
     target_month: str | None = None,
     *,
