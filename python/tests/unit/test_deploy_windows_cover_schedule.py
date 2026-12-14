@@ -33,6 +33,7 @@ _PROTECTED_JOBS = (
     "nightly_backtest_promotion",
     "weekly_model_training",
     "weekly_walk_forward_report",
+    "nightly_strategy_factory",
 )
 
 _CRON_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -144,7 +145,7 @@ def test_moving_retry_minute_breaks_cover() -> None:
     assert any(g.startswith("daily_settle_orders_retry ") for g in gaps)
 
 
-@pytest.mark.parametrize("index", range(7))
+@pytest.mark.parametrize("index", range(8))
 def test_dropping_any_window_breaks_cover(index: int) -> None:
     windows = _load_windows()
     if index >= len(windows):
