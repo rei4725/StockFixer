@@ -122,7 +122,7 @@ class TestFormatPaperWeeklySummary(unittest.TestCase):
         )
         self.assertEqual(
             lines[2],
-            "　部分の週 -｜分割の取れない銘柄 -｜週末の終値の無い銘柄 -",
+            "　部分の週 -｜分割の取れない銘柄 -｜週末の終値の無い銘柄 -｜記録待ちの分割の銘柄 -",
         )
         self.assertNotIn("0.00%", text)
         self.assertNotIn("0件", text)
@@ -149,6 +149,38 @@ class TestFormatPaperWeeklySummary(unittest.TestCase):
         self.assertIn("部分の週 -", text)
         self.assertNotIn("はい", text)
         self.assertNotIn("いいえ", text)
+
+
+class TestPendingSplitCount(unittest.TestCase):
+    """2行目の末に記録待ちの分割の銘柄の数を書くこと（#3317）"""
+
+    def test_pending_split_step_count_written(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        row = {**_WEEK["markets"]["jp"], "pending_split_step": ["7203", "6758"]}
+        lines = format_paper_weekly_summary({**_WEEK, "markets": {"jp": row}}).split("\n")
+        self.assertEqual(
+            lines[2],
+            "　部分の週 いいえ｜分割の取れない銘柄 0｜週末の終値の無い銘柄 0"
+            "｜記録待ちの分割の銘柄 2",
+        )
+
+    def test_empty_list_is_zero(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        row = {**_WEEK["markets"]["jp"], "pending_split_step": []}
+        lines = format_paper_weekly_summary({**_WEEK, "markets": {"jp": row}}).split("\n")
+        self.assertTrue(lines[2].endswith("｜記録待ちの分割の銘柄 0"))
+
+    def test_old_week_without_field_is_dash(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        null_row = {**_WEEK["markets"]["jp"], "pending_split_step": None}
+        for name, row in (("missing", _WEEK["markets"]["jp"]), ("null", null_row)):
+            with self.subTest(row=name):
+                lines = format_paper_weekly_summary({**_WEEK, "markets": {"jp": row}}).split("\n")
+                self.assertTrue(lines[2].endswith("｜記録待ちの分割の銘柄 -"))
+                self.assertNotIn("記録待ちの分割の銘柄 0", lines[2])
 
 
 _DRAWDOWN_KEYS = (
