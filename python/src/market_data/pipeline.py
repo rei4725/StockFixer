@@ -115,6 +115,8 @@ def fetch_stock_data_with_features(
     full_fetched = False
     # 全期間を取った回の、Stock Splits の列を落とす前の足（#3220）
     full_bars: Optional[pd.DataFrame] = None
+    # 取り直した足。まだ DB に無いため、週足・月足の暖めはここから取る（#3243）
+    refetched: Optional[pd.DataFrame] = None
 
     # start_date, end_date自動決定（5年前〜現在をデフォルトとする）
     if end_date is None:
@@ -182,7 +184,7 @@ def fetch_stock_data_with_features(
                 # 窓より前まで広げた足は全部保存し、特徴量は今までどおり窓の中で作る（#1392）
                 df = bars_from(fresh_data, start_date)
                 full_fetched = True
-                full_bars = fresh_data
+                full_bars = refetched = fresh_data
             # 差分のみ保存（全件再保存より効率的）。分割のときは全期間を上書きする
             bars_to_save = fresh_data
             if fresh_data is not None and not fresh_data.empty:
@@ -274,6 +276,7 @@ def fetch_stock_data_with_features(
         full_data = drop_nan_ohlc_bars(drop_unclosed_bars(full_data, market), market, symbol)
         if full_data is not None and not full_data.empty:
             df = bars_from(full_data, start_date)
+            refetched = full_data
             raw_data_to_save = _save_or_defer_raw(market, symbol, full_data, defer_raw_save)
             steps = split_residual_steps(market, symbol, df, full_data)
     if steps:
@@ -293,7 +296,7 @@ def fetch_stock_data_with_features(
     quality_result = run_quality_checks(market, symbol, df)
 
     # テクニカル指標を追加。週足・月足は窓より前の DB の足で暖める（#2363）
-    df = add_technical_indicators(df, warmup=_warmup_bars(market, symbol, df))
+    df = add_technical_indicators(df, warmup=_warmup_bars(market, symbol, df, refetched))
 
     # クロスアセット（R-306：VIX / USD/JPY / 米国10年債利回り）と
     # 追加マクロ（R-201：S&P500 / ドルインデックス / 金先物）を取得する
@@ -392,13 +395,20 @@ def fetch_stock_data_with_features(
     return (market, symbol, data, raw_data_to_save, quality_result)
 
 
-def _warmup_bars(market: str, symbol: str, df: pd.DataFrame) -> Optional[pd.DataFrame]:
-    """窓の最初の足より前の DB の足を、週足・月足の暖めの分として返す（#2363）。"""
+def _warmup_bars(
+    market: str, symbol: str, df: pd.DataFrame, refetched: Optional[pd.DataFrame] = None
+) -> Optional[pd.DataFrame]:
+    """窓の最初の足より前の足を、週足・月足の暖めの分として返す（#2363）。
+
+    取り直した足があれば、DB の分割前の足ではなくその窓より前の分を使う（#3243）。
+    """
     if df is None or df.empty or not isinstance(df.index, pd.DatetimeIndex):
         return None
     first = df.index.min()
     warm_start = (first - timedelta(days=_MTF_WARMUP_DAYS)).strftime("%Y-%m-%d")
     warm_end = (first - timedelta(days=1)).strftime("%Y-%m-%d")
+    if refetched is not None:
+        return refetched[(refetched.index >= warm_start) & (refetched.index < first)]
     try:
         return get_raw_ohlcv_from_db(market, symbol, warm_start, warm_end)
     except Exception as e:
