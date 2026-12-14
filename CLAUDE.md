@@ -146,7 +146,7 @@ utils/            道具だけ（DB, logging, retry, path, 外部 API の薄い�
 - `domain/regime_weights.py` — レジーム別のセクターの重みの表
 - `domain/jp_market_holidays.py` — 東証の休場日の表と営業日の判定
 - `domain/sector_cap.py` — セクターごとの保有の上限で候補を絞るルール関数
-- `domain/signal_rules.py` — 売買シグナルの判断の純粋関数（`utils/signal_generator.py` の `SignalGenerator` が値を渡して呼ぶ）
+- `domain/signal_rules.py` — 売買シグナルの判断の純粋関数（`backtest/signal_generator.py` の `SignalGenerator` が値を渡して呼ぶ）
 - `infrastructure/` — ポートの実装アダプタ (yfinance / Discord / log / in-memory / `infrastructure/persistence/`: domain のリポジトリ／sink ポートを実装する Postgres アダプタ、1 テーブル 1 モジュール)
 
 ### Key Data Types (defined in each BC's `types.py`)

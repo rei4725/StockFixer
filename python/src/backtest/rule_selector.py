@@ -107,7 +107,8 @@ def evaluate_all_symbols(
     Returns:
         {"evaluated": int, "effective": int, "skipped": int, "errors": int,
          "symbol_errors": int, "other_errors": int, "failed_symbols": list[str],
-         "best_rule_counts": dict[str, int], "skipped_kept_sell_only": int}
+         "best_rule_counts": dict[str, int], "skipped_kept_sell_only": int,
+         "skipped_deleted_symbols": list[str], "skipped_kept_sell_only_symbols": list[str]}
         symbol_errors は評価が例外で落ちた銘柄の数、other_errors は errors のうち銘柄でない失敗の数、
         failed_symbols は落ちた銘柄の `market/symbol: error`（先頭5件と「ほか N 件」、#2509）。
         skipped は有効ルールなしの銘柄の数、errors は値段の取得の失敗か終値の全欠けか、
@@ -132,6 +133,9 @@ def evaluate_all_symbols(
     # 見える化だけの数（#2722）。選び方・書き込み・知らせには効かない
     skipped_kept_sell_only = 0
     best_rule_counts: dict[str, int] = {}
+    # 有効ルールなしで行を消した銘柄と売りだけで残した銘柄の名前（#3253）。見える化だけ
+    skipped_deleted_symbols: list[str] = []
+    skipped_kept_sell_only_symbols: list[str] = []
 
     held_symbols: set[str] | None = None
     try:
@@ -170,12 +174,14 @@ def evaluate_all_symbols(
                     # 基準を外れたルールで新規買いが出ないよう、売りだけの印を立てる（#1797）
                     mark_rule_best_sell_only(market=market, symbol=symbol)
                     skipped_kept_sell_only += 1
+                    skipped_kept_sell_only_symbols.append(symbol)
                     logger.info(
                         f"  [{symbol}] 有効ルールなし → 保有中か不明なので行を売りだけで残す"
                     )
                 else:
                     # 前の週の有効の行を残すと、基準を外れたルールで新規買いが出る（#1275）
                     delete_rule_best(market=market, symbol=symbol)
+                    skipped_deleted_symbols.append(symbol)
                     logger.info(f"  [{symbol}] 有効ルールなし → 前の行を消してスキップ")
                 skipped += 1
                 continue
@@ -234,6 +240,9 @@ def evaluate_all_symbols(
         # 行を消した数は skipped - skipped_kept_sell_only（#2722）
         "best_rule_counts": best_rule_counts,
         "skipped_kept_sell_only": skipped_kept_sell_only,
+        # 飛ばした銘柄の名前を全部、評価した順に（#3253）。件数で切らない
+        "skipped_deleted_symbols": skipped_deleted_symbols,
+        "skipped_kept_sell_only_symbols": skipped_kept_sell_only_symbols,
     }
     logger.info(
         f"ルール評価完了: 評価={evaluated}  有効={effective}  スキップ={skipped}  失敗={errors}"

@@ -115,7 +115,8 @@ def test_not_refetched_run_reads_warmup_from_db():
     assert len(reads) == 1
     assert reads[0].args[:3] == ("jp", "7203", "2021-01-06")
     assert reads[0].args[3] == "2026-01-04"
-    assert warmup["Close"].tolist() == _bars("2024-01-01", "2026-01-02", 2.0)["Close"].tolist()
+    # DB の暖めの足は分割前（2倍）のままで、窓の最初の足との間に段差があるため使わない（#3252）
+    assert warmup is not None and warmup.empty
 
 
 def test_refetched_warmup_is_limited_to_five_years():
