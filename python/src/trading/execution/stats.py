@@ -72,6 +72,9 @@ class OrderExecutionStats(TypedDict):
     # DD の率と新規の株数を縮める倍率。測れなかった朝は None（#3349）
     dd_ratio: float | None
     dd_scale: float | None
+    # VIX と新規の株数を縮める倍率。新規を止めた・読めなかった朝は None（#3382）
+    vix: float | None
+    vix_scale: float | None
 
 
 def _new_stats() -> OrderExecutionStats:
@@ -115,6 +118,8 @@ def _new_stats() -> OrderExecutionStats:
         "consecutive_loss_limit": None,
         "dd_ratio": None,
         "dd_scale": None,
+        "vix": None,
+        "vix_scale": None,
     }
 
 
