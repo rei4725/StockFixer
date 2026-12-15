@@ -110,7 +110,7 @@ def test_rebalance_writes_the_same_nine_values(settings):
 
 
 def test_outcome_fields_match_insert_and_notification_parameters():
-    from src.reporting.discord.notifications_model import send_allocation_rebalance_report
+    from src.reporting.discord.notifications_allocation import send_allocation_rebalance_report
     from src.trading.allocation_strategy.repository import insert_snapshot
 
     names = [f.name for f in fields(RebalanceOutcome)]

@@ -26,6 +26,9 @@ from src.reporting.discord.discord_text import (
     DISCORD_MINUTE_FORMAT,
     jst_time_field,
 )
+from src.reporting.discord.notifications_allocation import (  # noqa: F401  # re-export（#3397）
+    send_allocation_rebalance_report,
+)
 from src.reporting.discord.notifications_db import (  # noqa: F401  # re-export（#2606）
     send_backup_completion,
     send_db_maintenance_completion,
@@ -43,7 +46,6 @@ from src.reporting.discord.notifications_features import (  # noqa: F401  # re-e
     send_shap_notification,
 )
 from src.reporting.discord.notifications_model import (  # noqa: F401  # re-export（#497 第4弾）
-    send_allocation_rebalance_report,
     send_factory_completion,
     send_factory_failure,
     send_optimization_completion,
