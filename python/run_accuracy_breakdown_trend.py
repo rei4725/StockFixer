@@ -1,7 +1,8 @@
 """
 採点の JSON の内訳の流れの表を出すスクリプト（#1927。CLI ラッパー）
 
-results/accuracy の日ごとの JSON の by_sector か by_magnitude を読み、区分ごとの直近 N 日の
+results/accuracy の日ごとの JSON の by_sector・by_magnitude・by_market_sector（--kind
+market_sector。区分は <市場>:<業種>、#3335）のどれかを読み、区分ごとの直近 N 日の
 n_scored で重みを付けた平均（--view summary）か日ごとの行（--view daily）を CSV か Markdown で出す。
 読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 """
