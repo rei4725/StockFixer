@@ -30,6 +30,7 @@ from src.reporting.monthly_direction import direction_lines
 from src.reporting.monthly_drift import drift_section_lines
 from src.reporting.monthly_format import _f2, _pct
 from src.reporting.monthly_horizon_exit import horizon_exit_lines
+from src.reporting.monthly_index_strategies import index_strategies_lines
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
 from src.reporting.monthly_ops_alerts import ops_alerts_lines
 from src.reporting.monthly_order_gate import order_gate_lines
@@ -267,6 +268,7 @@ def save_monthly_report_to_file(
     roundtrip_orders_loader: Optional[OrdersLoader] = None,
     roundtrip_split_loader: Optional[SplitLoaderFactory] = None,
     regime_leverage_rows_loader: Optional[RegimeLeverageRowsLoader] = None,
+    index_strategies_dir: Optional[str] = None,
 ) -> str:
     """
     月次KPIサマリーを Markdown ファイルとして保存する（R-203）。
@@ -286,6 +288,8 @@ def save_monthly_report_to_file(
             返す作り手。合成ルートが渡す（#3012）
         regime_leverage_rows_loader: 紙のレジームレバレッジ戦略の regime_leverage_log の行の
             読み手。合成ルートが渡す。None ならその節は「データなし」（#3140）
+        index_strategies_dir: 指数の流れの戦略のバックテストの結果の置き場。合成ルートが渡す。
+            None ならその節は「データなし」（#3347）
 
     Returns:
         保存先ファイルパス
@@ -399,6 +403,7 @@ def save_monthly_report_to_file(
             summary.target_month, roundtrip_orders_loader, roundtrip_split_loader
         ),
         *regime_leverage_lines(summary.target_month, regime_leverage_rows_loader),
+        *index_strategies_lines(index_strategies_dir, summary.target_month),
         *ops_alerts_lines(str(Path(get_results_dir()) / "ops_alerts"), summary.target_month),
     ]
 
