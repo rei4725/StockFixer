@@ -12,6 +12,7 @@ stop_cushion を出し、記録が取れない・記録待ちの段差がある�
 出す（#2222）。
 --summary を渡すと、始めからの騰落・最大の落ち込み・年率・Calmar・往復と勝ちの数の1行の表を
 出す（#3095）。日次の回の行の評価額は安値で測った値なので、落ち込みは終値で測るより深めに出る。
+--excursions を渡すと、1往復ごとの最悪と最良の増減率・損切りの線までの最小の余地の表を出す（#3390）。
 --regime-weeks N を渡すと、記録の代わりに SPY の日足を yfinance から読み、直近 N 週の週の最後の足
 ごとに終値・200日線・離れ・ATR14・regime_up の表を出す（#3159）。判定と記録は変えない。
 """
@@ -32,6 +33,7 @@ from src.reporting.regime_leverage_trend import (
     build_regime_weeks_table,
     format_regime_leverage_trend_markdown,
 )
+from src.reporting.regime_leverage_trip_excursions import build_regime_leverage_trip_excursions
 from src.trading.paper_drawdown import annualized_return, calmar, max_drawdown
 from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
 from src.trading.regime_leverage_strategy.service import load_spy_daily_frame
@@ -61,6 +63,12 @@ def parse_args():
         action="store_true",
         help="始めからの騰落・最大の落ち込み・年率・Calmar・往復と勝ちの数の1行の表を出す"
         "（評価額は日次の回の安値で測るため、落ち込みは終値より深めに出る）",
+    )
+    parser.add_argument(
+        "--excursions",
+        action="store_true",
+        help="日ごとの表の代わりに、1往復ごとの最悪と最良の増減率と損切りの線までの最小の余地の"
+        "表を出す（評価額と SPY の値は日次の回の安値で測る）",
     )
     parser.add_argument(
         "--regime-weeks",
@@ -97,6 +105,8 @@ def _build_table(args) -> pd.DataFrame:
         )
     if args.trades:
         return build_regime_leverage_round_trips(rows)
+    if args.excursions:
+        return build_regime_leverage_trip_excursions(rows)
     # 建てた日の単位の株数と損切りの線を、分割の後の行で今の単位に直す（#3378）
     split_factor = split_factor_reader(YFinanceMarketDataAdapter(), REGIME_LEVERAGE_SYMBOL)
     return build_regime_leverage_trend(rows, split_factor=split_factor)
