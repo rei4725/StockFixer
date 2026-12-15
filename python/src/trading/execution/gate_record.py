@@ -256,6 +256,10 @@ class RuleGateRecord:
     daily_loss_limit: Optional[float] = None
     consecutive_losses: Optional[int] = None
     consecutive_loss_limit: Optional[int] = None
+    # DD 適応縮小の率と株数の倍率（#3374。8:50 の #3349 と同じ鍵）。判定には使わない。
+    # ゲートを評価できなかった日・DD の率が読めないか数でない日は None
+    dd_ratio: Optional[float] = None
+    dd_scale: Optional[float] = None
     correlation_gate_allowed: Optional[bool] = None
     correlation_gate_reason: Optional[str] = None
     enc: Optional[float] = None

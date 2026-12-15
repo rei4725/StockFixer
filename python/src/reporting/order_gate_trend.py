@@ -30,6 +30,8 @@
 - 相関ゲートが ENC を数えた銘柄（correlation_symbols）は、どれかの記録に鍵があるときだけ、
   銘柄を記録の順に空白でつないだ文字列にして、断りの数の列のさらに右に置く（#2754）。
   空のリストは空の文字、鍵の無い記録・null は欠け
+- DD の率と縮めの倍率（dd_ratio・dd_scale）は、どれかの記録に片方でも鍵があるときだけ、
+  2つそろえて銘柄の列のさらに右に置く（#3375）。鍵の無い記録（今の 16:30 も）・null・数でない値は欠け
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -116,6 +118,8 @@ REJECT_COUNT_COLUMNS: tuple[str, ...] = (
 )
 # 相関ゲートが ENC を数えた銘柄の列（#2754）。どれかの記録に鍵があるときだけ、表の右端に置く
 CORRELATION_SYMBOLS_COLUMN = "correlation_symbols"
+# DD の率と縮めの倍率の列（#3375）。どれかの記録に鍵があるときだけ、2つそろえて表の右端に置く
+DD_COLUMNS: tuple[str, ...] = ("dd_ratio", "dd_scale")
 SKIP_PREFIX = "skip_"
 _KEY_COLUMNS = ["date", "route"]
 _BASE_COLUMNS = (
@@ -272,6 +276,10 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
     for row, record in zip(rows, records):
         for key in symbols:
             row[key] = _symbols(record.get(key))
+    dd = list(DD_COLUMNS) if any(key in r for r in records for key in DD_COLUMNS) else []
+    for row, record in zip(rows, records):
+        for key in dd:
+            row[key] = _number(record.get(key))
     columns = (
         _BASE_COLUMNS
         + [SKIP_PREFIX + k for k in reason_keys]
@@ -282,10 +290,13 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
         + failures
         + rejects
         + symbols
+        + dd
     )
     df = pd.DataFrame(rows, columns=columns)
     for column in symbols:
         df[column] = df[column].astype("string")
+    for column in dd:
+        df[column] = df[column].astype("Float64")
     for column in consecutive + n_symbols + failures + rejects:
         df[column] = df[column].astype("Int64")
     for column in params:
