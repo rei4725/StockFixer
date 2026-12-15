@@ -31,6 +31,7 @@ def _port(last_bar: str, lows=None, volumes=None) -> MagicMock:
     for day, value in (volumes or {}).items():
         df.loc[pd.Timestamp(day), "Volume"] = value
     port = MagicMock()
+    port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
     port.get_stock_data.return_value = df
     port.get_forex_data.return_value = pd.DataFrame({"Close": [146.0]}, index=[idx[-1]])
     return port
