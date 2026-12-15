@@ -7,16 +7,33 @@ DD の基準の更新・リスクのゲート・相関ゲートが落ちた日�
 from dataclasses import replace
 
 from config.settings import CORRELATION_ENC_THRESHOLD
-from src.trading.risk_manager import RiskManager
+from config.trading_policy import MAX_ACCEPTABLE_DRAWDOWN
+from src.trading.risk_manager import RiskManager, compute_dd_capital_scale
 from src.trading.types import CorrelationGateResult, TradingGateStatus
 from src.utils.logger import get_logger
 
-from .gate_record import _int_or_none
+from .gate_record import _float_or_none, _int_or_none
 from .stats import OrderExecutionStats
 
 logger = get_logger(__name__)
 
 _GATE_ERROR_REASON = "新規にだけ使うゲートを評価できない"
+
+
+def _dd_values(risk: RiskManager) -> tuple[float | None, float | None]:
+    """DD の率と、calc_position_size と同じ形で出した株数の倍率を返す（#3349）。
+
+    記録に写すだけで、判定と株数には使わない。読めない・数でない値は両方 None にする。
+    """
+    try:
+        raw = risk.get_current_dd_ratio()
+    except Exception:
+        logger.warning("[exec] DD の率を読めず、記録の dd_ratio・dd_scale は null", exc_info=True)
+        return None, None
+    ratio = _float_or_none(raw)
+    if ratio is None:
+        return None, None
+    return ratio, compute_dd_capital_scale(ratio, MAX_ACCEPTABLE_DRAWDOWN)
 
 
 def _evaluate_entry_gate(
@@ -40,6 +57,9 @@ def _evaluate_entry_gate(
             "consecutive_loss_limit": _int_or_none(gate_status.consecutive_loss_limit),
         }
     )
+    # DD 適応縮小の率と倍率を記録に写す（#3349）。読めない朝は None で、判定は変えない
+    dd_ratio, dd_scale = _dd_values(risk)
+    stats.update({"dd_ratio": dd_ratio, "dd_scale": dd_scale})
     # --- 当日取引可否: 不合格なら新規（買い・ショート）だけ止め、決済は続ける（#874） ---
     if not gate_status.is_allowed:
         logger.warning(

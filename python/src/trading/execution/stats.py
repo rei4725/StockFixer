@@ -69,6 +69,9 @@ class OrderExecutionStats(TypedDict):
     # リスクゲートの連続損失の数と上限。ゲートを評価できなかった朝は None（#2239）
     consecutive_losses: int | None
     consecutive_loss_limit: int | None
+    # DD の率と新規の株数を縮める倍率。測れなかった朝は None（#3349）
+    dd_ratio: float | None
+    dd_scale: float | None
 
 
 def _new_stats() -> OrderExecutionStats:
@@ -110,6 +113,8 @@ def _new_stats() -> OrderExecutionStats:
         "order_details": [],
         "consecutive_losses": None,
         "consecutive_loss_limit": None,
+        "dd_ratio": None,
+        "dd_scale": None,
     }
 
 
