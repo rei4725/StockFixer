@@ -14,6 +14,7 @@ import sys
 
 import pandas as pd
 
+from src.reporting.cli_output import write_cli_text
 from src.reporting.paper_weekly_trend import (
     format_paper_weekly_markdown,
     load_paper_weekly_trend,
@@ -74,11 +75,7 @@ def main():
     text = (
         df.to_csv(index=False) if args.format == "csv" else format_paper_weekly_markdown(df) + "\n"
     )
-    if args.output:
-        with open(args.output, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-    else:
-        sys.stdout.write(text)
+    write_cli_text(text, args.output)
 
 
 if __name__ == "__main__":
