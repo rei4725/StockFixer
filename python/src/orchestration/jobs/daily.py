@@ -5,7 +5,6 @@
 """
 
 import threading
-from collections import Counter
 from datetime import date
 
 from src.orchestration.jobs.accuracy_check_stage import accuracy_check_stage
@@ -35,12 +34,9 @@ from src.orchestration.jobs.common import (
     _notify_stage_failure,
     _skip_if_jp_market_closed,
 )
+from src.orchestration.jobs.data_fetch_stage import data_fetch_stage
 from src.orchestration.jobs.drift_check import run_daily_drift_check
 from src.orchestration.jobs.earnings_calendar_stage import refresh_earnings_calendar_stage
-from src.orchestration.jobs.features_marker import (
-    current_code_version,
-    record_features_version_if_covered,
-)
 from src.orchestration.jobs.live_fill_sync import sync_live_fills_after_fill
 from src.orchestration.jobs.prediction_errors import notify_prediction_errors
 from src.orchestration.jobs.prediction_saved_marker import (
@@ -56,7 +52,6 @@ from src.orchestration.jobs.scoring_stage import (
 )
 from src.orchestration.jobs.stale_prediction_notice import notify_stale_prediction
 from src.orchestration.jobs.unavailable_gates import (
-    _raise_if_fetch_mostly_unavailable,
     _raise_if_order_market_predictions_missing,
     _rule_signals_mostly_unavailable,
     order_market_predictions_mostly_missing,
@@ -96,31 +91,8 @@ def run_daily_pipeline():
         send_daily_pipeline_error,
     )
 
-    # 1. データ取得（CRITICAL: 失敗時はパイプライン停止 + Discord通知）
-    logger.info("[1/6] データ取得開始")
-    from src.infrastructure.discord_notification_adapter import DiscordNotificationAdapter
-    from src.market_data.pipeline import run_batch_pipeline
-    from src.watchlist.batch_runner import load_target_symbols
-
-    market_totals: Counter[str] = Counter()  # [3/6] の jp の欠けの線にも使う（#1438）
-    tasks: list = []  # 最後の決算日の取り直しにも使う（#2201）
-    # stock_features を作り直すコードの版（夜間の仮の入れ替えが、今の版の特徴量かを見る）
-    features_version = current_code_version()
-    try:
-        tasks = load_target_symbols(include_held=True)
-        batch_result = run_batch_pipeline(tasks, notification_port=DiscordNotificationAdapter())
-        market_totals = Counter(str(getattr(t, "market", "")) for t in tasks)
-        _raise_if_fetch_mostly_unavailable(len(tasks), batch_result, market_totals)
-        # 作れなかった銘柄が 1 - MIN_COVERAGE を超えた回は書かない。失敗しても投げない（#1710）
-        record_features_version_if_covered(
-            features_version, len(tasks), batch_result, market_totals
-        )
-        logger.info("[1/6] データ取得完了")
-    except Exception as e:
-        if _handle_stage_error(
-            PipelineStage.CRITICAL, "[1/6] データ取得", e, send_daily_pipeline_error
-        ):
-            raise
+    # 1. データ取得（CRITICAL: 失敗時はパイプライン停止 + Discord通知。#3362）
+    tasks, market_totals = data_fetch_stage(send_daily_pipeline_error)
 
     # 2. 前日予測の精度チェック（NON_CRITICAL: 失敗しても後続処理を継続）
     # 3 で当日分の prediction_results を保存する前に読む（Delete-Insert 対策）。

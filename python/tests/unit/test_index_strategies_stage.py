@@ -150,6 +150,88 @@ def test_stage_failure_warns_and_writes_nothing(tmp_path):
     assert os.listdir(tmp_path) == []
 
 
+def _read_record(record_dir) -> dict:
+    with open(os.path.join(str(record_dir), "2026-12-05.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_stage_record_written(tmp_path):
+    from src.orchestration.jobs.index_strategies_stage import _default_params
+
+    out, rec = tmp_path / "out", tmp_path / "rec"
+    path = run_index_strategies_backtest_stage(_TODAY, _fake_fetch, str(out), record_dir=str(rec))
+
+    record = _read_record(rec)
+    assert path == os.path.join(str(out), "2026-12-05.json")
+    assert record["outcome"] == "written"
+    assert record["path"] == path
+    assert record["error"] is None
+    assert record["params"] == asdict(_default_params())
+    assert os.listdir(out) == ["2026-12-05.json"]
+
+
+def test_stage_record_fresh(tmp_path):
+    from src.orchestration.jobs.index_strategies_stage import _default_params
+
+    out, rec = tmp_path / "out", tmp_path / "rec"
+    out.mkdir()
+    (out / "2026-11-28.json").write_text(
+        _report_text_with(asdict(_default_params())), encoding="utf-8"
+    )
+
+    assert run_index_strategies_backtest_stage(_TODAY, MagicMock(), str(out), str(rec)) is None
+
+    record = _read_record(rec)
+    assert record["outcome"] == "fresh"
+    assert record["path"] is None
+    assert record["error"] is None
+    assert record["params"] == asdict(_default_params())
+
+
+def test_stage_record_failed(tmp_path):
+    out, rec = tmp_path / "out", tmp_path / "rec"
+    fetch = MagicMock(side_effect=RuntimeError("取得失敗"))
+
+    assert run_index_strategies_backtest_stage(_TODAY, fetch, str(out), str(rec)) is None
+
+    record = _read_record(rec)
+    assert record["outcome"] == "failed"
+    assert record["path"] is None
+    assert "取得失敗" in record["error"]
+    assert not out.exists() or os.listdir(out) == []
+
+
+def test_stage_record_write_failure_keeps_return(tmp_path):
+    out, rec = tmp_path / "out", tmp_path / "rec"
+    with (
+        patch(f"{_STAGE}.write_json_atomic", side_effect=OSError("書けない")),
+        patch(f"{_STAGE}.logger") as mock_logger,
+    ):
+        path = run_index_strategies_backtest_stage(_TODAY, _fake_fetch, str(out), str(rec))
+
+    assert path == os.path.join(str(out), "2026-12-05.json")
+    mock_logger.warning.assert_called_once()
+    assert not rec.exists() or os.listdir(rec) == []
+
+
+def test_stage_no_record_when_only_output_dir_given(tmp_path):
+    results = tmp_path / "results"
+    with patch("src.utils.data_path_utils.get_results_dir", return_value=str(results)):
+        run_index_strategies_backtest_stage(_TODAY, _fake_fetch, str(tmp_path / "out"))
+
+    assert not results.exists()
+
+
+def test_stage_record_defaults_under_results_when_no_dirs(tmp_path):
+    with patch("src.utils.data_path_utils.get_results_dir", return_value=str(tmp_path)):
+        path = run_index_strategies_backtest_stage(_TODAY, _fake_fetch)
+
+    record = _read_record(tmp_path / "index_strategies_stage")
+    assert record["outcome"] == "written"
+    assert record["path"] == path
+    assert path == os.path.join(str(tmp_path), "backtest", "index_strategies", "2026-12-05.json")
+
+
 def _complete_report_text() -> str:
     """今のコードの書く鍵がそろった結果のファイルの中身。"""
     return json.dumps({key: {} for key in REQUIRED_REPORT_KEYS})

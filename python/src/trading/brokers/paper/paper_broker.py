@@ -36,7 +36,7 @@ from src.trading.brokers.paper.fill import (
     record_trade_diff,
     reject_if_short_of_cash,
 )
-from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit
+from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit, split_adjusted_limit
 from src.trading.brokers.paper.order_queries import (
     read_pending_buy_order_id,
     read_pending_buy_symbols,
@@ -214,8 +214,13 @@ class PaperBroker(BrokerBase):
         settle_pending_orders と同じ足（HELD_SETTLE_PERIOD）と判定を使う。足を読めないときは投げる。
         require_closed_bar のときは、引けた足がまだ無い注文にも投げる（#3008、#3029）。
         today は判定の日で、16:30 の道は翌日を渡して今日の引けた足で見る（#3049）。
+        指値は 9:05 と同じく注文の後の分割で直し、直せないときは投げる（#3361）。
         """
         hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", HELD_SETTLE_PERIOD)
+        if market != "us" and not hist.empty:
+            limit_price = split_adjusted_limit(
+                self._market_data, symbol, limit_price, created_at, hist
+            )
         return closed_bar_reaches_limit(
             hist,
             market,

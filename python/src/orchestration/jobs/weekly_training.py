@@ -453,13 +453,14 @@ def _run_weekly_training_locked():
     # 予測精度チェック & ドリフト警告（NON_CRITICAL: 失敗しても継続）
     logger.info("予測精度チェック開始")
     try:
+        from src.orchestration.jobs.weekly_drift_alert import send_weekly_drift_alert
         from src.prediction.prediction_pipeline import run_accuracy_check
-        from src.reporting.discord.discord_utils import send_drift_alert
 
         summary = run_accuracy_check(
             horizon=1, model_name="production", model_version_filter="production"
         )
-        send_drift_alert(summary, horizon=1)
+        # 日次のドリフト検査と同じ物差し（最小サンプル数・中央値の線・止まった銘柄）で絞る（#3356）
+        send_weekly_drift_alert(summary, horizon=1)
     except Exception as e:
         _handle_stage_error(PipelineStage.NON_CRITICAL, "予測精度チェック", e)
 

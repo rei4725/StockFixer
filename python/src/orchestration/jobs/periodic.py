@@ -3,6 +3,7 @@
 月次 KPI レポートと戦略ファクトリー夜間バッチ。
 """
 
+import os
 from dataclasses import asdict
 from typing import TYPE_CHECKING, Optional, Sequence
 
@@ -72,6 +73,7 @@ def run_monthly_report_job() -> None:
         4. Discord に通知
     """
     from config.settings import DRIFT_ALERT_THRESHOLD, DRIFT_ALERT_WEEKS
+    from src.backtest.index_strategies_report import RESULTS_SUBDIR
     from src.infrastructure.persistence.analytics_query import PostgresAnalyticsQuery
     from src.prediction.baseline_metrics import baseline_metrics
     from src.prediction.challenger_window import current_production_changed_at
@@ -82,6 +84,7 @@ def run_monthly_report_job() -> None:
     from src.trading.paper_equity import _default_split_loader
     from src.trading.paper_equity_loaders import recording_split_loader
     from src.trading.regime_leverage_strategy import repository as regime_leverage_repository
+    from src.utils.data_path_utils import get_results_dir
     from src.utils.db import get_readonly_connection
 
     def _drift_checker():
@@ -114,6 +117,9 @@ def run_monthly_report_job() -> None:
             roundtrip_split_loader=_roundtrip_split_loader,
             # 紙のレジームレバレッジ戦略の節。同じく読み手を渡す（#3140）
             regime_leverage_rows_loader=regime_leverage_repository.load_regime_leverage_log,
+            # 指数の流れの戦略のバックテストの節。reporting は backtest を import しないので、
+            # 結果の置き場を渡す（#3347）
+            index_strategies_dir=os.path.join(get_results_dir(), RESULTS_SUBDIR),
         )
         logger.info("=== 月次レポート保存完了: %s ===", report_path)
     except Exception as e:
