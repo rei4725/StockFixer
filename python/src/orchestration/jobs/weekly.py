@@ -4,6 +4,7 @@
 ウォッチリスト更新・DB メンテナンス・A/B 評価・ルール評価。
 """
 
+from datetime import datetime
 from typing import Any
 
 from src.orchestration.job_errors import NonRetryableJobError
@@ -11,6 +12,7 @@ from src.orchestration.jobs.common import _is_first_week_of_month
 from src.orchestration.jobs.index_strategies_stage import run_index_strategies_backtest_stage
 from src.orchestration.jobs.scoring_stage import weekly_rule_scoring_stage
 from src.orchestration.jobs.symbol_master_job import run_symbol_master_refresh
+from src.orchestration.jobs.weekly_drift_marks import WeeklyDriftMarks, weekly_drift_marks
 from src.orchestration.jobs.weekly_optimization import (  # noqa: F401  re-export（#2584）
     run_weekly_optimization,
 )
@@ -39,34 +41,17 @@ def _load_accuracy_reports_for_weekly() -> list[dict] | None:
         return None
 
 
+def _weekly_drift_marks(summary: Any, changed_at: datetime | None) -> WeeklyDriftMarks:
+    """要注意の印と判定0銘柄の行を選ぶ（#3373・#3404。本体は weekly_drift_marks）。"""
+    return weekly_drift_marks(summary, changed_at)
+
+
 def _drift_flagged_for_weekly(summary: Any) -> set[tuple[str, str]] | None:
     """週報の要注意の印を付ける (market, symbol) を、日次のドリフト検査と同じ物差しで選ぶ（#3373）。
 
-    最小サンプル数に届かない銘柄を外し、線を全銘柄の中央値に合わせる（select_drifted_symbols）。
-    線を読めなければ既定の線で判定する。空の表・表でない値・選べないときは None を返し、
-    週報は今の印（正解率 0.45 以下）で送る。
+    空の表・表でない値・選べないときは None を返し、週報は今の印（正解率 0.45 以下）で送る。
     """
-    import pandas as pd
-
-    from src.reporting.drift_thresholds import (
-        DriftThresholds,
-        load_drift_thresholds,
-        select_drifted_symbols,
-    )
-
-    if not isinstance(summary, pd.DataFrame) or summary.empty:
-        return None
-    try:
-        thresholds = load_drift_thresholds()
-    except Exception as e:
-        logger.error("週報: ドリフトの線を読めず既定の線で印を付ける: %s", e, exc_info=True)
-        thresholds = DriftThresholds()
-    try:
-        triggered = select_drifted_symbols(summary, thresholds).triggered
-        return {(str(m), str(s)) for m, s in zip(triggered["market"], triggered["symbol"])}
-    except Exception as e:
-        logger.error("週報: 要注意の銘柄を選べず今の印で送る: %s", e, exc_info=True)
-        return None
+    return weekly_drift_marks(summary, None)[0]
 
 
 def _record_weekly_review(
@@ -100,7 +85,8 @@ def run_weekly_report():
     failed_stages: list[str] = []
     logger.info("=== 週次レポート生成開始 ===")
     try:
-        from datetime import datetime, timedelta
+        from datetime import timedelta
+        from functools import partial
 
         from src.infrastructure.llm.factory import get_text_review_port
         from src.infrastructure.persistence.analytics_query import PostgresAnalyticsQuery
@@ -118,11 +104,12 @@ def run_weekly_report():
         analytics = PostgresAnalyticsQuery()
         # production の版の境より後の採点だけで数え、入れ替え前のモデルの採点を混ぜない。
         # 境が分からなければ絞らない。週の記録と前週比較は版をまたいだ推移なので絞らない（#2556）
+        changed_at = current_production_changed_at()
         summary = load_drift_summary(
             horizon=1,
             model_name="production",
             raise_on_error=True,
-            since=current_production_changed_at(),
+            since=changed_at,
         )
 
         # 直前に終わった JST の週の月曜を week_start として週次スナップショットを保存。
@@ -154,14 +141,21 @@ def run_weekly_report():
             review_port=get_text_review_port(),
         )
         _record_weekly_review(week_start, summary, diff_summary, llm_review)
-        send_weekly_report(
+        drift_flagged, not_evaluated_line = _weekly_drift_marks(summary, changed_at)
+        # 判定0銘柄の週だけ行を渡し、判定した週の呼び方と文は今のまま（#3404）
+        send = (
+            send_weekly_report
+            if not_evaluated_line is None
+            else partial(send_weekly_report, drift_not_evaluated=not_evaluated_line)
+        )
+        send(
             accuracy_df=summary,
             horizon=1,
             diff_summary=diff_summary,
             snapshots_df=snapshots,
             llm_review=llm_review,
             accuracy_reports=_load_accuracy_reports_for_weekly(),
-            drift_flagged=_drift_flagged_for_weekly(summary),
+            drift_flagged=drift_flagged,
         )
         logger.info("=== 週次レポート送信完了 ===")
     except Exception as e:
