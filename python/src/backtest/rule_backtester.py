@@ -16,6 +16,7 @@ from src.backtest.backtester import Backtester
 from src.backtest.data_port import BacktestDataPort, get_backtest_data_port
 from src.backtest.rules.base import TradingRule
 from src.backtest.slippage import make_slippage_fn
+from src.domain.split_steps import pending_split_steps
 from src.utils.data_path_utils import get_ticker
 from src.utils.logger import get_logger
 
@@ -109,8 +110,9 @@ def run_rule_backtest(
         take_profit_pct: テイクプロフィット率（Noneで無効）
         dynamic_slippage: 出来高に応じた市場インパクトを数えるか（既定 True）
         raise_on_fetch_failure: 評価できなかったことを RuleBacktestDataError で返すか
-            （既定 False）。True なら値段の取得の失敗・終値の全欠け・ルールの例外で投げる。
-            False なら取得の失敗は空のリスト、それ以外は勝率0の結果で返す
+            （既定 False）。True なら値段の取得の失敗・終値の全欠け・記録待ちの分割の段差
+            （#3345）・ルールの例外で投げる。False なら取得の失敗と記録待ちの分割の段差は
+            空のリスト、それ以外は勝率0の結果で返す
 
     Returns:
         各ルールのバックテスト結果リスト（win_rate 降順）
@@ -136,6 +138,16 @@ def run_rule_backtest(
         # 空の表は Buy 0件に落ち、有効ルールなしと見分けられない（#1588）
         logger.error(f"終値が全部欠けている: {ticker}")
         raise RuleBacktestDataError(f"終値が全部欠けている: {ticker}")
+
+    # yfinance が分割の記録と過去の足の調整を遅れて入れる間は、直近の足だけが分割の後の値段になる。
+    # 偽の暴落・急騰で成績を数えず、評価できない銘柄にする（#3345）
+    steps = pending_split_steps(df, df.index[-1]) if not df.empty else []
+    if steps:
+        detail = ", ".join(f"{day} 比 {ratio:.3f}" for day, ratio in steps)
+        logger.warning(f"記録待ちの分割の段差があるため評価しない: {ticker}（段差 {detail}）")
+        if raise_on_fetch_failure:
+            raise RuleBacktestDataError(f"記録待ちの分割の段差: {ticker}（段差 {detail}）")
+        return []
 
     logger.info(f"データ取得完了: {len(df)} 行")
 

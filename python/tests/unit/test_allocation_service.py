@@ -4,6 +4,8 @@ import unittest
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
+
 from src.trading.allocation_strategy.types import AllocationSnapshot
 
 
@@ -129,6 +131,8 @@ class TestRunAllocationRebalance(unittest.TestCase):
             "TQQQ": 120.0,
             "SHY": 50.0,
         }[symbol]
+        # 分割の無い銘柄（#3346）
+        mock_adapter.get_splits.return_value = pd.Series(dtype=float)
         self._start_settings_patchers()
 
         from src.trading.allocation_strategy.service import run_allocation_rebalance
