@@ -6,6 +6,8 @@ regime_leverage_log を読み、日本時間の日付ごとに最後の action �
 ファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 日ごとの表の末尾には SPY の値・ドル円・損切りの線までの余地 stop_cushion を出す（#3139）。
 日次の回の行（daily_noop）の SPY の値はその日の安値なので、その日の stop_cushion は安値で測った値である。
+建てた後に分割があれば、shares・stop_price_jpy を yfinance の分割の記録で今の単位に直してから
+stop_cushion を出し、記録が取れない・記録待ちの段差がある行の stop_cushion は空にする（#3378）。
 --trades を渡すと、建てた日・決済の日・決済の理由・評価額・損益の率・保有日数の1往復ごとの表を
 出す（#2222）。
 --summary を渡すと、始めからの騰落・最大の落ち込み・年率・Calmar・往復と勝ちの数の1行の表を
@@ -33,6 +35,7 @@ from src.reporting.regime_leverage_trend import (
 from src.trading.paper_drawdown import annualized_return, calmar, max_drawdown
 from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
 from src.trading.regime_leverage_strategy.service import load_spy_daily_frame
+from src.trading.regime_leverage_strategy.split_adjust import split_factor_reader
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -94,7 +97,9 @@ def _build_table(args) -> pd.DataFrame:
         )
     if args.trades:
         return build_regime_leverage_round_trips(rows)
-    return build_regime_leverage_trend(rows)
+    # 建てた日の単位の株数と損切りの線を、分割の後の行で今の単位に直す（#3378）
+    split_factor = split_factor_reader(YFinanceMarketDataAdapter(), REGIME_LEVERAGE_SYMBOL)
+    return build_regime_leverage_trend(rows, split_factor=split_factor)
 
 
 def main():

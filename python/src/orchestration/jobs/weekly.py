@@ -39,6 +39,36 @@ def _load_accuracy_reports_for_weekly() -> list[dict] | None:
         return None
 
 
+def _drift_flagged_for_weekly(summary: Any) -> set[tuple[str, str]] | None:
+    """週報の要注意の印を付ける (market, symbol) を、日次のドリフト検査と同じ物差しで選ぶ（#3373）。
+
+    最小サンプル数に届かない銘柄を外し、線を全銘柄の中央値に合わせる（select_drifted_symbols）。
+    線を読めなければ既定の線で判定する。空の表・表でない値・選べないときは None を返し、
+    週報は今の印（正解率 0.45 以下）で送る。
+    """
+    import pandas as pd
+
+    from src.reporting.drift_thresholds import (
+        DriftThresholds,
+        load_drift_thresholds,
+        select_drifted_symbols,
+    )
+
+    if not isinstance(summary, pd.DataFrame) or summary.empty:
+        return None
+    try:
+        thresholds = load_drift_thresholds()
+    except Exception as e:
+        logger.error("週報: ドリフトの線を読めず既定の線で印を付ける: %s", e, exc_info=True)
+        thresholds = DriftThresholds()
+    try:
+        triggered = select_drifted_symbols(summary, thresholds).triggered
+        return {(str(m), str(s)) for m, s in zip(triggered["market"], triggered["symbol"])}
+    except Exception as e:
+        logger.error("週報: 要注意の銘柄を選べず今の印で送る: %s", e, exc_info=True)
+        return None
+
+
 def _record_weekly_review(
     week_start: str, summary: Any, diff_summary: Any, llm_review: str | None
 ) -> None:
@@ -131,6 +161,7 @@ def run_weekly_report():
             snapshots_df=snapshots,
             llm_review=llm_review,
             accuracy_reports=_load_accuracy_reports_for_weekly(),
+            drift_flagged=_drift_flagged_for_weekly(summary),
         )
         logger.info("=== 週次レポート送信完了 ===")
     except Exception as e:
