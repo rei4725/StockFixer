@@ -79,7 +79,7 @@ def _run_pipeline(snapshot: dict[str, list[dict]]):
         p("src.watchlist.batch_runner.load_target_symbols", return_value=[])
         p("src.market_data.pipeline.run_batch_pipeline")
         p("src.infrastructure.discord_notification_adapter.DiscordNotificationAdapter")
-        p(f"{_DAILY}._raise_if_fetch_mostly_unavailable")
+        p("src.orchestration.jobs.data_fetch_stage._raise_if_fetch_mostly_unavailable")
         p(f"{_DAILY}.fetch_previous_run_stats", return_value=None)
         p(f"{_DAILY}.evaluate_output_invariants_stage", return_value=([], {}))
         p(f"{_DAILY}.run_daily_drift_check")
