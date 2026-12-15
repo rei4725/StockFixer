@@ -27,6 +27,7 @@ from src.domain.split_steps import find_price_steps, is_pending_split
 from src.domain.types import HoldRules, PositionEvent, TrendCandidate
 from src.market_data.fundamentals import fetch_fundamentals
 from src.orchestration.job_errors import NonRetryableJobError
+from src.orchestration.jobs.multibagger_record import write_multibagger_record
 from src.screening.hold_engine import simulate_position
 from src.screening.positions import close_position, list_positions, update_position
 from src.screening.quality_gate import apply_quality_gate
@@ -124,7 +125,7 @@ def run_monthly_multibagger_screen(market: str = "us", top_n: int = 10) -> dict:
         len(position_actions),
         len(skipped_positions),
     )
-    return {
+    result = {
         "market": market,
         "new_candidates": new_candidates,
         "screen_failed": screen_failed,
@@ -139,6 +140,8 @@ def run_monthly_multibagger_screen(market: str = "us", top_n: int = 10) -> dict:
         "notified": notified,
         "message": message,
     }
+    write_multibagger_record(result, prior_symbols=refresh.prior_symbols)
+    return result
 
 
 def raise_if_multibagger_failed(result: dict) -> None:
