@@ -170,6 +170,7 @@ def test_run_weekly_report_survives_record_error(tmp_path):
         "snapshots_df": query.return_value.weekly_accuracy_snapshots.return_value,
         "llm_review": _REVIEW,
         "accuracy_reports": None,
+        "drift_flagged": set(),
     }
     # 失敗の知らせは出さず、ジョブは例外なく終わる（_run_report が NonRetryable を投げていない）
     notice.assert_not_called()
