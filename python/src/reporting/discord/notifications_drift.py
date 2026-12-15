@@ -83,16 +83,23 @@ def send_miss_analysis_summary(
     )
 
 
-def send_drift_alert(summary_df, horizon: int = 1, threshold: float = 0.45) -> bool:
+def send_drift_alert(
+    summary_df,
+    horizon: int = 1,
+    threshold: float = 0.45,
+    mae_threshold: float | None = None,
+) -> bool:
     """
     モデルドリフト警告を Discord Webhook に送信する。
 
-    方向正解率が threshold 以下の銘柄が存在する場合にのみ送信する。
+    方向正解率が threshold 以下の銘柄（mae_threshold を渡したときは、平均誤差が
+    その線以上の銘柄も）が存在する場合にのみ送信する。
 
     Args:
         summary_df: AnalyticsQuery.drift_summary() の戻り値 (DataFrame)
         horizon: 対象ホライズン（メッセージ表示用）
         threshold: 警告する方向正解率の閾値（デフォルト 0.45 = 45%）
+        mae_threshold: 警告する平均誤差の閾値。None なら平均誤差では選ばない（#3356）
 
     Returns:
         送信成功時 True、送信不要または失敗時 False
@@ -102,12 +109,18 @@ def send_drift_alert(summary_df, horizon: int = 1, threshold: float = 0.45) -> b
     if summary_df is None or (isinstance(summary_df, pd.DataFrame) and summary_df.empty):
         return False
 
-    drift_rows = summary_df[summary_df["direction_accuracy"] <= threshold]
+    hit_mask = summary_df["direction_accuracy"] <= threshold
+    if mae_threshold is None:
+        drift_rows = summary_df[hit_mask]
+        rule = f"方向正解率 ≤ {threshold:.0%}"
+    else:
+        drift_rows = summary_df[hit_mask | (summary_df["mean_abs_error"] >= mae_threshold)]
+        rule = f"方向正解率 ≤ {threshold:.0%} または 平均誤差 ≥ {mae_threshold:.2%}"
     if drift_rows.empty:
         logger.info("ドリフト警告なし (horizon=%sd, 閾値=%.0f%%)", horizon, threshold * 100)
         return False
 
-    lines = [f"**[モデルドリフト警告] horizon={horizon}d (方向正解率 ≤ {threshold:.0%})**\n"]
+    lines = [f"**[モデルドリフト警告] horizon={horizon}d ({rule})**\n"]
     for _, row in drift_rows.iterrows():
         acc = row.get("direction_accuracy", 0)
         err = row.get("mean_abs_error", 0)
