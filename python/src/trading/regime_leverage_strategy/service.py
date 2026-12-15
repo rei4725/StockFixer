@@ -47,6 +47,10 @@ from src.trading.regime_leverage_strategy.repository import (
     get_latest_snapshot,
     insert_snapshot,
 )
+from src.trading.regime_leverage_strategy.split_adjust import (
+    keep_entry_units,
+    split_adjusted_snapshot,
+)
 from src.trading.regime_leverage_strategy.types import (
     RegimeLeverageDecision,
     RegimeLeverageSnapshot,
@@ -381,7 +385,10 @@ def run_regime_leverage_weekly_check(
         )
     else:
         _log_weekly_material(week_close_usd, ma200_usd, atr14_usd, None)
-        decision = decide_weekly_exit(snapshot, week_close_usd, ma200_usd, usdjpy_rate, now)
+        # 建てた後の分割の比で直して判定し、持ち越す行は建てた日の単位で書く(#3367)
+        held = split_adjusted_snapshot(market_data_port, REGIME_LEVERAGE_SYMBOL, snapshot)
+        decision = decide_weekly_exit(held, week_close_usd, ma200_usd, usdjpy_rate, now)
+        decision = keep_entry_units(decision, snapshot)
 
     insert_snapshot(decision)
     return decision
@@ -430,6 +437,8 @@ def run_regime_leverage_daily_margin_check(
     # 安値の欠けた足に当たったら、その手前までで決済に当たらなければ投げる(#1228)
     last_bar = _last_bar_date(bars)
     missing = _missing_business_days(df, last_checked_at, last_bar) if last_checked_at else []
+    # 建てた後の分割の比で直して判定し、持ち越す行は建てた日の単位で書く(#3367)
+    held = split_adjusted_snapshot(market_data_port, REGIME_LEVERAGE_SYMBOL, snapshot)
     day_lows_usd = [float(low) for low in bars["Low"]]
     # 始値は決済の値段だけに使う。欠けても判定は止めない(#2138)
     day_opens_usd: list[Optional[float]] = [None] * len(day_lows_usd)
@@ -442,13 +451,14 @@ def run_regime_leverage_daily_margin_check(
                 f"(shares={snapshot.shares})"
             )
         if i == len(day_lows_usd) - 1:
-            decision = decide_daily_check(snapshot, low, usdjpy_rate, now, open_usd)
+            decision = decide_daily_check(held, low, usdjpy_rate, now, open_usd)
+            decision = keep_entry_units(decision, snapshot)
         else:
             # 最後でない足は、その足の日のドル円と引けの時刻で判定し、決済の行もその時刻で
             # 書く(判定した回の今のレートと日数で書かない。#3017)
             bar_close = _bar_close_at(bars.index[i])
             bar_rate = usdjpy_at_bar(fx_df, bars.index[i], usdjpy_rate)
-            decision = decide_daily_check(snapshot, low, bar_rate, bar_close, open_usd)
+            decision = decide_daily_check(held, low, bar_rate, bar_close, open_usd)
             if decision.action == "exit":
                 decision = replace(decision, executed_at=bar_close)
         if decision.action == "exit":

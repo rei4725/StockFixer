@@ -72,6 +72,7 @@ class _Book:
                 return moment.astimezone(timezone.utc).replace(tzinfo=None)
 
         port = MagicMock()
+        port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
         port.get_stock_data.return_value = df
         port.get_forex_data.return_value = pd.DataFrame(
             {"Close": [146.0]}, index=[pd.Timestamp(_FRIDAY)]
