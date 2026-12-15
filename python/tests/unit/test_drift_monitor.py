@@ -255,6 +255,9 @@ class TestWeeklyHitRateWeekWindow(unittest.TestCase):
                         day = monday + timedelta(days=d)
                         # 毎日の採点し直しで、古い予想の checked_at も今に書き換わる
                         checked_at = datetime.now() if rescored_now else day + timedelta(days=1)
+                        # 予想の向きは上げ・下げを交互にし（週の上げ率 0.6）、片寄りの週として
+                        # 判定から外れないようにする（#3389）。当たり外れの並びは変えない
+                        pred = 0.01 if d % 2 == 0 else -0.01
                         con.execute(
                             """
                             INSERT INTO prediction_accuracy
@@ -268,8 +271,8 @@ class TestWeeklyHitRateWeekWindow(unittest.TestCase):
                                 "production",
                                 day.strftime("%Y%m%d") + "_230000",
                                 1,
-                                0.01,
-                                0.01 if d < n_hit else -0.01,
+                                pred,
+                                pred if d < n_hit else -pred,
                                 d < n_hit,
                                 checked_at,
                             ],
