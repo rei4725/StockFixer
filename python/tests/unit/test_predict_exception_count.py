@@ -93,7 +93,7 @@ def _run_daily_pipeline(predict_side_effect):
         p("src.prediction.shadow_evaluation.predict_with_challenger_unified", return_value=[])
         p("src.watchlist.batch_runner.load_target_symbols", return_value=[])
         p("src.market_data.pipeline.run_batch_pipeline")
-        p(f"{_DAILY}._raise_if_fetch_mostly_unavailable")
+        p("src.orchestration.jobs.data_fetch_stage._raise_if_fetch_mostly_unavailable")
         p(f"{_DAILY}.production_already_predicted_today", return_value=False)
         p(f"{_DAILY}.write_accuracy_json_without_sectors", return_value=None)
         p(f"{_DAILY}.append_accuracy_json_sectors")
