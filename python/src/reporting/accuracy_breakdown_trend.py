@@ -16,6 +16,10 @@ by_magnitude（|予想| の五分位 q1〜q5）を毎日書くが、読み返す
   magnitude_basis）。印の無い前の JSON は市場を混ぜて切った分位なので LEGACY_MAGNITUDE_BASIS に
   する。by_sector の行は空。要約は切り方ごとにも分け、混ぜて切った日と市場ごとに切った日を
   同じ平均に入れない
+- market_sector（#3335）は by_market_sector（{市場: {業種: 物差し}}、#3322）を読み、区分を
+  <市場>:<業種> にする。by_sector は jp と us を混ぜて数えるため、業種の的中がその日の市場の
+  割合で入れ替わる。区分が市場ごとに分かれるので、要約の重み付き平均も市場ごとの n_scored だけで
+  取る。by_market_sector の無い前の日は行を作らない（混ぜた by_sector で埋めない）
 """
 
 import math
@@ -29,7 +33,13 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-BREAKDOWN_KINDS: dict[str, str] = {"sector": "by_sector", "magnitude": "by_magnitude"}
+BREAKDOWN_KINDS: dict[str, str] = {
+    "sector": "by_sector",
+    "magnitude": "by_magnitude",
+    "market_sector": "by_market_sector",
+}
+# market_sector の区分の名前の形（<市場>:<業種>）の区切り
+MARKET_SECTOR_SEPARATOR = ":"
 MAGNITUDE_BASIS_COLUMN = "magnitude_basis"
 # 印の無い前の JSON の by_magnitude の切り方（市場を混ぜた順位）
 LEGACY_MAGNITUDE_BASIS = "pooled"
@@ -61,6 +71,19 @@ def _magnitude_basis(section: dict, kind: str) -> str:
     return basis if isinstance(basis, str) else LEGACY_MAGNITUDE_BASIS
 
 
+def _flat_buckets(breakdown: dict, kind: str) -> dict:
+    """内訳を {区分名: 物差し} にする。market_sector は {市場: {業種: 物差し}} を <市場>:<業種> にする。"""
+    if kind != "market_sector":
+        return breakdown
+    flat: dict = {}
+    for market, by_sector in breakdown.items():
+        if not isinstance(by_sector, dict):
+            continue
+        for sector, bucket_section in by_sector.items():
+            flat[f"{market}{MARKET_SECTOR_SEPARATOR}{sector}"] = bucket_section
+    return flat
+
+
 def _report_rows(report: dict, kind: str) -> list[dict]:
     key = BREAKDOWN_KINDS[kind]
     day = str(report.get("date", ""))
@@ -81,7 +104,7 @@ def _report_rows(report: dict, kind: str) -> list[dict]:
             since = section.get(VERSION_COLUMN)
             version = since if isinstance(since, str) else ""
             basis = _magnitude_basis(section, kind)
-            for bucket, bucket_section in sorted(breakdown.items()):
+            for bucket, bucket_section in sorted(_flat_buckets(breakdown, kind).items()):
                 if not isinstance(bucket_section, dict):
                     continue
                 row: dict[str, Any] = {

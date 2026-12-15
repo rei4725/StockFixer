@@ -5,6 +5,7 @@ from dataclasses import fields
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
+import pandas as pd
 import pytest
 
 from src.trading.allocation_strategy.types import AllocationSnapshot, RebalanceOutcome
@@ -31,6 +32,8 @@ def settings():
 def _adapter(tqqq: float, shy: float) -> MagicMock:
     adapter = MagicMock()
     adapter.get_latest_price.side_effect = lambda symbol: {"TQQQ": tqqq, "SHY": shy}[symbol]
+    # 分割の無い銘柄（#3346）
+    adapter.get_splits.return_value = pd.Series(dtype=float)
     return adapter
 
 

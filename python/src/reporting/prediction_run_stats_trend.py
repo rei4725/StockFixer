@@ -16,6 +16,8 @@ from typing import Any, Optional
 
 import pandas as pd
 
+# tail_days は accuracy_skip_trend の1つを re-export する（#3337）。
+from src.reporting.accuracy_skip_trend import tail_days as tail_days  # noqa: F401
 from src.reporting.drift_check_trend import format_drift_check_csv
 from src.reporting.json_reports import exact_int_or_none, read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
@@ -120,14 +122,6 @@ def build_run_stats_trend(rows: list[dict]) -> pd.DataFrame:
 def load_run_stats_trend(record_dir: str, label: Optional[str] = None) -> pd.DataFrame:
     """record_dir の記録を読み、流れの表を返す。"""
     return build_run_stats_trend(load_run_stats_records(record_dir, label))
-
-
-def tail_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
-    """直近 days 日の行だけを残す。"""
-    if days <= 0:
-        return df.iloc[0:0].reset_index(drop=True)
-    keep = sorted(df["date"].unique())[-days:]
-    return df[df["date"].isin(keep)].reset_index(drop=True)
 
 
 def format_run_stats_markdown(df: pd.DataFrame) -> str:

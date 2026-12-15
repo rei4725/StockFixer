@@ -13,13 +13,18 @@
   末尾の列にする。一覧でなければ両方とも欠け
 """
 
-import re
 from typing import Any
 
 import pandas as pd
 
+from src.reporting.accuracy_skip_trend import (  # noqa: F401 SKIP_COLUMN_PREFIX は前の名前のまま出す
+    SKIP_COLUMN_PREFIX,
+    read_dated_model_files,
+    skip_reason_columns,
+    skipped_counts,
+)
 from src.reporting.drift_check_trend import format_drift_check_csv
-from src.reporting.json_reports import exact_int_or_none, read_named_json_files
+from src.reporting.json_reports import exact_int_or_none
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -29,29 +34,13 @@ BASE_COLUMNS: list[str] = ["date", "model_name", "horizon", "loaded", "seen", "f
 
 _COUNT_COLUMNS: list[str] = ["horizon", "loaded", "seen", "fixed"]
 
-SKIP_COLUMN_PREFIX = "skipped_"
-
 # 基準の足が合わないで飛ばした行の件数と、銘柄を並べた文字列の列（理由の列の後ろ）
 MISMATCH_COLUMNS: list[str] = ["base_mismatch_count", "base_mismatch_symbols"]
-
-# 1つ目の組に「日付_model_name」をまとめて取り、日付（先頭10文字）と model_name に分ける
-_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}_.+)\.json$")
 
 
 def read_accuracy_rescore_files(record_dir: str) -> list[tuple[str, str, dict]]:
     """record_dir の YYYY-MM-DD_<model_name>.json を日と model_name の順に読む。"""
-    records: list[tuple[str, str, dict]] = []
-    for stem, data in read_named_json_files(
-        record_dir, _NAME_PATTERN, "採点の付け直しの記録", logger
-    ):
-        records.append((stem[:10], stem[11:], data))
-    records.sort(key=lambda r: (r[0], r[1]))
-    return records
-
-
-def _skipped(data: dict) -> dict[str, Any]:
-    skipped = data.get("skipped")
-    return {str(k): v for k, v in skipped.items()} if isinstance(skipped, dict) else {}
+    return read_dated_model_files(record_dir, "採点の付け直しの記録", logger)
 
 
 def _base_mismatch(data: dict) -> tuple[int | None, str | None]:
@@ -68,19 +57,14 @@ def _base_mismatch(data: dict) -> tuple[int | None, str | None]:
 def build_accuracy_rescore_trend(records: list[tuple[str, str, dict]]) -> pd.DataFrame:
     """(日付, model_name, 中身) の並びから、日・model_name の順に1行ずつの表を作る。"""
     ordered = sorted(records, key=lambda r: (r[0], r[1]))
-    reasons: list[str] = []
-    for _, _, data in ordered:
-        for reason in _skipped(data):
-            if reason not in reasons:
-                reasons.append(reason)
-    reason_columns = [SKIP_COLUMN_PREFIX + reason for reason in reasons]
+    reasons, reason_columns = skip_reason_columns(ordered)
 
     rows: list[dict] = []
     for date, model_name, data in ordered:
         row: dict[str, Any] = {"date": date, "model_name": model_name}
         for column in _COUNT_COLUMNS:
             row[column] = exact_int_or_none(data.get(column))
-        skipped = _skipped(data)
+        skipped = skipped_counts(data)
         for reason, column in zip(reasons, reason_columns):
             row[column] = exact_int_or_none(skipped.get(reason))
         row[MISMATCH_COLUMNS[0]], row[MISMATCH_COLUMNS[1]] = _base_mismatch(data)
