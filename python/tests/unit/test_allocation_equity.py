@@ -144,6 +144,7 @@ class TestGetAllocationEquityCurve(unittest.TestCase):
         mock_port = MagicMock()
         price_df = pd.DataFrame({"Close": [80.0] * len(idx)}, index=idx)
         mock_port.get_stock_data.return_value = price_df
+        mock_port.get_splits.return_value = pd.Series(dtype=float)
 
         result = get_allocation_equity_curve(mock_port, days=10)
 
@@ -163,6 +164,7 @@ def _port_by_symbol(frames):
         return value
 
     port.get_stock_data.side_effect = _get
+    port.get_splits.return_value = pd.Series(dtype=float)
     return port
 
 
@@ -263,6 +265,7 @@ class TestGetAllocationEquityCurveBranches(unittest.TestCase):
         ]
         port = MagicMock()
         port.get_stock_data.return_value = self.good_df
+        port.get_splits.return_value = pd.Series(dtype=float)
 
         result = get_allocation_equity_curve(port, days=7)
 
