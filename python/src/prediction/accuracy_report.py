@@ -120,10 +120,34 @@ def _safe_sector(sector_getter: SectorGetter, market: str, symbol: str) -> str:
         return UNKNOWN_SECTOR
 
 
+def _sector_breakdowns(
+    today_rows: pd.DataFrame, sector_getter: SectorGetter
+) -> tuple[dict, dict, list[dict]]:
+    """今日の採点の行の業種ごとの内訳・市場ごとの業種の内訳・UNKNOWN の銘柄の一覧を返す。
+
+    市場ごとの業種の内訳（{市場: {業種: _summary}}）は業種ごとの内訳と同じ業種の表から作る。
+    業種ごとの内訳は jp と us を混ぜて数えるため、業種の的中の差が市場の割合の差になる（#3322）。
+    """
+    today, sector_keys, unknowns = _sector_keys(today_rows, sector_getter)
+    by_market_sector = {
+        str(market): _breakdown(group, sector_keys.loc[group.index])
+        for market, group in today.groupby(today["market"], sort=True)
+    }
+    return _breakdown(today, sector_keys), by_market_sector, unknowns
+
+
 def _sector_breakdown_with_unknowns(
     today_rows: pd.DataFrame, sector_getter: SectorGetter
 ) -> tuple[dict, list[dict]]:
-    """今日の採点の行の業種ごとの内訳と、業種を引けず UNKNOWN にした銘柄の一覧を返す。
+    """今日の採点の行の業種ごとの内訳と、業種を引けず UNKNOWN にした銘柄の一覧を返す。"""
+    today, sector_keys, unknowns = _sector_keys(today_rows, sector_getter)
+    return _breakdown(today, sector_keys), unknowns
+
+
+def _sector_keys(
+    today_rows: pd.DataFrame, sector_getter: SectorGetter
+) -> tuple[pd.DataFrame, pd.Series, list[dict]]:
+    """今日の採点の行と、行ごとの業種名と、業種を引けず UNKNOWN にした銘柄の一覧を返す。
 
     業種は銘柄ごとに1回だけ引く。一覧は {market, symbol} を銘柄の順に並べる（#2596）。
     """
@@ -140,7 +164,7 @@ def _sector_breakdown_with_unknowns(
         {"market": str(m), "symbol": str(s)}
         for m, s in sorted(k for k, sector in sectors.items() if sector == UNKNOWN_SECTOR)
     ]
-    return _breakdown(today, sector_keys), unknowns
+    return today, sector_keys, unknowns
 
 
 def _sector_breakdown(today_rows: pd.DataFrame, sector_getter: SectorGetter) -> dict:
@@ -325,15 +349,17 @@ class DailyAccuracyReport:
 
         Args:
             sector_getter: (market, symbol) → 業種名（None なら業種を引かず by_sector は空、
-                unknown_sector_symbols の欄も足さない）
+                unknown_sector_symbols と by_market_sector の欄も足さない）
         """
         if sector_getter is not None:
             for (model, horizon), rows in self.today_rows.items():
                 section = self.sections[model][horizon]
-                by_sector, unknowns = _sector_breakdown_with_unknowns(rows, sector_getter)
+                by_sector, by_market_sector, unknowns = _sector_breakdowns(rows, sector_getter)
                 section["by_sector"] = by_sector
                 # 同一業種の上限で1つに数えられる業種不明の銘柄を読み返せるように残す（#2596）
                 section["unknown_sector_symbols"] = unknowns
+                # 業種の的中を市場の割合と切り分けて読めるよう、市場ごとに切って残す（#3322）
+                section["by_market_sector"] = by_market_sector
 
         report = {
             "date": self.report_date.isoformat(),

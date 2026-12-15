@@ -12,6 +12,7 @@
 - まだデータなしの行の一覧（#2786）があれば、件数といちばん古い predicted_at の列を末尾に足す
 """
 
+import logging
 import re
 from typing import Any
 
@@ -38,20 +39,39 @@ NO_FUTURE_COLUMNS: list[str] = ["no_future_rows", "oldest_no_future_predicted_at
 _NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2}_.+)\.json$")
 
 
-def read_accuracy_skip_files(record_dir: str) -> list[tuple[str, str, dict]]:
-    """record_dir の YYYY-MM-DD_<model_name>.json を日と model_name の順に読む。"""
+def read_dated_model_files(
+    record_dir: str, label: str, log: logging.Logger
+) -> list[tuple[str, str, dict]]:
+    """record_dir の YYYY-MM-DD_<model_name>.json を日と model_name の順に読む。
+
+    飛ばしたファイルの警告は、渡された log から label 付きで出す（#3336）。
+    """
     records: list[tuple[str, str, dict]] = []
-    for stem, data in read_named_json_files(
-        record_dir, _NAME_PATTERN, "採点で飛ばした理由の記録", logger
-    ):
+    for stem, data in read_named_json_files(record_dir, _NAME_PATTERN, label, log):
         records.append((stem[:10], stem[11:], data))
     records.sort(key=lambda r: (r[0], r[1]))
     return records
 
 
-def _skipped(data: dict) -> dict[str, Any]:
+def read_accuracy_skip_files(record_dir: str) -> list[tuple[str, str, dict]]:
+    """record_dir の YYYY-MM-DD_<model_name>.json を日と model_name の順に読む。"""
+    return read_dated_model_files(record_dir, "採点で飛ばした理由の記録", logger)
+
+
+def skipped_counts(data: dict) -> dict[str, Any]:
+    """記録の skipped を、鍵を文字列にした辞書で返す（辞書でなければ空）。"""
     skipped = data.get("skipped")
     return {str(k): v for k, v in skipped.items()} if isinstance(skipped, dict) else {}
+
+
+def skip_reason_columns(records: list[tuple[str, str, dict]]) -> tuple[list[str], list[str]]:
+    """記録に出た順に理由を集め、(理由, skipped_<理由> の列名) を返す。"""
+    reasons: list[str] = []
+    for _, _, data in records:
+        for reason in skipped_counts(data):
+            if reason not in reasons:
+                reasons.append(reason)
+    return reasons, [SKIP_COLUMN_PREFIX + reason for reason in reasons]
 
 
 def _no_future(data: dict) -> tuple[int | None, str | None]:
@@ -70,12 +90,7 @@ def _no_future(data: dict) -> tuple[int | None, str | None]:
 def build_accuracy_skip_trend(records: list[tuple[str, str, dict]]) -> pd.DataFrame:
     """(日付, model_name, 中身) の並びから、日・model_name の順に1行ずつの表を作る。"""
     ordered = sorted(records, key=lambda r: (r[0], r[1]))
-    reasons: list[str] = []
-    for _, _, data in ordered:
-        for reason in _skipped(data):
-            if reason not in reasons:
-                reasons.append(reason)
-    reason_columns = [SKIP_COLUMN_PREFIX + reason for reason in reasons]
+    reasons, reason_columns = skip_reason_columns(ordered)
     has_no_future = any("no_future_rows" in data for _, _, data in ordered)
     extra_columns = NO_FUTURE_COLUMNS if has_no_future else []
 
@@ -84,7 +99,7 @@ def build_accuracy_skip_trend(records: list[tuple[str, str, dict]]) -> pd.DataFr
         row: dict[str, Any] = {"date": date, "model_name": model_name}
         for column in _COUNT_COLUMNS:
             row[column] = exact_int_or_none(data.get(column))
-        skipped = _skipped(data)
+        skipped = skipped_counts(data)
         for reason, column in zip(reasons, reason_columns):
             row[column] = exact_int_or_none(skipped.get(reason))
         if has_no_future:
