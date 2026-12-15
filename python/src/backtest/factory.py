@@ -56,6 +56,7 @@ from src.backtest.sandbox_executor import prepare_sandbox_data
 from src.backtest.slippage import make_slippage_fn
 from src.backtest.types import FactoryBatchResult, FactoryEvaluation, FactoryHypothesis
 from src.domain.ports import TextReviewPort
+from src.domain.split_steps import pending_split_steps
 from src.utils.data_path_utils import get_ticker
 from src.utils.db import (
     count_factory_runs,
@@ -156,6 +157,16 @@ def _load_symbol_data(
                 continue
             df = port.add_technical_indicators(df)
             df = df.dropna(subset=["Close"])
+            steps = pending_split_steps(df, df.index[-1]) if not df.empty else []
+            if steps:
+                # 記録待ちの分割の偽の上げ下げで成績を数えない（#3345）
+                logger.warning(
+                    "記録待ちの分割の段差があるためスキップ: %s/%s（段差 %s）",
+                    market,
+                    symbol,
+                    ", ".join(f"{day} 比 {ratio:.3f}" for day, ratio in steps),
+                )
+                continue
             df = df[df.index >= eval_start]
             if len(df) < _MIN_SYMBOL_ROWS:
                 logger.warning("データ不足のためスキップ: %s/%s", market, symbol)
