@@ -59,6 +59,8 @@ _GATE_KEYS = (
     "errors",
     "consecutive_losses",  # リスクゲートの連続損失の数と上限（#2239。16:30 の #2221 と同じ鍵）
     "consecutive_loss_limit",
+    "dd_ratio",  # DD の率と、それで新規の株数を縮める倍率（#3349）。測れなかった朝は null
+    "dd_scale",
 )
 
 

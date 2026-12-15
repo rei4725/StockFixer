@@ -291,8 +291,10 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
             roundtrip_orders_loader=None,
             roundtrip_split_loader=None,
             regime_leverage_rows_loader=None,
+            index_strategies_dir=None,
         ):
             captured["save_monthly_report_to_file_analytics"] = analytics
+            captured["index_strategies_dir"] = index_strategies_dir
             captured["baseline_fn"] = baseline_fn
             captured["regime_leverage_rows_loader"] = regime_leverage_rows_loader
             return "results/monthly/2026-09_report.md"
@@ -323,6 +325,15 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
         from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
 
         self.assertIs(captured.get("regime_leverage_rows_loader"), load_regime_leverage_log)
+        # 指数の流れの戦略のバックテストの結果の置き場も合成ルートが渡す（#3347）
+        import os
+
+        from src.backtest.index_strategies_report import RESULTS_SUBDIR
+        from src.utils.data_path_utils import get_results_dir
+
+        self.assertEqual(
+            captured.get("index_strategies_dir"), os.path.join(get_results_dir(), RESULTS_SUBDIR)
+        )
 
 
 class TestRunHorizonExitCheckCompositionRoot(unittest.TestCase):

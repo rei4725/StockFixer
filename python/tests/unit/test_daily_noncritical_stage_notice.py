@@ -30,7 +30,7 @@ def _run_pipeline(
         p("src.watchlist.batch_runner.load_target_symbols", return_value=[])
         p("src.market_data.pipeline.run_batch_pipeline", return_value=MagicMock())
         p("src.infrastructure.discord_notification_adapter.DiscordNotificationAdapter")
-        p(f"{_JOBS}._raise_if_fetch_mostly_unavailable")
+        p("src.orchestration.jobs.data_fetch_stage._raise_if_fetch_mostly_unavailable")
         p(f"{_JOBS}.production_already_predicted_today", return_value=False)
         p("src.prediction.prediction_pipeline.run_accuracy_check")
         p("src.reporting.discord.discord_utils.send_accuracy_summary")
