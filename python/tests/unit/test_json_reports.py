@@ -12,9 +12,11 @@ import pytest
 from src.reporting import (
     db_maintenance_trend,
     drift_check_trend,
+    json_reports,
     paper_weekly_trend,
     prediction_coverage_trend,
     prediction_run_stats_trend,
+    rule_accuracy_trend,
     volatility_compare_trend,
 )
 from src.reporting.json_reports import (
@@ -495,3 +497,58 @@ def test_bool_or_none_values():
     assert bool_or_none(0) is None
     assert bool_or_none("true") is None
     assert bool_or_none(None) is None
+
+
+# --- read_named_rule_reports（#2880 を json_reports へ移す） ---
+
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
+
+
+def test_read_named_rule_reports_skips_unmatched_names_without_warning(tmp_path, caplog):
+    _write(tmp_path / "2026-01-02.json", {"v": 2})
+    _write(tmp_path / "2026-01-01.json", {"v": 1})
+    _write(tmp_path / "latest.json", {"v": 9})
+    (tmp_path / "2026-01-03.txt").write_text("x", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger=_LOGGER.name):
+        reports = json_reports.read_named_rule_reports(
+            str(tmp_path), _DAY, "テストの JSON", "_file_date", _LOGGER
+        )
+
+    assert reports == [
+        {"v": 1, "_file_date": "2026-01-01"},
+        {"v": 2, "_file_date": "2026-01-02"},
+    ]
+    assert _messages(caplog, _LOGGER.name) == []
+
+
+def test_read_named_rule_reports_overwrites_name_key(tmp_path):
+    _write(tmp_path / "2026-01-01.json", {"_file_date": "old", "v": 1})
+
+    reports = json_reports.read_named_rule_reports(
+        str(tmp_path), _DAY, "テストの JSON", "_file_date", _LOGGER
+    )
+
+    assert reports == [{"_file_date": "2026-01-01", "v": 1}]
+
+
+def test_read_named_rule_reports_warns_with_label_and_skips_bad_files(tmp_path, caplog):
+    (tmp_path / "2026-01-01.json").write_text("{broken", encoding="utf-8")
+    _write(tmp_path / "2026-01-02.json", [1, 2])
+    _write(tmp_path / "2026-01-03.json", {"v": 3})
+
+    with caplog.at_level(logging.WARNING, logger=_LOGGER.name):
+        reports = json_reports.read_named_rule_reports(
+            str(tmp_path), _DAY, "テストの JSON", "_file_date", _LOGGER
+        )
+
+    assert reports == [{"v": 3, "_file_date": "2026-01-03"}]
+    messages = _messages(caplog, _LOGGER.name)
+    assert len(messages) == 2
+    assert messages[0].startswith("テストの JSON を読めず飛ばす: ")
+    assert str(tmp_path / "2026-01-01.json") in messages[0]
+    assert messages[1] == (f"テストの JSON の形が違うため飛ばす: {tmp_path / '2026-01-02.json'}")
+
+
+def test_rule_accuracy_trend_reexports_read_named_rule_reports():
+    assert rule_accuracy_trend.read_named_rule_reports is json_reports.read_named_rule_reports

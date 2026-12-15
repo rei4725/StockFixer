@@ -32,6 +32,25 @@ _NEW_COLUMNS = [
     "n_repeated",
     "retrain_seconds",
 ]
+# 右端に足した判定0銘柄の日の理由の列（#3325）。ここでは数えず、比べる範囲から外す
+_NOT_EVALUATED_COLUMNS = [
+    "not_evaluated_reason",
+    "n_below_min_samples",
+    "min_samples",
+    "production_changed_at",
+]
+_N_TAIL = len(_NOT_EVALUATED_COLUMNS)
+
+
+def _csv_detail_cells(line: str) -> list[str]:
+    """CSV の1行から、一覧から数える列の6つを取る。"""
+    return line.split(",")[-6 - _N_TAIL : -_N_TAIL]
+
+
+def _markdown_detail_cells(line: str) -> list[str]:
+    """Markdown の1行から、一覧から数える列の6つを取る。"""
+    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+    return cells[-6 - _N_TAIL : -_N_TAIL]
 
 
 def _old_payload(date: str, n_triggered: int, targets: int) -> dict:
@@ -72,7 +91,7 @@ def _write(tmp_path, date: str, entries, seconds=None) -> None:
 
 def test_columns_are_appended_to_the_right():
     """今ある列の並びは変わらず、右端に列が足される。"""
-    assert TREND_COLUMNS == _OLD_COLUMNS + _NEW_COLUMNS
+    assert TREND_COLUMNS == _OLD_COLUMNS + _NEW_COLUMNS + _NOT_EVALUATED_COLUMNS
 
 
 def test_old_records_leave_only_new_columns_empty(tmp_path):
@@ -88,9 +107,9 @@ def test_old_records_leave_only_new_columns_empty(tmp_path):
         {c: p[c] for c in _OLD_COLUMNS} for p in payloads
     ]
     assert df[_NEW_COLUMNS].isna().all().all()
-    assert format_drift_check_csv(df).splitlines()[1].endswith(",null" * 6)
+    assert _csv_detail_cells(format_drift_check_csv(df).splitlines()[1]) == ["null"] * 6
     last = format_drift_check_markdown(df).splitlines()[-1]
-    assert last.endswith("| null | null | null | null | null | null |")
+    assert _markdown_detail_cells(last) == ["null"] * 6
 
 
 def test_detail_columns_are_counted_and_zero_differs_from_null(tmp_path):
@@ -123,7 +142,7 @@ def test_detail_columns_are_counted_and_zero_differs_from_null(tmp_path):
 
     df = load_drift_check_trend(str(tmp_path))
 
-    csv_rows = [line.split(",")[-6:] for line in format_drift_check_csv(df).splitlines()]
+    csv_rows = [_csv_detail_cells(line) for line in format_drift_check_csv(df).splitlines()]
     assert csv_rows == [
         _NEW_COLUMNS,
         ["null"] * 6,
@@ -133,7 +152,7 @@ def test_detail_columns_are_counted_and_zero_differs_from_null(tmp_path):
         ["0", "1", "1", "0", "0", "5.0"],
     ]
     markdown = format_drift_check_markdown(df).splitlines()
-    assert markdown[4].endswith("| 1 | 2 | 3 | 0 | 2 | 30 |")
+    assert _markdown_detail_cells(markdown[4]) == ["1", "2", "3", "0", "2", "30"]
 
 
 @pytest.mark.parametrize("broken", [None, "x", {"a": 1}, [1, 2], [None]])

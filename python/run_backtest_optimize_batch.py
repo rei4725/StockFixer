@@ -15,12 +15,14 @@ r"""
     py run_backtest_optimize_batch.py --max-workers 5 \
         --threshold-min 0.0 --threshold-max 0.02 --threshold-step 0.002
 
-    # アンサンブルモード
-    py run_backtest_optimize_batch.py --ensemble
+コストと予想の入力（--model-type・--ensemble・--source・--n-splits・--initial-cash・
+--fee-rate・--slippage）が週の最適化と違えば、計算の前に終了コード 2 で断る（#3323）。
 """
 
 import argparse
 import sys
+
+from run_backtest_optimize import weekly_settings_mismatch
 
 from src.backtest.optimizer import run_optimize_batch
 from src.utils.logger import get_logger
@@ -29,7 +31,7 @@ from src.watchlist.batch_runner import load_target_symbols
 logger = get_logger(__name__)
 
 
-def parse_args():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="全銘柄バックテスト最適化バッチ（並列グリッドサーチ）"
     )
@@ -109,14 +111,40 @@ def parse_args():
         default=None,
         help="対象銘柄をこの日付時点の指数構成に固定する（YYYY-MM-DD）",
     )
-    return parser.parse_args()
+    return parser
+
+
+def parse_args():
+    return build_parser().parse_args()
+
+
+def reject_non_weekly_settings(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """週の最適化と違うコストや予想の入力なら、計算の前に parser.error で断る（#3323）。"""
+    mismatched = weekly_settings_mismatch(
+        model_type=args.model_type,
+        ensemble=args.ensemble,
+        source=args.source,
+        n_splits=args.n_splits,
+        initial_cash=args.initial_cash,
+        fee_rate=args.fee_rate,
+        slippage=args.slippage,
+        dynamic_slippage=True,
+    )
+    if mismatched:
+        parser.error(
+            "週の最適化と違う設定では最適パラメータを保存するため実行しない: "
+            + ", ".join(mismatched)
+            + "。試すときは run_backtest_optimize.py を使う（JSON は保存しない）"
+        )
 
 
 def main():
     from src.orchestration.port_wiring import wire_ports
 
     wire_ports()
-    args = parse_args()
+    parser = build_parser()
+    args = parser.parse_args()
+    reject_non_weekly_settings(parser, args)
 
     tasks = load_target_symbols(args.as_of_date)
     results = run_optimize_batch(
