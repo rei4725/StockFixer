@@ -79,6 +79,7 @@ def _port(gap_day: str, fx: dict[str, float]) -> MagicMock:
     )
     df.loc[pd.Timestamp(gap_day), ["Open", "Low"]] = _GAP_USD
     port = MagicMock()
+    port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
     port.get_stock_data.return_value = df
     port.get_forex_data.return_value = pd.DataFrame(
         {"Close": list(fx.values())}, index=pd.to_datetime(list(fx.keys()))

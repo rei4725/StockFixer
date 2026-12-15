@@ -261,6 +261,7 @@ def _market_port(start_price: float, end_price: float) -> MagicMock:
     idx = pd.bdate_range(end="2026-11-06", periods=260)
     prices = pd.Series(np.linspace(start_price, end_price, 260), index=idx)
     port = MagicMock()
+    port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
     port.get_stock_data.return_value = pd.DataFrame(
         {
             "Open": prices,
