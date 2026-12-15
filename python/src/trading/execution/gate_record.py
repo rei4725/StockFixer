@@ -283,6 +283,10 @@ class RuleGateRecord:
     errors: int = 0
     # 株数の計算に入らなかった日（ゲート・保有を読めない・手順の失敗）は None（#2858）
     zero_qty_symbols: Optional[list[dict[str, Any]]] = None
+    # 出した新規買いの銘柄（#3396）。行は symbol・price・sized_qty（calc_position_size の株数）・
+    # budget_cap_qty（1銘柄の予算の上限の株数。上限を当てなかったとき None）・qty（出した株数）。
+    # 断られた買いは入れない。株数の計算に入らなかった日は zero_qty_symbols と同じく None
+    placed_buy_symbols: Optional[list[dict[str, Any]]] = None
     # errors に数えた注文の銘柄（#2514）。行は symbol・side・kind（rejected か exception）
     failed_symbols: list[dict[str, Optional[str]]] = field(default_factory=list)
     # 株数を決める前に止めた新規買いの銘柄（#2829）。行は symbol・reason（skip_reasons の鍵）
@@ -313,6 +317,28 @@ class RuleGateRecord:
                 "lot_cost": float(price * lot),
                 "sized_qty": int(sized_qty),
                 "budget": float(budget),
+            }
+        )
+
+    def add_placed_buy(
+        self,
+        symbol: str,
+        *,
+        price: float,
+        sized_qty: int,
+        budget_cap_qty: Optional[int],
+        qty: int,
+    ) -> None:
+        """出した新規買いを1行足す（#3396）。判定と数には使わない。"""
+        if self.placed_buy_symbols is None:
+            self.placed_buy_symbols = []
+        self.placed_buy_symbols.append(
+            {
+                "symbol": symbol,
+                "price": float(price),
+                "sized_qty": int(sized_qty),
+                "budget_cap_qty": None if budget_cap_qty is None else int(budget_cap_qty),
+                "qty": int(qty),
             }
         )
 

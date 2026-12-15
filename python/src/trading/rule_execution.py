@@ -247,6 +247,7 @@ def execute_rule_paper_trades(
     # 株数の計算に入る日だけ株数0の一覧を [] で始め、止めた日の null と分ける（#2858）
     if buys_allowed and record.correlation_gate_allowed is not False:
         record.zero_qty_symbols = []
+        record.placed_buy_symbols = []
     # 朝の約定で据え置かれた SELL がある銘柄には2本目を出さない（#1169。8:50 の道と同じ確かめ）
     pending = _load_pending_exits(broker)
     pending_skipped: list[str] = []
@@ -301,6 +302,7 @@ def execute_rule_paper_trades(
                 # initial_budget_per_trade は 1 銘柄あたりの投資上限として併用する（保守側）。
                 qty = risk.calc_position_size(symbol, price)
                 sized_qty = qty
+                budget_cap: int | None = None
                 if price > 0 and initial_budget_per_trade > 0:
                     budget_cap = (int(initial_budget_per_trade / price) // lot) * lot
                     qty = min(qty, budget_cap)
@@ -345,6 +347,14 @@ def execute_rule_paper_trades(
                 buy_orders += 1
                 buy_orders_this_run += 1
                 position_count += 1
+                # 株数を縮めと予算の上限のどれが決めたかを記録に写す（#3396）。判定には使わない
+                record.add_placed_buy(
+                    str(symbol),
+                    price=price,
+                    sized_qty=sized_qty,
+                    budget_cap_qty=budget_cap,
+                    qty=qty,
+                )
                 logger.info(f"  BUY 注文: {symbol}  {qty}株  現在値={price:.0f}円")
 
             elif signal == -1 and symbol in held_symbols:
