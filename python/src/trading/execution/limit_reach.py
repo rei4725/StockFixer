@@ -13,6 +13,7 @@ from src.trading.brokers.base import BrokerBase, OrderSide
 from src.trading.brokers.paper.held_limit import (
     HeldLimitBarUnreadableError,
     closed_bar_reaches_limit,
+    split_adjusted_limit,
 )
 from src.utils.db import db_connection
 from src.utils.japan_time import now_jst
@@ -78,11 +79,13 @@ def _all_unreached(code: str, order_ids: Sequence[str], market_data: Any) -> boo
         if limit_price is None:
             return False
         try:
+            # 8:50 と 9:05 と同じく、指値を注文の後の分割で直す（#3361）
+            adjusted = split_adjusted_limit(market_data, code, float(limit_price), created_at, hist)
             reached = closed_bar_reaches_limit(
                 hist,
                 None,
                 int(OrderSide.SELL),
-                float(limit_price),
+                adjusted,
                 predicted_at,
                 created_at,
                 next_day,
@@ -90,7 +93,8 @@ def _all_unreached(code: str, order_ids: Sequence[str], market_data: Any) -> boo
                 require_closed_bar=True,
             )
         except HeldLimitBarUnreadableError as exc:
-            # 足が引けていない・NaN の足は届かないと見えるため、判定できないとして飛ばす（#3009）
+            # 足が引けていない・NaN の足・直せない分割は届かないと見えるため、
+            # 判定できないとして飛ばす（#3009、#3361）
             logger.info("[exec] %s: 注文 %s は引けた足で判定できない: %s", code, order_id, exc)
             return False
         if reached:
