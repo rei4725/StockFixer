@@ -91,6 +91,7 @@ def _port(
     for day, value in (lows or {}).items():
         low.loc[pd.Timestamp(day)] = value
     port = MagicMock()
+    port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
     port.get_stock_data.return_value = pd.DataFrame(
         {"Open": prices, "High": prices + 2, "Low": low, "Close": prices, "Volume": 1_000_000},
         index=idx,
