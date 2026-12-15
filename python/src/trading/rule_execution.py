@@ -19,6 +19,7 @@ from src.domain.trading_rules import get_lot_size
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper.paper_broker import PaperBroker
 from src.trading.correlation_risk import evaluate_correlation_gate
+from src.trading.execution.entry_gates import _dd_values
 from src.trading.execution.gate_record import (
     RuleGateRecord,
     UnavailableSymbol,
@@ -179,6 +180,8 @@ def execute_rule_paper_trades(
         record.daily_loss_limit = _float_or_none(getattr(gate, "daily_loss_limit", None))
         record.consecutive_losses = _int_or_none(getattr(gate, "consecutive_losses", None))
         record.consecutive_loss_limit = _int_or_none(getattr(gate, "consecutive_loss_limit", None))
+        # DD 適応縮小の率と倍率を 8:50 と同じ読み方で記録に写す（#3374）。判定には使わない
+        record.dd_ratio, record.dd_scale = _dd_values(risk)
         if not gate.is_allowed:
             logger.warning(
                 "[rule] リスクゲート不合格のため新規買いを停止: %s",
