@@ -1,5 +1,6 @@
 """ユニットテスト: 配分戦略の流れの表を建てた後の分割で直す（#3388）"""
 
+import logging
 import sys
 from datetime import datetime
 
@@ -115,6 +116,22 @@ def test_cli_empty_when_split_record_unavailable(monkeypatch, capsys, caplog, fa
     run_allocation_trend.main()
 
     assert capsys.readouterr().out.strip() == ",".join(TREND_COLUMNS)
+
+
+class _NoSplitsAdapter:
+    def get_stock_data(self, symbol, market, start, end):
+        return pd.DataFrame({"Close": [100.0] * 4}, index=_INDEX)
+
+
+def test_cli_empty_with_warning_when_adapter_lacks_get_splits(monkeypatch, capsys, caplog):
+    _patch_cli(monkeypatch, {})
+    monkeypatch.setattr(run_allocation_trend, "YFinanceMarketDataAdapter", _NoSplitsAdapter)
+
+    with caplog.at_level(logging.WARNING):
+        run_allocation_trend.main()
+
+    assert capsys.readouterr().out.strip() == ",".join(TREND_COLUMNS)
+    assert "分割の記録が取れないため表は空" in caplog.text
 
 
 def test_cli_empty_when_unrecorded_split_step(monkeypatch, capsys):
