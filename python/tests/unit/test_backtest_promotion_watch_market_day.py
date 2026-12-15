@@ -148,6 +148,34 @@ def test_check_watch_reads_old_state_and_ranks_inside_each_market(env):
     assert st.load_state().watch is None
 
 
+def test_watch_record_counts_majority_by_market(env):
+    """jp は全部上げ・us は全部下げの5日。多数派の基準は市場ごとに数え、印を残す（#3387）。"""
+    _write_old_state()
+    state = st.load_state()
+    state.watch["backtest_candidate"]["majority_basis"] = "market"
+    result: dict = {}
+
+    pw._check_watch(state, result)
+
+    live = result["watch"]["live"]
+    assert live["majority_basis"] == "market"
+    # 混ぜた上げ率 0.5 の多数派 0.5 ではなく、市場ごとの多い方で 1.0
+    assert live["majority_baseline_accuracy"] == pytest.approx(1.0)
+    assert live["hit_rate_minus_majority"] == pytest.approx(0.0)
+
+
+def test_watch_uses_pooled_majority_for_unmarked_candidate(env):
+    """印の無い前の候補の値と比べるときは、実測も市場を混ぜた数え方にして印を残す（#3387）。"""
+    _write_old_state()
+    result: dict = {}
+
+    pw._check_watch(st.load_state(), result)
+
+    live = result["watch"]["live"]
+    assert live["majority_basis"] == "pooled"
+    assert live["majority_baseline_accuracy"] == pytest.approx(0.5)
+
+
 def test_old_result_json_without_daily_rank_corr_is_still_readable(env):
     folder = env / "backtest_promotion"
     folder.mkdir(parents=True, exist_ok=True)

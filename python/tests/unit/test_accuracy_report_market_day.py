@@ -151,6 +151,16 @@ def test_other_values_and_shape_are_unchanged():
     }
 
 
+def test_report_marks_majority_basis():
+    """JSON の各欄に、多数派の基準の数え方の印が出る（#3387）。"""
+    rows = _mixed()
+    report = build_horizon_report(rows, rows, None)
+    assert report["majority_basis"] == "market"
+    assert report["four_week"]["majority_basis"] == "market"
+    for group in report["by_market"].values():
+        assert group["majority_basis"] == "market"
+
+
 def test_input_rows_are_not_modified():
     rows = _mixed()
     columns = list(rows.columns)
