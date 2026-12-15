@@ -10,10 +10,11 @@ prediction_accuracy テーブルの Hit Rate を週次集計し、
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Optional
+from typing import NamedTuple, Optional
 
 import pandas as pd
 
+from src.prediction.backtest_promotion.judge import UP_RATE_HIGH, UP_RATE_LOW
 from src.prediction.db import jst_day, load_weekly_accuracy_snapshots
 from src.prediction.types import DriftMonitorResult, MarketDriftResult  # noqa: F401
 from src.utils.db._connection import _db_connection
@@ -23,6 +24,9 @@ logger = get_logger(__name__)
 
 # 月報に市場ごとの行を必ず出す市場（データ不足でも N/A の行を出す。#2673）
 _MARKETS = ("jp", "us")
+
+# 予想の向きが片寄った週を含むため判定しない印（#3389）
+SKIP_REASON_ONE_SIDED = "予想の向きの片寄り"
 
 
 def _load_weekly_hit_rates_from_snapshots(n_weeks: int) -> pd.DataFrame:
@@ -122,25 +126,87 @@ def _load_weekly_hit_rates_direct(
             raise
 
 
+def _load_weekly_up_rates(
+    horizon: int, model_name: str = "production", by_market: bool = False
+) -> pd.DataFrame:
+    """週ごと（by_market なら市場と週）の予想の上げ率と実際の上げ率を返す（#3389）。
+
+    prediction_accuracy の predicted_ratio・actual_ratio から、直接集計と同じ JST の予想の日で
+    週に切って数える。上げの境は direction_match と同じ 0 以上。読み込みの失敗は投げる。
+
+    Returns:
+        DataFrame [(market,) week_start, predicted_up_rate, actual_up_rate]。空なら空 DataFrame。
+    """
+    market_col = "market, " if by_market else ""
+    with _db_connection() as con:
+        try:
+            runs = pd.read_sql(
+                f"""
+                SELECT
+                    {market_col}predicted_at,
+                    SUM(CASE WHEN predicted_ratio >= 0 THEN 1 ELSE 0 END) AS pred_up,
+                    SUM(CASE WHEN actual_ratio >= 0 THEN 1 ELSE 0 END) AS act_up,
+                    COUNT(*) AS n
+                FROM prediction_accuracy
+                WHERE horizon = %s AND model_name = %s
+                  AND predicted_ratio IS NOT NULL AND actual_ratio IS NOT NULL
+                GROUP BY {market_col}predicted_at
+                """,  # nosec B608 — 差し込むのは定数の列名だけ
+                con,
+                params=[horizon, model_name],
+            )
+        except Exception as e:
+            logger.error("週次の上げ率の集計失敗: %s", e, exc_info=True)
+            raise
+    if runs.empty or "predicted_at" not in runs.columns:
+        return pd.DataFrame()
+    days = pd.to_datetime(runs["predicted_at"].astype(str).map(jst_day), format="%Y%m%d")
+    runs["week_start"] = (days - pd.to_timedelta(days.dt.weekday, unit="D")).dt.strftime("%Y-%m-%d")
+    keys = ["market", "week_start"] if by_market else ["week_start"]
+    weekly = runs.groupby(keys, as_index=False)[["pred_up", "act_up", "n"]].sum()
+    weekly["predicted_up_rate"] = weekly["pred_up"] / weekly["n"]
+    weekly["actual_up_rate"] = weekly["act_up"] / weekly["n"]
+    return weekly[keys + ["predicted_up_rate", "actual_up_rate"]]
+
+
+def _with_up_rates(weekly: pd.DataFrame, horizon: int, by_market: bool = False) -> pd.DataFrame:
+    """週の表に予想の上げ率と実際の上げ率の列を足す（#3389）。数えられない週は欠け。"""
+    if weekly.empty or "predicted_up_rate" in weekly.columns:
+        return weekly
+    if by_market and "market" not in weekly.columns:
+        return weekly
+    up_rates = _load_weekly_up_rates(horizon, by_market=by_market)
+    if up_rates.empty:
+        return weekly.assign(predicted_up_rate=None, actual_up_rate=None)
+    keys = ["market", "week_start"] if by_market else ["week_start"]
+    merged = weekly.astype({"week_start": str}).merge(
+        up_rates.astype({"week_start": str}), on=keys, how="left"
+    )
+    return merged
+
+
 def _load_weekly_hit_rates(n_weeks: int, horizon: int) -> pd.DataFrame:
     """週次 Hit Rate を返す。スナップショット優先、不足時は直接集計。
+
+    どちらの道でも、予想の上げ率と実際の上げ率は prediction_accuracy から足す（#3389）。
 
     Args:
         n_weeks: 取得する週数
         horizon: 対象ホライズン（直接集計フォールバック用）
 
     Returns:
-        DataFrame [week_start, hit_rate] (week_start 降順)
+        DataFrame [week_start, hit_rate, ..., predicted_up_rate, actual_up_rate]
+        (week_start 降順)
     """
     weekly = _load_weekly_hit_rates_from_snapshots(n_weeks)
     if len(weekly) >= 2:
-        return weekly
+        return _with_up_rates(weekly, horizon)
 
     logger.info(
         "accuracy_weekly_snapshots データ不足 (%d 週) — prediction_accuracy を直接集計します",
         len(weekly),
     )
-    return _load_weekly_hit_rates_direct(n_weeks, horizon)
+    return _with_up_rates(_load_weekly_hit_rates_direct(n_weeks, horizon), horizon)
 
 
 def _load_weekly_hit_rates_by_market(n_weeks: int, horizon: int) -> pd.DataFrame:
@@ -155,8 +221,10 @@ def _load_weekly_hit_rates_by_market(n_weeks: int, horizon: int) -> pd.DataFrame
     """
     snap = load_weekly_accuracy_snapshots(n_weeks=n_weeks, raise_on_error=True)
     if len(_weekly_from_snapshots(snap)) >= 2:
-        return _weekly_from_snapshots(snap, by_market=True)
-    return _load_weekly_hit_rates_direct(n_weeks, horizon, by_market=True)
+        weekly = _weekly_from_snapshots(snap, by_market=True)
+    else:
+        weekly = _load_weekly_hit_rates_direct(n_weeks, horizon, by_market=True)
+    return _with_up_rates(weekly, horizon, by_market=True)
 
 
 def _compare_weeks(
@@ -186,6 +254,46 @@ def _compare_weeks(
     return current_week, current_hit_rate, avg_hit_rate, drop_ratio, len(past), avg_oldest_week
 
 
+class _OneSided(NamedTuple):
+    """当週の上げ率と、予想の向きの片寄りで判定しない印（#3389）。"""
+
+    current_predicted_up_rate: Optional[float]
+    current_actual_up_rate: Optional[float]
+    skip_reason: Optional[str]
+    skewed_weeks: list[str]
+
+
+def _rate_or_none(row: pd.Series, column: str) -> Optional[float]:
+    value = row.get(column)
+    if value is None or pd.isna(value):
+        return None
+    return float(value)
+
+
+def _one_sided(weekly: pd.DataFrame, weeks: int) -> _OneSided:
+    """当週と平均に入った週のうち、予想の上げ率が UP_RATE_LOW〜UP_RATE_HIGH の外の週を拾う。
+
+    予想がほぼ一方の向きの週は、向きの的中率がその週の相場の上げの割合（か 1 からそれを
+    引いた値）とほぼ同じになり、モデルの腕でなく相場の向きで動く。そうした週を当週か平均に
+    含むときは判定しない（#3389。shadow_evaluation と昇格の見張りと同じ見方）。
+    上げ率を数えられない週（欠け）は片寄りに数えない。
+    """
+    weekly = weekly.sort_values("week_start", ascending=False).reset_index(drop=True)
+    used = weekly.iloc[: weeks + 1]
+    skewed = []
+    for _, row in used.iterrows():
+        rate = _rate_or_none(row, "predicted_up_rate")
+        if rate is not None and (rate < UP_RATE_LOW or rate > UP_RATE_HIGH):
+            skewed.append(str(row["week_start"]))
+    current = weekly.iloc[0]
+    return _OneSided(
+        current_predicted_up_rate=_rate_or_none(current, "predicted_up_rate"),
+        current_actual_up_rate=_rate_or_none(current, "actual_up_rate"),
+        skip_reason=SKIP_REASON_ONE_SIDED if skewed else None,
+        skewed_weeks=skewed,
+    )
+
+
 def _market_drifts(
     by_market: pd.DataFrame, weeks: int, threshold: float
 ) -> list[MarketDriftResult]:
@@ -198,11 +306,13 @@ def _market_drifts(
         if by_market.empty or "market" not in by_market.columns:
             compared = None
         else:
-            compared = _compare_weeks(by_market[by_market["market"] == market], weeks)
+            market_weekly = by_market[by_market["market"] == market]
+            compared = _compare_weeks(market_weekly, weeks)
         if compared is None:
             results.append(MarketDriftResult(market=market))
             continue
         current_week, current_hit_rate, avg_hit_rate, drop_ratio, used, oldest = compared
+        one_sided = _one_sided(market_weekly, weeks)
         results.append(
             MarketDriftResult(
                 market=market,
@@ -210,9 +320,13 @@ def _market_drifts(
                 current_hit_rate=current_hit_rate,
                 avg_hit_rate=avg_hit_rate,
                 drop_ratio=drop_ratio,
-                is_drifted=drop_ratio >= threshold,
+                is_drifted=drop_ratio >= threshold and one_sided.skip_reason is None,
                 avg_weeks_used=used,
                 avg_oldest_week=oldest,
+                current_predicted_up_rate=one_sided.current_predicted_up_rate,
+                current_actual_up_rate=one_sided.current_actual_up_rate,
+                skip_reason=one_sided.skip_reason,
+                skewed_weeks=one_sided.skewed_weeks,
             )
         )
         logger.info(
@@ -271,15 +385,19 @@ def check_weekly_hit_rate_drift(
 
     current_week, current_hit_rate, avg_hit_rate, drop_ratio, used, oldest = compared
 
-    is_drifted = drop_ratio >= threshold
+    one_sided = _one_sided(weekly, weeks)
+    is_drifted = drop_ratio >= threshold and one_sided.skip_reason is None
 
     logger.info(
-        "週次 Hit Rate ドリフト検査: week=%s current=%.3f avg=%.3f drop=%.2f%% drifted=%s",
+        "週次 Hit Rate ドリフト検査: week=%s current=%.3f avg=%.3f drop=%.2f%% drifted=%s "
+        "skip=%s skewed=%s",
         current_week,
         current_hit_rate,
         avg_hit_rate,
         drop_ratio * 100,
         is_drifted,
+        one_sided.skip_reason,
+        one_sided.skewed_weeks,
     )
 
     return DriftMonitorResult(
@@ -300,6 +418,10 @@ def check_weekly_hit_rate_drift(
         ),
         avg_weeks_used=used,
         avg_oldest_week=oldest,
+        current_predicted_up_rate=one_sided.current_predicted_up_rate,
+        current_actual_up_rate=one_sided.current_actual_up_rate,
+        skip_reason=one_sided.skip_reason,
+        skewed_weeks=one_sided.skewed_weeks,
     )
 
 

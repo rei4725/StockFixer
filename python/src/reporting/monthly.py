@@ -228,20 +228,43 @@ def _market_drift_lines(drift_result: Any) -> list[str]:
         return []
     lines = [
         f"| 市場 | 当週 | 当週 Hit Rate | 過去 {drift_result.alert_weeks} 週平均 "
-        "| 低下率 | ドリフト検知 | 平均に入った週 |",
-        "|---|---|---|---|---|---|---|",
+        "| 低下率 | ドリフト検知 | 平均に入った週 | 予想の上げ率 | 実際の上げ率 | 判定しない理由 |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for m in markets:
         if m.current_week is None:
             detected = "データ不足"
         else:
-            detected = "**YES ⚠️**" if m.is_drifted else "なし"
+            detected = _detected_text(m)
         used = _avg_weeks_text(m)
         lines.append(
             f"| {m.market} | {m.current_week or 'N/A'} | {_pct(m.current_hit_rate)} "
-            f"| {_pct(m.avg_hit_rate)} | {_pct(m.drop_ratio)} | {detected} | {used} |"
+            f"| {_pct(m.avg_hit_rate)} | {_pct(m.drop_ratio)} | {detected} | {used} "
+            f"| {_pct(getattr(m, 'current_predicted_up_rate', None))} "
+            f"| {_pct(getattr(m, 'current_actual_up_rate', None))} | {_skip_text(m)} |"
         )
     return lines + [""]
+
+
+def _detected_text(result: Any) -> str:
+    """ドリフト検知の欄。予想の向きの片寄りで判定しなかった回は「判定しない」（#3389）。"""
+    if getattr(result, "skip_reason", None):
+        return "判定しない"
+    return "**YES ⚠️**" if result.is_drifted else "なし"
+
+
+def _skip_text(result: Any) -> str:
+    """判定しない理由と片寄った週（例 `予想の向きの片寄り（片寄った週: 2026-11-16）`。#3389）。
+
+    判定したなら空。
+    """
+    reason = getattr(result, "skip_reason", None)
+    if not reason:
+        return ""
+    weeks = getattr(result, "skewed_weeks", None) or []
+    if not weeks:
+        return str(reason)
+    return f"{reason}（片寄った週: {', '.join(weeks)}）"
 
 
 def _avg_weeks_text(result: Any) -> str:
@@ -345,10 +368,19 @@ def save_monthly_report_to_file(
             ),
             _drift_row("平均に入った週", _avg_weeks_text(drift_result)),
             _drift_row("低下率", _pct(drift_result.drop_ratio)),
-            _drift_row("ドリフト検知", "**YES ⚠️**" if drift_result.is_drifted else "なし"),
+            _drift_row("ドリフト検知", _detected_text(drift_result)),
             _drift_row("アラート閾値", _pct(drift_result.alert_threshold)),
-            "",
+            _drift_row(
+                "当週 予想の上げ率",
+                _pct(getattr(drift_result, "current_predicted_up_rate", None)),
+            ),
+            _drift_row(
+                "当週 実際の上げ率", _pct(getattr(drift_result, "current_actual_up_rate", None))
+            ),
         ]
+        if getattr(drift_result, "skip_reason", None):
+            weekly_lines.append(_drift_row("判定しない理由", _skip_text(drift_result)))
+        weekly_lines.append("")
         weekly_lines += _market_drift_lines(drift_result)
     else:
         weekly_lines += ["週次スナップショットデータなし（2 週分以上必要）", ""]

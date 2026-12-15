@@ -61,6 +61,8 @@ _GATE_KEYS = (
     "consecutive_loss_limit",
     "dd_ratio",  # DD の率と、それで新規の株数を縮める倍率（#3349）。測れなかった朝は null
     "dd_scale",
+    "vix",  # VIX と、それで新規の株数を縮める倍率（#3382）。新規を止めた・読めない朝は null
+    "vix_scale",
 )
 
 
@@ -260,6 +262,10 @@ class RuleGateRecord:
     # ゲートを評価できなかった日・DD の率が読めないか数でない日は None
     dd_ratio: Optional[float] = None
     dd_scale: Optional[float] = None
+    # VIX と新規の株数の倍率（#3382。8:50 と同じ鍵）。判定には使わない。
+    # リスクのゲートが落ちた日・新規を止めた日・VIX が読めないか数でない日は None
+    vix: Optional[float] = None
+    vix_scale: Optional[float] = None
     correlation_gate_allowed: Optional[bool] = None
     correlation_gate_reason: Optional[str] = None
     enc: Optional[float] = None

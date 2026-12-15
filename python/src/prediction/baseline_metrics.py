@@ -6,7 +6,11 @@ direction_match は向きだけで決まるため、予想がほとんど「上�
 
 - actual_up_rate: 実際に上がった割合（actual_ratio >= 0。direction_match と同じ境）
 - predicted_up_rate: 上がると予想した割合（predicted_ratio >= 0）
-- majority_baseline_accuracy: 常に多い方を言った場合の的中率
+- majority_baseline_accuracy: 常に多い方を言った場合の的中率。行に market の列があれば、市場ごとに
+  その市場の多い方を言った的中の件数を足して全体の行数で割る（#3387。jp と us の向きが逆の日に
+  混ぜた上げ率から1つの多数派を出すと、どの市場でも基準に負ける予想が全体では上回って見える）
+- majority_basis: 多数派の基準の数え方の印（market は市場ごと、pooled は市場を混ぜた数え方。
+  印の無い前の値は pooled）
 - hit_rate_minus_up_rate: 的中率 - 実際に上がった割合（全部「上がる」と言うと 0）
 - hit_rate_minus_majority: 的中率 - 常に多い方を言った場合の的中率
 - mae: |predicted_ratio - actual_ratio| の平均
@@ -31,6 +35,7 @@ BASELINE_METRIC_KEYS: tuple[str, ...] = (
     "actual_up_rate",
     "predicted_up_rate",
     "majority_baseline_accuracy",
+    "majority_basis",
     "hit_rate_minus_up_rate",
     "hit_rate_minus_majority",
     "mae",
@@ -41,6 +46,11 @@ BASELINE_METRIC_KEYS: tuple[str, ...] = (
     "prediction_std",
     "daily_rank_corr",
 )
+
+
+# 多数派の基準の数え方の印（#3387）
+MAJORITY_BASIS_MARKET = "market"
+MAJORITY_BASIS_POOLED = "pooled"
 
 
 def _empty_metrics() -> dict:
@@ -133,11 +143,29 @@ def _prediction_std(pred: pd.Series, rows: pd.DataFrame, valid: pd.Series) -> Op
     return float(stds.median()) if not stds.empty else None
 
 
+def _majority(actual_up: pd.Series, rows: pd.DataFrame, valid: pd.Series) -> tuple[float, str]:
+    """常に多い方を言った場合の的中率と、その数え方の印を返す（#3387）。
+
+    market の列があれば、市場ごとの多い方の的中の件数を足して全体の行数で割る。
+    1市場だけなら混ぜた数え方と同じ値になる。
+    """
+    if "market" not in rows.columns:
+        up_rate = float(actual_up.mean())
+        return max(up_rate, 1.0 - up_rate), MAJORITY_BASIS_POOLED
+    markets = rows["market"][valid].astype(str).to_numpy()
+    by_market = actual_up.groupby(markets)
+    hits = sum(
+        max(int(up), int(size) - int(up)) for up, size in zip(by_market.sum(), by_market.size())
+    )
+    return hits / len(actual_up), MAJORITY_BASIS_MARKET
+
+
 def baseline_metrics(rows: pd.DataFrame) -> dict:
     """予想の変化率と実際の変化率がそろった行から、基準の的中率などを返す。
 
     Args:
-        rows: predicted_ratio と actual_ratio の列を持つ prediction_accuracy の行
+        rows: predicted_ratio と actual_ratio の列を持つ prediction_accuracy の行。
+            market の列を外して渡すと、多数派の基準を市場を混ぜて数える（印の無い前の値と比べるとき）
 
     Returns:
         BASELINE_METRIC_KEYS の dict（行が無いときは n_baseline=0、他は None）
@@ -158,12 +186,13 @@ def baseline_metrics(rows: pd.DataFrame) -> dict:
     actual_up = actual >= 0
     hit_rate = float((predicted_up == actual_up).mean())
     up_rate = float(actual_up.mean())
-    majority = max(up_rate, 1.0 - up_rate)
+    majority, majority_basis = _majority(actual_up, rows, valid)
     return {
         "n_baseline": int(len(pred)),
         "actual_up_rate": up_rate,
         "predicted_up_rate": float(predicted_up.mean()),
         "majority_baseline_accuracy": majority,
+        "majority_basis": majority_basis,
         "hit_rate_minus_up_rate": hit_rate - up_rate,
         "hit_rate_minus_majority": hit_rate - majority,
         "mae": float((pred - actual).abs().mean()),
