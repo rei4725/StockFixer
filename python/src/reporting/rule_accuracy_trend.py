@@ -11,16 +11,12 @@ n・hit_rate・baseline_rate・edge・mean_signed_return を1行にした表を�
 - 各窓の overall と predictions の節は build_rule_accuracy_summary_trend で同じ列の表にする（#1959）
 """
 
-import glob
-import json
-import logging
-import os
 import re
 from typing import Any, Callable
 
 import pandas as pd
 
-from src.reporting.json_reports import finite_number
+from src.reporting.json_reports import finite_number, read_named_rule_reports
 from src.reporting.markdown_table import f4_cell, format_markdown_table
 from src.utils.logger import get_logger
 
@@ -37,37 +33,6 @@ RULE_METRICS: tuple[str, ...] = (
 _KEY_COLUMNS = ["date", "market", "window", "rule", "direction", "horizon"]
 _COLUMNS = _KEY_COLUMNS + ["n"] + list(RULE_METRICS)
 _DAY_FILE = re.compile(r"^\d{4}-\d{2}-\d{2}\.json$")
-
-
-def read_named_rule_reports(
-    report_dir: str,
-    name_pattern: re.Pattern[str],
-    label: str,
-    name_key: str,
-    log: logging.Logger,
-) -> list[dict]:
-    """report_dir の直下の名前の形に合う *.json を名前の順に読む（#2880）。
-
-    形に合わない名前は警告を出さずに飛ばす。読めないもの・dict でないものは log に
-    label を頭にした警告を出して飛ばす。拡張子を除いた名前を name_key に入れる（既にあっても上書きする）。
-    """
-    reports: list[dict] = []
-    for path in sorted(glob.glob(os.path.join(report_dir, "*.json"))):
-        name = os.path.basename(path)
-        if not name_pattern.match(name):
-            continue
-        try:
-            with open(path, encoding="utf-8") as f:
-                report = json.load(f)
-        except (OSError, ValueError) as e:
-            log.warning("%s を読めず飛ばす: %s (%s)", label, path, e)
-            continue
-        if not isinstance(report, dict):
-            log.warning("%s の形が違うため飛ばす: %s", label, path)
-            continue
-        report[name_key] = os.path.splitext(name)[0]
-        reports.append(report)
-    return reports
 
 
 def load_rule_accuracy_reports(accuracy_dir: str) -> list[dict]:
