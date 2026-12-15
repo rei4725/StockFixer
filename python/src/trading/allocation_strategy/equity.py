@@ -13,10 +13,19 @@ import pandas as pd
 
 from src.domain.ports import MarketDataPort
 from src.trading.allocation_strategy.repository import list_snapshots
+from src.trading.allocation_strategy.split_check import fetch_us_splits, unrecorded_steps
 from src.trading.allocation_strategy.types import AllocationSnapshot
+from src.trading.brokers.paper.split_adjust import split_factor_since
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+
+def _factor(splits: Optional[pd.Series], since: datetime) -> float:
+    """since より後の分割の比の積。記録が None なら分割なしとして 1.0"""
+    if splits is None:
+        return 1.0
+    return split_factor_since(splits, since) or 1.0
 
 
 def build_allocation_equity_series(
@@ -24,6 +33,8 @@ def build_allocation_equity_series(
     tqqq_prices: pd.Series,
     shy_prices: pd.Series,
     index: pd.DatetimeIndex,
+    tqqq_splits: Optional[pd.Series] = None,
+    shy_splits: Optional[pd.Series] = None,
 ) -> pd.Series:
     """スナップショット履歴と日次終値から日次エクイティ系列を構成する（純粋ロジック）。
 
@@ -32,6 +43,12 @@ def build_allocation_equity_series(
         tqqq_prices: TQQQ の日次終値 Series
         shy_prices: SHY の日次終値 Series
         index: 評価日付の DatetimeIndex（昇順・正規化済み）
+        tqqq_splits: TQQQ の分割の記録（index=権利落ちの日、値=比）。None は分割なし
+        shy_splits: SHY の分割の記録。None は分割なし
+
+    終値は記録の入った分割で過去の足まで調整された値段で来るので、各スナップショットの株数に
+    その executed_at より後の分割の比を掛けると、区間の全部の日で建てた株数の評価になる（#3346）。
+    実際の株数（分割の日から増える）× 実際の値段（分割の日まで高い）と同じ値である。
 
     Returns:
         index に沿った評価額 Series（snapshots か index が空なら空 Series）
@@ -43,20 +60,22 @@ def build_allocation_equity_series(
     shy_aligned = shy_prices.reindex(index).ffill().bfill()
 
     boundaries = [pd.Timestamp(s.executed_at).normalize() for s in snapshots]
+    tqqq_qty = [s.tqqq_qty_after * _factor(tqqq_splits, s.executed_at) for s in snapshots]
+    shy_qty = [s.shy_qty_after * _factor(shy_splits, s.executed_at) for s in snapshots]
 
     equity = pd.Series(index=index, dtype=float)
     for day in index:
         # day 時点で有効な最新のスナップショット（未来分は対象外）
-        active = snapshots[0]
-        for snap, boundary in zip(snapshots, boundaries):
+        active = 0
+        for i, boundary in enumerate(boundaries):
             if boundary <= day:
-                active = snap
+                active = i
             else:
                 break
         equity[day] = (
-            active.tqqq_qty_after * tqqq_aligned[day]
-            + active.shy_qty_after * shy_aligned[day]
-            + active.cash_after
+            tqqq_qty[active] * tqqq_aligned[day]
+            + shy_qty[active] * shy_aligned[day]
+            + snapshots[active].cash_after
         )
 
     return equity
@@ -90,7 +109,8 @@ def get_allocation_equity_curve(market_data_port: MarketDataPort, days: int = 18
         days: 評価対象の直近日数
 
     Returns:
-        日次評価額 Series（スナップショットが1件も無い場合は空 Series）
+        日次評価額 Series（スナップショットが1件も無い場合、価格か分割の記録が取れない場合、
+        記録待ちの分割の段差がある場合は空 Series）
     """
     from config.settings import ALLOCATION_STRATEGY_BOND_SYMBOL, ALLOCATION_STRATEGY_TQQQ_SYMBOL
 
@@ -110,4 +130,31 @@ def get_allocation_equity_curve(market_data_port: MarketDataPort, days: int = 18
         logger.warning("配分戦略: 価格データ取得不能のためエクイティ系列は空")
         return pd.Series(dtype=float)
 
-    return build_allocation_equity_series(snapshots, tqqq_prices, shy_prices, index)
+    # 株数を分割の比で直す。記録が取れない・記録待ちの段差があれば線を欠けにする（#3346）
+    splits: dict[str, pd.Series] = {}
+    for symbol, prices in (
+        (ALLOCATION_STRATEGY_TQQQ_SYMBOL, tqqq_prices),
+        (ALLOCATION_STRATEGY_BOND_SYMBOL, shy_prices),
+    ):
+        record = fetch_us_splits(market_data_port, symbol)
+        if not isinstance(record, pd.Series):
+            logger.warning("配分戦略: %s の分割の記録が取れないためエクイティ系列は空", symbol)
+            return pd.Series(dtype=float)
+        steps = unrecorded_steps(prices.sort_index().to_frame("Close"), record, first)
+        if steps:
+            logger.warning(
+                "配分戦略: %s に記録待ちの分割の段差（日付と比=%s）があるためエクイティ系列は空",
+                symbol,
+                steps,
+            )
+            return pd.Series(dtype=float)
+        splits[symbol] = record
+
+    return build_allocation_equity_series(
+        snapshots,
+        tqqq_prices,
+        shy_prices,
+        index,
+        tqqq_splits=splits[ALLOCATION_STRATEGY_TQQQ_SYMBOL],
+        shy_splits=splits[ALLOCATION_STRATEGY_BOND_SYMBOL],
+    )
