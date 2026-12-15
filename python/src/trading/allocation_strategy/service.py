@@ -7,6 +7,7 @@ from typing import Optional
 
 from src.domain.ports import MarketDataPort
 from src.trading.allocation_strategy.repository import get_latest_snapshot, insert_snapshot
+from src.trading.allocation_strategy.split_check import holding_split_factor
 from src.trading.allocation_strategy.types import RebalanceOutcome
 from src.utils.logger import get_logger
 
@@ -27,6 +28,8 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
     (365日換算の近似)経過していればリバランスする(action="rebalance")。
     それ以外(未到来、または本日既に実行済み)は None を返し何もしない。
     価格取得に失敗した場合(0.0以下、NaN、無限)も None を返し、状態は書き込まない。
+    リバランスでは前回の株数を、その後に権利落ちした分割の比で直してから評価する。
+    分割の記録が取れないときと記録待ちの分割の段差があるときも None を返す(#3346)。
     """
     from config.settings import (
         ALLOCATION_STRATEGY_BOND_SYMBOL,
@@ -84,8 +87,17 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
         total_value = ALLOCATION_STRATEGY_INITIAL_CAPITAL
     else:
         action = "rebalance"
-        tqqq_qty_before = latest.tqqq_qty_after
-        shy_qty_before = latest.shy_qty_after
+        # 前の行の後に権利落ちした分割の比で株数を直す（#3346）
+        tqqq_factor = holding_split_factor(
+            market_data_port, ALLOCATION_STRATEGY_TQQQ_SYMBOL, latest.executed_at
+        )
+        shy_factor = holding_split_factor(
+            market_data_port, ALLOCATION_STRATEGY_BOND_SYMBOL, latest.executed_at
+        )
+        if tqqq_factor is None or shy_factor is None:
+            return None
+        tqqq_qty_before = latest.tqqq_qty_after * tqqq_factor
+        shy_qty_before = latest.shy_qty_after * shy_factor
         cash_before = latest.cash_after
         total_value = tqqq_qty_before * tqqq_price + shy_qty_before * shy_price + cash_before
 
