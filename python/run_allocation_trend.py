@@ -10,6 +10,8 @@ TQQQ・短期債・現金の評価額、評価額、TQQQ の比率、目安（AL
 import argparse
 import sys
 from datetime import datetime
+from functools import partial
+from typing import Optional
 
 import pandas as pd
 
@@ -20,12 +22,14 @@ from config.settings import (
 )
 from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
 from src.reporting.allocation_trend import (
+    SplitFactor,
     allocation_trend_window,
     build_allocation_trend,
     format_allocation_trend_markdown,
 )
-from src.trading.allocation_strategy.equity import _load_price_series
+from src.trading.allocation_strategy.equity import _factor, _load_price_series
 from src.trading.allocation_strategy.repository import list_snapshots
+from src.trading.allocation_strategy.split_check import fetch_us_splits, unrecorded_steps
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -66,7 +70,48 @@ def _build_table(args) -> pd.DataFrame:
             [], empty_prices, empty_prices, empty_index, ALLOCATION_STRATEGY_TQQQ_RATIO
         )
     index = pd.bdate_range(start=start, end=end)
-    return build_allocation_trend(snapshots, tqqq, shy, index, ALLOCATION_STRATEGY_TQQQ_RATIO)
+    # 株数を分割の比で直す。記録が取れない・記録待ちの段差があれば表を空にする（#3388）
+    factors = _split_factors(
+        port,
+        {ALLOCATION_STRATEGY_TQQQ_SYMBOL: tqqq, ALLOCATION_STRATEGY_BOND_SYMBOL: shy},
+        snapshots[0].executed_at,
+    )
+    if factors is None:
+        return build_allocation_trend(
+            [], empty_prices, empty_prices, empty_index, ALLOCATION_STRATEGY_TQQQ_RATIO
+        )
+    return build_allocation_trend(
+        snapshots,
+        tqqq,
+        shy,
+        index,
+        ALLOCATION_STRATEGY_TQQQ_RATIO,
+        tqqq_split_factor=factors[ALLOCATION_STRATEGY_TQQQ_SYMBOL],
+        shy_split_factor=factors[ALLOCATION_STRATEGY_BOND_SYMBOL],
+    )
+
+
+def _split_factors(port, prices: dict, first) -> Optional[dict[str, Optional[SplitFactor]]]:
+    """銘柄ごとの、executed_at より後の分割の比を返す関数。読み方は get_allocation_equity_curve と
+    同じ。記録が取れない・記録待ちの段差があれば WARNING を出して None。分割の記録を読む口の無い
+    市場データ（get_splits を持たない）では直さない"""
+    if not callable(getattr(port, "get_splits", None)):
+        logger.info("配分戦略: 市場データに分割の記録を読む口が無いため株数を直さない")
+        return {symbol: None for symbol in prices}
+    factors: dict[str, Optional[SplitFactor]] = {}
+    for symbol, series in prices.items():
+        record = fetch_us_splits(port, symbol)
+        if not isinstance(record, pd.Series):
+            logger.warning("配分戦略: %s の分割の記録が取れないため表は空", symbol)
+            return None
+        steps = unrecorded_steps(series.sort_index().to_frame("Close"), record, first)
+        if steps:
+            logger.warning(
+                "配分戦略: %s に記録待ちの分割の段差（日付と比=%s）があるため表は空", symbol, steps
+            )
+            return None
+        factors[symbol] = partial(_factor, record)
+    return factors
 
 
 def main():

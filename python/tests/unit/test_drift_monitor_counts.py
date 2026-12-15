@@ -51,6 +51,9 @@ def test_snapshot_path_fills_current_counts(mock_load):
 
 def _insert(con, symbol: str, jst_day: date, hit: bool) -> None:
     predicted_at = (jst_day - timedelta(days=1)).strftime("%Y%m%d") + "_223000"
+    # 予想の向きは曜日で上げ・下げを交互にし、片寄りの週として判定から外れないようにする
+    # （#3389）。当たり外れは変えない
+    pred = 0.01 if jst_day.weekday() % 2 == 0 else -0.01
     con.execute(
         """
         INSERT INTO prediction_accuracy
@@ -64,8 +67,8 @@ def _insert(con, symbol: str, jst_day: date, hit: bool) -> None:
             "production",
             predicted_at,
             1,
-            0.01,
-            0.01 if hit else -0.01,
+            pred,
+            pred if hit else -pred,
             hit,
             datetime.now(),
         ],
