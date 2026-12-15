@@ -204,6 +204,11 @@ class MarketDriftResult:
         is_drifted: drop_ratio >= alert_threshold のとき True
         avg_weeks_used: avg_hit_rate の平均に実際に入った週の数（#3031）
         avg_oldest_week: avg_hit_rate の平均に入った最も古い週の week_start（#3031）
+        current_predicted_up_rate: その市場の当週の production の上がると予想した割合（#3389）
+        current_actual_up_rate: その市場の当週の実際に上がった割合（#3389）
+        skip_reason: 判定しない理由。当週か平均に入った週のどれかで予想の向きが片寄ると
+            「予想の向きの片寄り」で、is_drifted は False。判定したなら None（#3389）
+        skewed_weeks: 予想の向きが片寄った週の week_start（#3389）
     """
 
     market: str
@@ -214,6 +219,10 @@ class MarketDriftResult:
     is_drifted: bool = False
     avg_weeks_used: Optional[int] = None
     avg_oldest_week: Optional[str] = None
+    current_predicted_up_rate: Optional[float] = None
+    current_actual_up_rate: Optional[float] = None
+    skip_reason: Optional[str] = None
+    skewed_weeks: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -237,6 +246,12 @@ class DriftMonitorResult:
             alert_weeks より少ない（#3031）。データ不足なら None
         avg_oldest_week: avg_hit_rate の平均に入った最も古い週の week_start。保存の欠けた
             週を飛ばすと暦の上で alert_weeks 週より前になる（#3031）。データ不足なら None
+        current_predicted_up_rate: 当週の production の上がると予想した割合（#3389）
+        current_actual_up_rate: 当週の実際に上がった割合（#3389）
+        skip_reason: 判定しない理由。当週か平均に入った週のどれかで予想の上げ率が
+            UP_RATE_LOW〜UP_RATE_HIGH の外なら「予想の向きの片寄り」で、is_drifted は False。
+            向きの的中率が相場の向きでそろって動くため（#3389）。判定したなら None
+        skewed_weeks: 予想の向きが片寄った週の week_start（#3389）
     """
 
     checked_at: str
@@ -252,3 +267,7 @@ class DriftMonitorResult:
     by_market: list[MarketDriftResult] = field(default_factory=list)
     avg_weeks_used: Optional[int] = None
     avg_oldest_week: Optional[str] = None
+    current_predicted_up_rate: Optional[float] = None
+    current_actual_up_rate: Optional[float] = None
+    skip_reason: Optional[str] = None
+    skewed_weeks: list[str] = field(default_factory=list)
