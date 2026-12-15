@@ -8,7 +8,11 @@ from dataclasses import replace
 
 from config.settings import CORRELATION_ENC_THRESHOLD
 from config.trading_policy import MAX_ACCEPTABLE_DRAWDOWN
-from src.trading.risk_manager import RiskManager, compute_dd_capital_scale
+from src.trading.risk_manager import (
+    RiskManager,
+    compute_dd_capital_scale,
+    compute_vix_position_scale,
+)
 from src.trading.types import CorrelationGateResult, TradingGateStatus
 from src.utils.logger import get_logger
 
@@ -34,6 +38,26 @@ def _dd_values(risk: RiskManager) -> tuple[float | None, float | None]:
     if ratio is None:
         return None, None
     return ratio, compute_dd_capital_scale(ratio, MAX_ACCEPTABLE_DRAWDOWN)
+
+
+def _vix_values(risk: RiskManager) -> tuple[float | None, float | None]:
+    """VIX と、calc_position_size と同じ形で出した新規の株数の倍率を返す（#3382）。
+
+    calc_position_size と同じ回のキャッシュから読み、1回の発注で VIX を2度取りに行かない。
+    記録に写すだけで、判定と株数には使わない。読めない・数でない値は両方 None にし、
+    VIX が None（取れない・古い）なら値は None で倍率は縮めたもの。
+    """
+    try:
+        raw = risk._vix_cache.get()  # pylint: disable=protected-access
+    except Exception:
+        logger.warning("[exec] VIX を読めず、記録の vix・vix_scale は null", exc_info=True)
+        return None, None
+    if raw is None:
+        return None, compute_vix_position_scale(None)
+    vix = _float_or_none(raw)
+    if vix is None:
+        return None, None
+    return vix, compute_vix_position_scale(vix)
 
 
 def _evaluate_entry_gate(
@@ -73,6 +97,10 @@ def _evaluate_entry_gate(
                 "reason_code": gate_status.reason_code,
             }
         )
+    else:
+        # VIX の値と縮めの倍率を記録に写す（#3382）。新規を止めた朝は取りに行かず None
+        vix, vix_scale = _vix_values(risk)
+        stats.update({"vix": vix, "vix_scale": vix_scale})
     return gate_status, None
 
 
