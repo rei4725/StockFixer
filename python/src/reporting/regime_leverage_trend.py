@@ -13,6 +13,8 @@
   spy_price_usd * usdjpy_rate / stop_price_jpy - 1（損切りの線より何割上にいるか）。
   stop_price_jpy が無い・0 以下、または値が無い日は空にする（#3139）
 - 日次の回の行（daily_noop）の spy_price_usd はその日の安値なので、その日の stop_cushion は安値で測った値
+- 分割の比を読む split_factor を渡すと、建てた後の分割の行の shares・stop_price_jpy を今の単位に
+  直してから stop_cushion を出し、比が取れない行の stop_cushion は空にする（#3378）
 
 build_regime_leverage_round_trips は、建てた行と次の決済の行を組にした1往復ごとの表を作る（#2222）。
 build_regime_leverage_summary は、期間を通した騰落・落ち込み・年率・Calmar・往復の数を1行にする（#3095）。
@@ -23,7 +25,7 @@ BC の独立の契約により trading の型は import せず、同じ名前の
 """
 
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Iterable, Optional, Protocol
+from typing import Any, Callable, Iterable, Optional, Protocol
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -84,6 +86,9 @@ _WEEK_COLUMNS = [
 ]
 
 logger = get_logger(__name__)
+
+# since を受け取り、since の日より後の分割の比の積を返す（取れなければ None）
+SplitFactorReader = Callable[[Any], Optional[float]]
 
 
 class RegimeLeverageLogRow(Protocol):
@@ -148,8 +153,43 @@ def _stop_cushion(
     return spy_price_usd * usdjpy_rate / stop_price_jpy - 1.0
 
 
-def build_regime_leverage_trend(rows: Iterable[RegimeLeverageLogRow]) -> pd.DataFrame:
-    """日本時間の日付ごとに、最後の行の状態と、その日の行の数・理由の並びを1行にした表を返す。"""
+def _to_utc_date(executed_at: datetime) -> date:
+    """UTC の時刻（naive は UTC とみなす）の UTC の日付。行の足の米国の日付に当たる。"""
+    if executed_at.tzinfo is not None:
+        executed_at = executed_at.astimezone(timezone.utc)
+    return executed_at.date()
+
+
+def _split_ratio(
+    row: RegimeLeverageLogRow, split_factor: Optional[SplitFactorReader]
+) -> Optional[float]:
+    """建てた日の単位を、その行の値段の単位に直す比（#3378）。直せなければ None。
+
+    比は「建てた日より後の分割の比の積 ÷ 行の足の日より後の分割の比の積」。split_factor が
+    None・建玉の無い行は 1.0。
+    """
+    entry_date = getattr(row, "entry_date", None)
+    if split_factor is None or entry_date is None:
+        return 1.0
+    after_entry = split_factor(entry_date)
+    after_row = split_factor(_to_utc_date(row.executed_at))
+    if after_entry is None or after_row is None or after_row <= 0:
+        return None
+    return after_entry / after_row
+
+
+def build_regime_leverage_trend(
+    rows: Iterable[RegimeLeverageLogRow],
+    split_factor: Optional[SplitFactorReader] = None,
+) -> pd.DataFrame:
+    """日本時間の日付ごとに、最後の行の状態と、その日の行の数・理由の並びを1行にした表を返す。
+
+    split_factor を渡すと、建てた日の単位で書かれた shares・stop_price_jpy を、その行の値段の
+    単位に直してから stop_cushion を出す（#3378）。split_factor は since を受け取り、since の日より
+    後の分割の比の積を返す（分割の記録が取れない・記録待ちの段差があれば None）。行の足の日は
+    executed_at の UTC の日付とみなす。比が取れない行は stop_cushion を空にし、shares・
+    stop_price_jpy は建てた日の単位のまま出す。None なら直さない。
+    """
     by_day: dict[date, list[RegimeLeverageLogRow]] = {}
     for row in rows:
         by_day.setdefault(to_jst_date(row.executed_at), []).append(row)
@@ -160,6 +200,13 @@ def build_regime_leverage_trend(rows: Iterable[RegimeLeverageLogRow]) -> pd.Data
         # 評価額の線だけを使う呼び手の行は SPY の値とドル円を持たないことがあり、そのときは空にする
         spy_price: Optional[float] = getattr(last, "spy_price_usd", None)
         usdjpy: Optional[float] = getattr(last, "usdjpy_rate", None)
+        shares = last.shares
+        stop_price = last.stop_price_jpy
+        ratio = _split_ratio(last, split_factor) if stop_price is not None else 1.0
+        if ratio is not None and ratio != 1.0:
+            shares = shares * ratio
+            stop_price = stop_price / ratio if stop_price is not None else None
+        cushion = _stop_cushion(spy_price, usdjpy, stop_price) if ratio is not None else None
         records.append(
             {
                 "date": day.isoformat(),
@@ -167,17 +214,17 @@ def build_regime_leverage_trend(rows: Iterable[RegimeLeverageLogRow]) -> pd.Data
                 "action": last.action,
                 "reason": last.reason,
                 "reasons": REASON_SEPARATOR.join(r.reason for r in day_rows),
-                "shares": last.shares,
+                "shares": shares,
                 "equity_now_jpy": last.equity_now_jpy,
                 "equity_at_entry_jpy": last.equity_at_entry_jpy,
                 "change_from_entry": _change_from_entry(
                     last.equity_now_jpy, last.equity_at_entry_jpy
                 ),
                 "maintenance_ratio": last.maintenance_ratio,
-                "stop_price_jpy": last.stop_price_jpy,
+                "stop_price_jpy": stop_price,
                 "spy_price_usd": spy_price,
                 "usdjpy_rate": usdjpy,
-                "stop_cushion": _stop_cushion(spy_price, usdjpy, last.stop_price_jpy),
+                "stop_cushion": cushion,
             }
         )
     df = pd.DataFrame(records, columns=_COLUMNS)
