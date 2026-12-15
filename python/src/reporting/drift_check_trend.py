@@ -37,7 +37,20 @@ TREND_COLUMNS: list[str] = [
     "n_hit_rate_over",
     "n_repeated",
     "retrain_seconds",
+    "not_evaluated_reason",
+    "n_below_min_samples",
+    "min_samples",
+    "production_changed_at",
 ]
+
+# 判定0銘柄の日の not_evaluated から読む列と、その鍵（#3325）。鍵の無い日は空にする
+_NOT_EVALUATED_FIELDS: dict[str, str] = {
+    "not_evaluated_reason": "reason",
+    "n_below_min_samples": "n_below_min_samples",
+    "min_samples": "min_samples",
+    "production_changed_at": "production_changed_at",
+}
+_NOT_EVALUATED_INT_COLUMNS: list[str] = ["n_below_min_samples", "min_samples"]
 
 # 超えた銘柄の一覧（triggered_symbols）から数える列（#2167）。一覧の無い記録は空にし 0 と分ける
 _DETAIL_COUNT_COLUMNS: list[str] = [
@@ -77,6 +90,20 @@ def _detail_counts(entries: list[dict] | None, previous: list[dict] | None) -> d
     return counts
 
 
+def _not_evaluated_values(data: dict) -> dict:
+    """判定0銘柄の日の理由の列。not_evaluated が dict でなければすべて空にする。"""
+    not_evaluated = data.get("not_evaluated")
+    if not isinstance(not_evaluated, dict):
+        return dict.fromkeys(_NOT_EVALUATED_FIELDS)
+    values = {column: not_evaluated.get(key) for column, key in _NOT_EVALUATED_FIELDS.items()}
+    # 整数の列に整数でない値（真偽・文字・小数）が来たら空にし、表の型を崩さない
+    for column in _NOT_EVALUATED_INT_COLUMNS:
+        value = values[column]
+        if isinstance(value, bool) or not isinstance(value, int):
+            values[column] = None
+    return values
+
+
 def read_drift_check_files(record_dir: str) -> list[tuple[str, dict]]:
     """record_dir の YYYY-MM-DD.json を日の順に読み、(日付, 中身) を返す（読めないものは飛ばす）。"""
     return read_named_json_files(record_dir, _DATE_PATTERN, "ドリフトチェックの記録", logger)
@@ -91,6 +118,7 @@ def load_drift_check_records(record_dir: str) -> list[dict]:
         row["date"] = date
         entries = triggered_entries(data)
         row.update(_detail_counts(entries, previous))
+        row.update(_not_evaluated_values(data))
         previous = entries
         rows.append(row)
     return rows
@@ -100,7 +128,7 @@ def build_drift_check_trend(rows: list[dict]) -> pd.DataFrame:
     """日ごとの行を日の順の表にする。"""
     df = pd.DataFrame(rows, columns=TREND_COLUMNS)
     # 空が混じっても 16.0 でなく 16 と出るよう、欠けを持てる整数の列にする
-    df = df.astype(dict.fromkeys(_DETAIL_COUNT_COLUMNS, "Int64"))
+    df = df.astype(dict.fromkeys(_DETAIL_COUNT_COLUMNS + _NOT_EVALUATED_INT_COLUMNS, "Int64"))
     return df.sort_values("date", kind="stable").reset_index(drop=True)
 
 

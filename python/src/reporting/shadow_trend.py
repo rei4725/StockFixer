@@ -104,7 +104,8 @@ GATE_REASON = "gate_reason"
 SHADOW_COLUMNS += [*GATE_TEXT_COLUMNS, ELIGIBLE, GATE_REASON]
 
 # 順位相関の日ごとの値の t と日数（#2704）。鍵は #2519 の後の週の記録にだけある。
-# 今の列の並びを変えないよう、#2335 の列の後ろに足す。市場ごとの欄は入れ子なので列にしない
+# 今の列の並びを変えないよう、#2335 の列の後ろに足す。市場ごとの欄は入れ子なので列にせず、
+# build_shadow_rank_corr_by_market の別の表にする（#3326）
 RANK_T_COLUMNS: tuple[str, ...] = (
     "production_daily_rank_corr_t",
     "production_daily_rank_corr_n_days",
@@ -212,6 +213,60 @@ def build_shadow_trend(records: list[dict]) -> pd.DataFrame:
 def load_shadow_trend(shadow_dir: str) -> pd.DataFrame:
     """shadow_dir の JSON を読み、週ごとの表を返す。"""
     return build_shadow_trend(load_shadow_records(shadow_dir))
+
+
+RANK_CORR_ROLES: tuple[str, ...] = ("production", "challenger")
+RANK_CORR_BY_MARKET_METRICS: tuple[str, ...] = (
+    "daily_rank_corr",
+    "daily_rank_corr_t",
+    "daily_rank_corr_n_days",
+    "daily_rank_corr_n_trading_days",
+)
+RANK_CORR_BY_MARKET_COLUMNS: list[str] = ["week", "role", "market", *RANK_CORR_BY_MARKET_METRICS]
+
+
+def _rank_corr_by_market_rows(record: dict) -> list[dict]:
+    week = str(record.get("week", ""))
+    rows: list[dict] = []
+    for role in RANK_CORR_ROLES:
+        by_market = record.get(f"{role}_daily_rank_corr_by_market")
+        # 鍵の無い古い週・dict でない値は行を作らない
+        if not isinstance(by_market, dict):
+            continue
+        for market, values in sorted(by_market.items()):
+            if not isinstance(values, dict):
+                continue
+            row: dict[str, Any] = {"week": week, "role": role, "market": str(market)}
+            for metric in RANK_CORR_BY_MARKET_METRICS:
+                row[metric] = finite_number(values.get(metric))
+            rows.append(row)
+    return rows
+
+
+def build_shadow_rank_corr_by_market(records: list[dict]) -> pd.DataFrame:
+    """週の記録の <role>_daily_rank_corr_by_market を、週・役・市場ごとの1行の表にする（#3326）。
+
+    行は週の順、週の中は production・challenger の順、役の中は市場の名前の順。
+    列は RANK_CORR_BY_MARKET_COLUMNS。鍵の無い週・dict でない値は行を作らず、
+    市場の欄に無い値（取引日の数の無い古い週など）は空にする。週の表（SHADOW_COLUMNS）は変えない。
+    """
+    ordered = sorted(records, key=lambda r: str(r.get("week", "")))
+    rows = [row for record in ordered for row in _rank_corr_by_market_rows(record)]
+    df = pd.DataFrame(rows, columns=RANK_CORR_BY_MARKET_COLUMNS)
+    for column in RANK_CORR_BY_MARKET_METRICS:
+        df[column] = pd.to_numeric(df[column], errors="coerce").astype(float)
+    return df.reset_index(drop=True)
+
+
+def load_shadow_rank_corr_by_market(shadow_dir: str) -> pd.DataFrame:
+    """shadow_dir の JSON を読み、市場ごとの順位相関の表を返す（#3326）。"""
+    return build_shadow_rank_corr_by_market(load_shadow_records(shadow_dir))
+
+
+def tail_weeks(df: pd.DataFrame, n_weeks: int) -> pd.DataFrame:
+    """week の列の値で直近 n_weeks 週の行だけを残す（1週に複数の行がある表のため）。"""
+    weeks = sorted(set(df["week"]))[-n_weeks:] if n_weeks > 0 else []
+    return df[df["week"].isin(weeks)].reset_index(drop=True)
 
 
 def _cell(value: Any) -> str:

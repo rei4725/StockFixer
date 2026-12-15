@@ -147,7 +147,9 @@ def test_other_conditions_after_finished_week_run_again(report_dir):
     called, result = _run(report_dir, "2026-W46", n_splits=3)
 
     assert called == _SYMBOLS
-    assert len(_summaries(report_dir)) == 3
+    # 条件が週のジョブと違う回は wf_trial_ の名前で書き、wf_summary_ を増やさない（#3331）
+    assert len(_summaries(report_dir)) == 2
+    assert Path(result["summary_path"]).name.startswith("wf_trial_summary_")
     assert result["resumed"] == 0
 
 

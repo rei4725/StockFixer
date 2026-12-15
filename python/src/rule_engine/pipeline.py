@@ -17,6 +17,7 @@ import pandas as pd
 from config.settings import STALE_BARS_MAX_WEEKDAYS
 from src.domain.business_days import count_business_days_behind
 from src.domain.generated_rules import GENERATED_RULES
+from src.domain.split_steps import pending_split_steps
 from src.rule_engine.ports import OHLCVWithIndicatorsPort
 from src.rule_engine.rules import (
     BollingerBandRule,
@@ -76,6 +77,7 @@ def _get_today_signal(
     """当日のシグナルと終値を返す。Returns: (signal, price) signal は 1=buy, -1=sell, 0=hold
 
     未知のルール・データ不足・最後の足の終値が有限の正の数でない（#1409）、
+    最後の足までに記録待ちの分割の段差がある（#3330）、
     または signal_date を渡したときに最後の足が古すぎれば
     None を返す（シグナルを出さない。HOLD とは分ける #822）。
     reasons を渡すと、None を返すときにその理由を1つ足す（#2173）。
@@ -115,6 +117,17 @@ def _get_today_signal(
             f"（終値 {today_price}）"
         )
         reasons.append("終値の欠け")
+        return None
+
+    # yfinance が分割の記録と過去の足の調整を遅れて入れる間は、直近の足だけが分割の後の値段になる。
+    # 偽の暴落・急騰でルールを判定させず、出せない銘柄にする（#3330）
+    steps = pending_split_steps(df, df.index[-1])
+    if steps:
+        logger.warning(
+            f"記録待ちの分割の段差があるためシグナルを出さない: {market}/{symbol} "
+            f"（段差 {', '.join(f'{day} 比 {ratio:.3f}' for day, ratio in steps)}）"
+        )
+        reasons.append("記録待ちの分割")
         return None
 
     signal_series = rule.generate_signal(df)
@@ -157,7 +170,7 @@ def generate_rule_signals(
     """
     run_rule_signal_pipeline と同じくシグナルを生成・保存し、出せなかった銘柄も返す（#822）。
 
-    データ不足・未知のルール・足の停止・終値の欠け・例外の銘柄は HOLD として保存せず、
+    データ不足・未知のルール・足の停止・終値の欠け・記録待ちの分割・例外の銘柄は HOLD として保存せず、
     unavailable に入れる。total は対象の銘柄数。
     売りだけの印の立った行（#1797）の BUY は、ルールの判定のまま保存し、返す signals では HOLD にする。
     """
