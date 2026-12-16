@@ -19,7 +19,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import exact_int_or_none, text_or_none
+from src.reporting.json_reports import exact_int_or_none, tail_days_records, text_or_none
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.reporting.settle_trend import HELD_PREFIX, read_settle_files
 
@@ -97,19 +97,12 @@ def build_settle_order_days(records: list[tuple[str, dict]]) -> pd.DataFrame:
     return df.astype({"side": "Int64", "runs": "int64", "days": "int64", "held_runs": "int64"})
 
 
-def _tail_days(records: list[tuple[str, dict]], tail: int) -> list[tuple[str, dict]]:
-    """直近 tail 日の記録だけを残す（同じ日の回はすべて残す）。"""
-    if tail <= 0:
-        return []
-    kept_dates = set(sorted({date for date, _ in records})[-tail:])
-    return [r for r in records if r[0] in kept_dates]
-
-
 def load_settle_order_days(record_dir: str, tail: int | None = None) -> pd.DataFrame:
     """record_dir の記録を読み、注文ごとの表を返す（tail を渡せば直近 N 日の記録だけ）。"""
     records = read_settle_files(record_dir)
     if tail is not None:
-        records = _tail_days(records, tail)
+        # 同じ日の回はすべて残す。日は記録の1つ目そのもの
+        records = tail_days_records(records, lambda r: r[0], tail)
     return build_settle_order_days(records)
 
 
