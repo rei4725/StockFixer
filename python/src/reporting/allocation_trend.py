@@ -13,6 +13,9 @@ tqqq_split_factor・shy_split_factor を渡すと各行の株数に executed_at 
 - drawdown はそれまでの equity の最高値からの落ち込み 1 - equity / 最高値（0 以上）。
   最高値が 0 以下の日は空にする
 
+build_allocation_summary は、この表を期間を通した騰落・落ち込み・年率・Calmar と次の建て直しの
+期日の1行にする（#3391）。
+
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
 
@@ -127,6 +130,69 @@ def build_allocation_trend(
             }
         )
     return pd.DataFrame(records, columns=TREND_COLUMNS)
+
+
+SUMMARY_COLUMNS = [
+    "first_date",
+    "last_date",
+    "days",
+    "equity_first",
+    "equity_last",
+    "total_return",
+    "max_drawdown",
+    "annualized_return",
+    "calmar",
+    "peak_date",
+    "current_drawdown",
+    "snapshots",
+    "last_executed_at",
+    "next_due_date",
+]
+
+
+def build_allocation_summary(
+    trend: pd.DataFrame,
+    snapshots: Sequence[AllocationSnapshotRow],
+    rebalance_years: int,
+    max_drawdown: Optional[float],
+    annualized_return: Optional[float],
+    calmar: Optional[float],
+) -> pd.DataFrame:
+    """期間を通した成績と次の建て直しの期日を1行にした表を返す（#3391）。
+
+    trend は build_allocation_trend の表、snapshots は実行日時の昇順の記録の行。
+    表か記録が空なら列だけの空の表。落ち込み・年率・Calmar は呼ぶ側が計算した値を受け取る
+    （build_regime_leverage_summary と同じ形）。
+    peak_date は最高値を付けた日のうち最後の日、current_drawdown は 1 - 最後の評価額 / 最高値
+    （最高値が 0 以下なら空）。next_due_date は最後の行の executed_at + 365 × rebalance_years 日の
+    日付（trading/allocation_strategy/service.py の期日と同じ数え方）。
+    """
+    if trend.empty or not snapshots:
+        return pd.DataFrame(columns=SUMMARY_COLUMNS)
+    equity = trend["equity"].astype(float)
+    first = float(equity.iloc[0])
+    last = float(equity.iloc[-1])
+    peak = float(equity.max())
+    peak_date = trend["date"][equity.to_numpy() == peak].iloc[-1]
+    last_executed_at = snapshots[-1].executed_at
+    due_at = last_executed_at + timedelta(days=365 * rebalance_years)
+    record = {
+        "first_date": trend["date"].iloc[0],
+        "last_date": trend["date"].iloc[-1],
+        "days": len(trend),
+        "equity_first": first,
+        "equity_last": last,
+        "total_return": last / first - 1.0 if first > 0 else None,
+        "max_drawdown": max_drawdown,
+        "annualized_return": annualized_return,
+        "calmar": calmar,
+        "peak_date": peak_date,
+        "current_drawdown": 1.0 - last / peak if peak > 0 else None,
+        "snapshots": len(snapshots),
+        "last_executed_at": last_executed_at.isoformat(),
+        "next_due_date": due_at.date().isoformat(),
+    }
+    return pd.DataFrame([record], columns=SUMMARY_COLUMNS, dtype=object)
 
 
 def format_allocation_trend_markdown(df: pd.DataFrame) -> str:

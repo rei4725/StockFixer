@@ -191,3 +191,98 @@ def test_symbol_without_bars_is_still_counted_as_no_price(env, monkeypatch):
 
     assert result["skipped"]["no_price"] == 5
     assert result["n_compared"] == 15
+
+
+# 2026-11-23（月）は勤労感謝の日。足は平日だけで、その日は無い（#3427）
+_HOLIDAY = pd.Timestamp("2026-11-23")
+
+
+def _bdays() -> pd.DatetimeIndex:
+    days = pd.bdate_range("2026-11-16", "2026-12-04")
+    return days[days != _HOLIDAY]
+
+
+def _bday_features(market: str, symbol: str, raise_on_error: bool = False) -> pd.DataFrame:
+    days = _bdays()
+    return pd.DataFrame({"date": days, "f": [d.day for d in days], "y": 0.0, "market_encoded": 1})
+
+
+def _bday_ohlcv(market: str, symbol: str, start_date=None, raise_on_error=False) -> pd.DataFrame:
+    # 本物の load_raw_ohlcv と同じく、start_date より前の足は返さない
+    days = _bdays()
+    if start_date is not None:
+        days = days[days >= pd.Timestamp(start_date)]
+    return pd.DataFrame({"Close": [float(d.day) for d in days]}, index=days)
+
+
+def _rows_at(predicted_ats: list[str]) -> pd.DataFrame:
+    return pd.DataFrame(
+        [
+            {
+                "market": "jp",
+                "symbol": s,
+                "predicted_at": p,
+                "predicted_ratio": 0.01,
+                "actual_ratio": 0.01,
+            }
+            for p in predicted_ats
+            for s in _SYMBOLS
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "predicted_at",
+    [
+        "20261123_223000",  # JST 11-24 07:30。基準の日 11-23 は休場日
+        "20261129_223000",  # JST 11-30（月）07:30。基準の日 11-29 は日曜
+    ],
+)
+def test_holiday_or_weekend_base_uses_the_last_bar_close(env, monkeypatch, predicted_at):
+    calls: list = []
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, calls))
+    monkeypatch.setattr(op, "load_stock_features", MagicMock(side_effect=_bday_features))
+    monkeypatch.setattr(op, "load_raw_ohlcv", MagicMock(side_effect=_bday_ohlcv))
+
+    result = op.measure_old_production(_BACKUPS, _rows_at([predicted_at]))
+
+    assert result["skipped"]["no_price"] == 0
+    assert result["n_compared"] == 4
+    # 使う行は基準の日の前の最後の足（11-20 金 か 11-27 金）で、その日の終値を引く
+    last = 20 if predicted_at.startswith("20261123") else 27
+    assert {(c[0], c[1]) for c in calls} == {(last, float(last))}
+
+
+def test_first_day_of_a_holiday_swap_is_compared(env, monkeypatch):
+    # 11-23（休場日）の夜に入れ替え、見張りは JST 11-24〜11-28 の朝の行
+    calls: list = []
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, calls))
+    monkeypatch.setattr(op, "load_stock_features", MagicMock(side_effect=_bday_features))
+    monkeypatch.setattr(op, "load_raw_ohlcv", MagicMock(side_effect=_bday_ohlcv))
+    ats = [f"202611{d}_223000" for d in (23, 24, 25, 26, 27)]
+
+    result = op.measure_old_production(_BACKUPS, _rows_at(ats))
+
+    assert result["n_compared"] == 20
+    assert result["skipped"]["no_price"] == 0
+    assert sorted({c[0] for c in calls}) == [20, 24, 25, 26, 27]
+    assert result["skipped_by_day"] == {}
+
+
+def test_skipped_rows_are_counted_by_day(env, monkeypatch):
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, []))
+    monkeypatch.setattr(
+        op,
+        "load_raw_ohlcv",
+        MagicMock(side_effect=lambda m, s, **kw: None if s == "0001" else _ohlcv(m, s)),
+    )
+
+    result = op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
+
+    assert result["skipped_by_day"] == {
+        f"jp:2026-10-0{d}": {"no_features": 0, "no_price": 1, "no_prediction": 0}
+        for d in range(2, 7)
+    }

@@ -9,6 +9,7 @@ import logging
 import math
 from typing import Any, Optional
 
+from config.settings import DRIFT_ALERT_THRESHOLD
 from src.reporting.discord.discord_notification_specs import (
     MONTHLY_REPORT_COMPLETION,
     WALK_FORWARD_REPORT_ERROR,
@@ -250,7 +251,9 @@ def send_weekly_report(
                         f"({sign}{r['delta']:.1%})"
                     )
 
-        # 全体 Hit Rate の週次トレンドで連続低下を検出（N=3 週）
+        # 全体 Hit Rate の週次トレンドで連続低下を検出（N=3 週）。
+        # 月報のドリフト検知と同じ線（DRIFT_ALERT_THRESHOLD）で、最も古い週から今の週への
+        # 下げの割合が線以上のときだけ出す（#3405）
         _ALERT_CONSECUTIVE_DECLINE_WEEKS = 3
         weekly_mean = (
             snapshots_df.groupby("week_start")["direction_accuracy"]
@@ -260,11 +263,15 @@ def send_weekly_report(
         if len(weekly_mean) >= _ALERT_CONSECUTIVE_DECLINE_WEEKS:
             recent = weekly_mean.iloc[:_ALERT_CONSECUTIVE_DECLINE_WEEKS].tolist()
             is_declining = all(recent[i] < recent[i + 1] for i in range(len(recent) - 1))
-            if is_declining:
+            oldest = recent[-1]
+            drop_ratio = (oldest - recent[0]) / oldest if oldest > 0 else 0.0
+            if is_declining and drop_ratio >= DRIFT_ALERT_THRESHOLD:
                 weeks_str = ", ".join(weekly_mean.index[:_ALERT_CONSECUTIVE_DECLINE_WEEKS].tolist())
+                values_str = " → ".join(f"{v:.1%}" for v in reversed(recent))
                 lines.append(
                     f"\n⚠️ **アラート: 全体 Hit Rate が {_ALERT_CONSECUTIVE_DECLINE_WEEKS} 週連続で低下しています**"
-                    f" ({weeks_str})"
+                    f" ({weeks_str}) {values_str}"
+                    f"（下げの割合 {drop_ratio:.1%}、線 {DRIFT_ALERT_THRESHOLD:.1%}）"
                 )
 
     tracked = diff_summary.get("tracked_count", 0)
