@@ -2,7 +2,8 @@
 日次ドリフトチェックで超えた銘柄ごとの表を出すスクリプト（#2352。CLI ラッパー）
 
 results/drift_check の日ごとの JSON の超えた銘柄の一覧を読み、銘柄ごとに超えた日の数・扱いの内訳を
-1行にした表を CSV か Markdown で出す。Markdown では、一覧の無い日の数を表の後ろに1行添える。
+1行にした表を CSV か Markdown で出す。Markdown では、判定していない日（判定した銘柄が0の日、#3435）の
+数と、一覧のある日・無い日の数を表の後ろに添える。
 読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 """
 
@@ -45,6 +46,7 @@ def main():
         text = (
             format_drift_symbol_trend_markdown(trend.table)
             + "\n\n"
+            + f"判定していない日（判定した銘柄が0）: {trend.n_days_not_evaluated}\n"
             + f"一覧のある日: {trend.n_days_with_list}、"
             + f"一覧の無い日: {trend.n_days_without_list}\n"
         )
