@@ -4,8 +4,6 @@
 SHAP / permutation importance による特徴量寄与分析を担う。
 """
 
-import re
-
 import numpy as np
 import pandas as pd
 from sklearn.inspection import permutation_importance
@@ -19,6 +17,7 @@ from config.settings import (
 from src.prediction.db import load_excluded_features, save_feature_selection, save_shap_values
 from src.prediction.ports import get_market_data_port
 from src.prediction.types import FeatureLoadResult
+from src.utils.data_path_utils import normalize_col
 from src.utils.db import load_stock_features
 from src.utils.logger import get_logger
 
@@ -161,10 +160,7 @@ def load_features_for_training(market: str, symbol: str, horizon: int = 1) -> Fe
 
         X = _apply_feature_exclusions(X, market, symbol)
 
-        # 特徴量名の正規化
-        def normalize_col(col):
-            return re.sub(r"[^0-9a-zA-Z_]", "_", str(col))
-
+        # 特徴量名の正規化（予想の側と同じ正本 normalize_col を使う）
         X = X.copy()
         X.columns = [normalize_col(c) for c in X.columns]
 

@@ -288,6 +288,7 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
             analytics,
             baseline_fn=None,
             drift_since=None,
+            challenger_since=None,
             roundtrip_orders_loader=None,
             roundtrip_split_loader=None,
             regime_leverage_rows_loader=None,
