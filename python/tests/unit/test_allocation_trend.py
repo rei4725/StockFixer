@@ -129,6 +129,9 @@ class _FakeAdapter:
         close = [100.0, 120.0, 90.0, 110.0] if symbol == "TQQQ" else [100.0] * 4
         return pd.DataFrame({"Close": close}, index=index)
 
+    def get_splits(self, symbol):
+        return pd.Series(dtype=float)
+
 
 def _patch_cli(monkeypatch, snapshots):
     _FakeAdapter.calls = []

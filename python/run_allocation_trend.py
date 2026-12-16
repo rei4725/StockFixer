@@ -93,11 +93,7 @@ def _build_table(args) -> pd.DataFrame:
 
 def _split_factors(port, prices: dict, first) -> Optional[dict[str, Optional[SplitFactor]]]:
     """銘柄ごとの、executed_at より後の分割の比を返す関数。読み方は get_allocation_equity_curve と
-    同じ。記録が取れない・記録待ちの段差があれば WARNING を出して None。分割の記録を読む口の無い
-    市場データ（get_splits を持たない）では直さない"""
-    if not callable(getattr(port, "get_splits", None)):
-        logger.info("配分戦略: 市場データに分割の記録を読む口が無いため株数を直さない")
-        return {symbol: None for symbol in prices}
+    同じ。記録が取れない・記録待ちの段差があれば WARNING を出して None"""
     factors: dict[str, Optional[SplitFactor]] = {}
     for symbol, series in prices.items():
         record = fetch_us_splits(port, symbol)
