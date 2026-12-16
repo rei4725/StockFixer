@@ -18,12 +18,17 @@ from src.reporting.drift_thresholds import (
     DriftThresholds,
     select_drifted_symbols,
 )
-from src.reporting.types import DriftBreakdown, DriftMarketCount
+from src.reporting.types import DriftBreakdown, DriftMarketCount, DriftNotEvaluatedMonth
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 _REPORT_DAYS = 30
+
+# 判定した銘柄が0の月の理由（#3420）。語は日次のドリフト検査の not_evaluated にそろえる
+NO_ROWS = "no_rows"
+NO_CURRENT_SYMBOLS = "no_current_symbols"
+BELOW_MIN_SAMPLES = "below_min_samples"
 _JST_OFFSET = timedelta(hours=9)
 
 _EMPTY_DIFF: dict = {
@@ -48,6 +53,8 @@ class MonthlyKPI:
     diff_summary: dict = field(default_factory=dict)
     # 判定した銘柄数・実効の線・市場ごとの内訳（#2688）。None なら月報は閾値超過銘柄数の1行だけ
     drift_breakdown: Optional[DriftBreakdown] = None
+    # 判定した銘柄が0の月の理由（#3420）。1銘柄以上を判定した月は None
+    drift_not_evaluated: Optional[DriftNotEvaluatedMonth] = None
 
 
 def get_monthly_kpis(
@@ -89,6 +96,7 @@ def get_monthly_kpis(
         drift_count=_compute_drift_count(drift_df, drift_thresholds, days),
         diff_summary=resolved_diff_summary,
         drift_breakdown=_compute_drift_breakdown(drift_df, drift_thresholds, days),
+        drift_not_evaluated=_compute_drift_not_evaluated(drift_df, drift_thresholds, days),
     )
 
 
@@ -192,6 +200,29 @@ def _compute_drift_breakdown(
         min_samples=(thresholds or DriftThresholds()).min_samples,
         by_market=by_market,
     )
+
+
+def _compute_drift_not_evaluated(
+    drift_df: pd.DataFrame,
+    thresholds: Optional[DriftThresholds] = None,
+    days: int = _REPORT_DAYS,
+) -> Optional[DriftNotEvaluatedMonth]:
+    """_compute_drift_count と同じ窓で判定した銘柄が0なら、その理由と数を返す（#3420）。
+
+    採点の行が無い・最後の予想が古い銘柄を外すと何も残らない・全銘柄が最小サンプル数に
+    届かない、のどれかなら理由を返し、1銘柄以上を判定したなら None を返す。
+    """
+    min_samples = (thresholds or DriftThresholds()).min_samples
+    if drift_df is None or drift_df.empty:
+        return DriftNotEvaluatedMonth(NO_ROWS, 0, min_samples)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    df = drop_stale_symbols(drift_df, cutoff)
+    if df.empty:
+        return DriftNotEvaluatedMonth(NO_CURRENT_SYMBOLS, 0, min_samples)
+    selected = _select_in_window(drift_df, thresholds, days)
+    if selected is not None and selected[0].n_evaluated > 0:
+        return None
+    return DriftNotEvaluatedMonth(BELOW_MIN_SAMPLES, len(df), min_samples)
 
 
 def drop_stale_symbols(drift_df: pd.DataFrame, cutoff_utc: datetime) -> pd.DataFrame:
