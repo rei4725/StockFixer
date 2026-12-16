@@ -20,6 +20,9 @@ by_magnitude（|予想| の五分位 q1〜q5）を毎日書くが、読み返す
   <市場>:<業種> にする。by_sector は jp と us を混ぜて数えるため、業種の的中がその日の市場の
   割合で入れ替わる。区分が市場ごとに分かれるので、要約の重み付き平均も市場ごとの n_scored だけで
   取る。by_market_sector の無い前の日は行を作らない（混ぜた by_sector で埋めない）
+- majority_basis の列（magnitude_basis の右、#3412）は、区分の多数派の基準の数え方の印（印の無い
+  前の JSON は市場を混ぜた pooled）。by_sector と by_magnitude の区分は jp と us を混ぜるので、要約を
+  数え方ごとにも分ける。market_sector の区分は1市場で値が変わらないので分けず、印は直近の日のものを出す
 """
 
 import math
@@ -27,7 +30,12 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.accuracy_trend import VERSION_COLUMN, load_accuracy_reports
+from src.reporting.accuracy_trend import (
+    MAJORITY_BASIS_COLUMN,
+    VERSION_COLUMN,
+    load_accuracy_reports,
+    majority_basis_of,
+)
 from src.reporting.json_reports import number_or_nan
 from src.utils.logger import get_logger
 
@@ -52,12 +60,15 @@ BREAKDOWN_METRICS: tuple[str, ...] = (
 )
 _GROUP_COLUMNS = ["model", "horizon", "kind", "bucket"]
 _KEY_COLUMNS = ["date"] + _GROUP_COLUMNS
+_BASIS_COLUMNS = [MAGNITUDE_BASIS_COLUMN, MAJORITY_BASIS_COLUMN]
 _BASE_COLUMNS = (
-    _KEY_COLUMNS + [MAGNITUDE_BASIS_COLUMN, "n_scored"] + list(BREAKDOWN_METRICS) + [VERSION_COLUMN]
+    _KEY_COLUMNS + _BASIS_COLUMNS + ["n_scored"] + list(BREAKDOWN_METRICS) + [VERSION_COLUMN]
 )
+# 多数派の基準の数え方で分けない、1市場だけの区分の内訳（#3412）
+_SINGLE_MARKET_KINDS = ("market_sector",)
 _SUMMARY_COLUMNS = (
     _GROUP_COLUMNS
-    + [MAGNITUDE_BASIS_COLUMN]
+    + _BASIS_COLUMNS
     + ["first_date", "last_date", "n_days", "n_scored_total"]
     + [f"{metric}_wavg" for metric in BREAKDOWN_METRICS]
     + [VERSION_COLUMN]
@@ -114,6 +125,7 @@ def _report_rows(report: dict, kind: str) -> list[dict]:
                     "kind": kind,
                     "bucket": str(bucket),
                     MAGNITUDE_BASIS_COLUMN: basis,
+                    MAJORITY_BASIS_COLUMN: majority_basis_of(bucket_section),
                     "n_scored": number_or_nan(bucket_section.get("n_scored")),
                 }
                 for metric in BREAKDOWN_METRICS:
@@ -148,13 +160,15 @@ def summarize_breakdown_trend(df: pd.DataFrame, window: int) -> pd.DataFrame:
     直近 window 日は、モデル・ホライズン・版の境（version_since）の組ごとに行のある日を新しい
     順に数える。列の <物差し>_wavg は、値と n_scored の読める行の sum(値×n_scored)/sum(n_scored)。
     版の境の違う日は別の行にし、同じ平均に入れない（#2336）。by_magnitude の切り方の違う日も
-    同じように別の行にする（#3279）。
+    同じように別の行にする（#3279）。多数派の基準の数え方の違う日も別の行にする。ただし
+    1市場の market_sector は分けず、印の列は直近の日の印にする（#3412）。
     """
     if window < 1:
         raise ValueError(f"window は1以上: {window}")
     summaries: list[dict] = []
-    pair_keys = ["model", "horizon", VERSION_COLUMN, MAGNITUDE_BASIS_COLUMN]
-    for _, pair in df.groupby(pair_keys, sort=True):
+    majority_key = df[MAJORITY_BASIS_COLUMN].where(~df["kind"].isin(_SINGLE_MARKET_KINDS), "")
+    pair_keys = [df[c] for c in ["model", "horizon", VERSION_COLUMN, MAGNITUDE_BASIS_COLUMN]]
+    for _, pair in df.groupby(pair_keys + [majority_key], sort=True):
         version = str(pair[VERSION_COLUMN].iloc[0])
         basis = str(pair[MAGNITUDE_BASIS_COLUMN].iloc[0])
         recent_days = sorted(pair["date"].unique())[-window:]
@@ -162,6 +176,8 @@ def summarize_breakdown_trend(df: pd.DataFrame, window: int) -> pd.DataFrame:
         for keys, group in recent.groupby(_GROUP_COLUMNS, sort=True):
             summary: dict[str, Any] = dict(zip(_GROUP_COLUMNS, keys))
             summary[MAGNITUDE_BASIS_COLUMN] = basis
+            latest = group.sort_values("date", kind="stable")
+            summary[MAJORITY_BASIS_COLUMN] = str(latest[MAJORITY_BASIS_COLUMN].iloc[-1])
             summary[VERSION_COLUMN] = version
             summary.update(
                 {
