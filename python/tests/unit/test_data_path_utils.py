@@ -10,13 +10,11 @@ from src.utils.data_path_utils import (
     get_data_dir,
     get_data_subdir,
     get_db_path,
-    get_model_path,
     get_models_dir,
     get_models_subdir,
     get_monitor_list_path,
     get_python_root,
     get_results_dir,
-    get_results_subdir,
     get_ticker,
     get_watchlist_path,
 )
@@ -67,12 +65,6 @@ class TestDataPathUtils(unittest.TestCase):
         path = get_models_subdir("jp", "7203")
         self.assertTrue(path.endswith(os.path.join("models", "jp_7203")))
 
-    def test_get_model_path_format(self):
-        """get_model_path が .joblib 拡張子のパスを返すことを確認"""
-        path = get_model_path("us", "AAPL", "StockXGBoostModel")
-        self.assertTrue(path.endswith("StockXGBoostModel.joblib"))
-        self.assertIn("us_AAPL", path)
-
     def test_get_results_dir_under_python_root(self):
         """get_results_dir が python_root/results を返すことを確認"""
         with patch.dict(os.environ):
@@ -83,19 +75,6 @@ class TestDataPathUtils(unittest.TestCase):
         """STOCKFIXER_RESULTS_DIR があればその値を返すことを確認（#902）"""
         with patch.dict(os.environ, {"STOCKFIXER_RESULTS_DIR": "/tmp/sf_results"}):
             self.assertEqual(get_results_dir(), "/tmp/sf_results")
-
-    def test_get_results_subdir_with_timestamp(self):
-        """get_results_subdir にタイムスタンプを渡すとそのサブディレクトリを返すことを確認"""
-        ts = "20260101_120000"
-        path = get_results_subdir(ts)
-        self.assertTrue(path.endswith(ts))
-
-    def test_get_results_subdir_auto_timestamp(self):
-        """get_results_subdir にNoneを渡すと自動生成タイムスタンプのパスを返すことを確認"""
-        path = get_results_subdir(None)
-        # YYYYMMDD_HHMMSS 形式（15文字）がディレクトリ名になっている
-        dirname = os.path.basename(path)
-        self.assertEqual(len(dirname), 15)
 
     def test_get_watchlist_path_ends_with_csv(self):
         """get_watchlist_path がJSONファイルパスを返すことを確認"""
