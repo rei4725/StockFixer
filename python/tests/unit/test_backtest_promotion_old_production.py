@@ -286,3 +286,118 @@ def test_skipped_rows_are_counted_by_day(env, monkeypatch):
         f"jp:2026-10-0{d}": {"no_features": 0, "no_price": 1, "no_prediction": 0}
         for d in range(2, 7)
     }
+
+
+# --- _last_row_pos と、特徴量の欠けた銘柄の枝（#3450） ---
+
+
+def test_last_row_pos_skips_unreadable_days_and_includes_the_base_day():
+    row_days = pd.Series(pd.to_datetime(["2026-10-01", None, "2026-10-03", None, "2026-10-06"]))
+
+    # 基準の日と同じ日の行を使う（d <= base の境）
+    assert op._last_row_pos(row_days, pd.Timestamp("2026-10-03")) == 2
+    # 読めない日（NaT）は飛ばし、その前の読める行を使う
+    assert op._last_row_pos(row_days, pd.Timestamp("2026-10-05")) == 2
+    assert op._last_row_pos(row_days, pd.Timestamp("2026-10-02")) == 0
+    assert op._last_row_pos(row_days, pd.Timestamp("2026-10-06")) == 4
+
+
+def test_last_row_pos_is_none_when_every_row_is_after_the_base_or_unreadable():
+    later = pd.Series(pd.to_datetime(["2026-10-04", "2026-10-05"]))
+    assert op._last_row_pos(later, pd.Timestamp("2026-10-03")) is None
+    unreadable = pd.Series(pd.to_datetime([None, None]))
+    assert op._last_row_pos(unreadable, pd.Timestamp("2026-10-03")) is None
+
+
+def test_unreadable_feature_date_uses_the_previous_row(env, monkeypatch):
+    # 10-03 の日付が読めない（errors="coerce" で NaT）。基準の日 10-03 の行は 10-02 の行を使う
+    calls: list = []
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, calls))
+
+    def _features_with_bad_date(market, symbol, raise_on_error=False):
+        df = _features(market, symbol)
+        dates = df["date"].dt.strftime("%Y-%m-%d").tolist()
+        dates[dates.index("2026-10-03")] = "not-a-date"
+        return df.assign(date=dates)
+
+    monkeypatch.setattr(op, "load_stock_features", MagicMock(side_effect=_features_with_bad_date))
+
+    result = op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
+
+    assert result["n_compared"] == 20
+    assert result["skipped_by_day"] == {}
+    # 基準の日 10-02 と 10-03 はどちらも 10-02 の行（f=2）、残りはその日の行
+    assert sorted(c[0] for c in calls) == sorted([2, 2, 4, 5, 6] * 4)
+
+
+def _features_between(start: str, end: str):
+    def load(market, symbol, raise_on_error=False):
+        days = pd.date_range(start, end)
+        return pd.DataFrame(
+            {"date": days, "f": [d.day for d in days], "y": 0.0, "market_encoded": 1}
+        )
+
+    return load
+
+
+def test_features_starting_after_some_base_days_count_those_days_as_no_features(env, monkeypatch):
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, []))
+    monkeypatch.setattr(
+        op,
+        "load_stock_features",
+        MagicMock(side_effect=_features_between("2026-10-04", "2026-10-08")),
+    )
+    ohlcv = MagicMock(side_effect=_ohlcv)
+    monkeypatch.setattr(op, "load_raw_ohlcv", ohlcv)
+
+    result = op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
+
+    assert result["skipped"] == {"no_features": 8, "no_price": 0, "no_prediction": 0}
+    assert result["n_compared"] == 12
+    assert result["skipped_by_day"] == {
+        f"jp:2026-10-0{d}": {"no_features": 4, "no_price": 0, "no_prediction": 0} for d in (2, 3)
+    }
+    # 値段は使う行の最も古い日（10-04）から読む
+    assert {c.kwargs["start_date"] for c in ohlcv.call_args_list} == {pd.Timestamp("2026-10-04")}
+
+
+def test_features_only_after_every_base_day_do_not_read_prices(env, monkeypatch):
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, []))
+    monkeypatch.setattr(
+        op,
+        "load_stock_features",
+        MagicMock(side_effect=_features_between("2026-10-07", "2026-10-08")),
+    )
+    ohlcv = MagicMock(side_effect=_ohlcv)
+    monkeypatch.setattr(op, "load_raw_ohlcv", ohlcv)
+
+    result = op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
+
+    ohlcv.assert_not_called()
+    assert result["skipped"]["no_features"] == 20
+    assert result["reason"] == op.NO_PREDICTIONS
+    assert result["skipped_by_day"] == {
+        f"jp:2026-10-0{d}": {"no_features": 4, "no_price": 0, "no_prediction": 0}
+        for d in range(2, 7)
+    }
+
+
+def test_features_without_a_date_column_count_every_row_as_no_features(env, monkeypatch):
+    old = {s: 0.01 for s in _SYMBOLS}
+    monkeypatch.setattr(op, "ensemble_diff_ratio", _predict_with(old, []))
+    monkeypatch.setattr(
+        op,
+        "load_stock_features",
+        MagicMock(side_effect=lambda m, s, **kw: _features(m, s).drop(columns=["date"])),
+    )
+    ohlcv = MagicMock(side_effect=_ohlcv)
+    monkeypatch.setattr(op, "load_raw_ohlcv", ohlcv)
+
+    result = op.measure_old_production(_BACKUPS, _watch_rows([0.01] * 4, [0.01] * 4))
+
+    ohlcv.assert_not_called()
+    assert result["skipped"] == {"no_features": 20, "no_price": 0, "no_prediction": 0}
+    assert result["reason"] == op.NO_PREDICTIONS
