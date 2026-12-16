@@ -93,6 +93,20 @@ class TestWeeklyReportDeclineAlert(unittest.TestCase):
         )
         self.assertNotIn(_ALERT, rising_last)
 
+    def test_no_alert_when_drop_ratio_below_threshold(self):
+        """3週続けて下がっても、下げの割合が DRIFT_ALERT_THRESHOLD 未満なら出さない（#3405）"""
+        text = _send({"2026-11-09": 0.520, "2026-11-16": 0.519, "2026-11-23": 0.518})
+        self.assertNotIn(_ALERT, text)
+
+    def test_alert_line_has_three_values_and_drop_ratio(self):
+        """下げの割合が線以上なら、警告の行に3週の値（古い順）と下げの割合を書く（#3405）"""
+        text = _send({"2026-11-09": 0.56, "2026-11-16": 0.53, "2026-11-23": 0.50})
+        line = next(line for line in text.splitlines() if _ALERT in line)
+        self.assertIn("56.0% → 53.0% → 50.0%", line)
+        # (0.56 - 0.50) / 0.56 = 0.1071...
+        self.assertIn("下げの割合 10.7%", line)
+        self.assertIn("線 5.0%", line)
+
 
 if __name__ == "__main__":
     unittest.main()
