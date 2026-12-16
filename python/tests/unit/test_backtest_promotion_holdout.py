@@ -341,6 +341,61 @@ def test_recorded_reference_compares_recorded_production(monkeypatch):
     assert ref["median_ratio_diff"] == pytest.approx(1e-5)
 
 
+def _record(market: str, symbol: str, predicted_at: str, day: str, j: int) -> dict:
+    feats = _features(j)
+    value = float(feats.loc[feats["date"] == pd.Timestamp(day), "feat_a"].iloc[0])
+    return {
+        "market": market,
+        "symbol": symbol,
+        "predicted_at": predicted_at,
+        "predicted_ratio": -value + 1e-5,
+    }
+
+
+def test_recorded_reference_monday_morning_hits_previous_friday(monkeypatch):
+    # 月曜 07:30 JST（UTC 日曜 22:30）の回は基準の日が日曜になり、前の金曜の行に当たる
+    rows = [
+        _record("jp", "1111", "20261018_223000", "2026-10-16", 0),
+        _record("us", "AAA", "20261018_223000", "2026-10-16", 1),
+    ]
+    _patch(monkeypatch, accuracy=pd.DataFrame(rows))
+    ev = evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_matching())
+    ref = ev.recorded_reference
+    assert ref["n_matched"] == 2
+    assert ref["median_ratio_diff"] == pytest.approx(1e-5)
+
+
+def test_recorded_reference_after_jp_holiday_hits_previous_trading_day(monkeypatch):
+    # 10-12（スポーツの日）は jp の行が無い。翌朝（10-13 07:30 JST）の回は前の金曜 10-09 に当たる
+    jp = _features(0)
+    jp = jp[jp["date"] != pd.Timestamp("2026-10-12")].reset_index(drop=True)
+    rows = [_record("jp", "1111", "20261012_223000", "2026-10-09", 0)]
+    _patch(monkeypatch, accuracy=pd.DataFrame(rows), extra={("jp", "1111"): jp})
+    ev = evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_matching())
+    ref = ev.recorded_reference
+    assert ref["n_matched"] == 1
+    assert ref["median_ratio_diff"] == pytest.approx(1e-5)
+
+
+def test_recorded_reference_does_not_snap_past_window_end(monkeypatch):
+    # 取っておいた最後の日（11-03）より後の取引日（11-04）の記録は、11-03 に寄せない
+    feats = _features(0)
+    value = float(feats["feat_a"].iloc[-1])
+    rows = [
+        {
+            "market": "jp",
+            "symbol": "1111",
+            "predicted_at": "20261104_100000",
+            "predicted_ratio": -value,
+        }
+    ]
+    _patch(monkeypatch, accuracy=pd.DataFrame(rows))
+    ev = evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_matching())
+    ref = ev.recorded_reference
+    assert ref["n_matched"] == 0
+    assert ref["n_outside_window"] == 1
+
+
 def test_symbol_without_rows_in_window_is_not_counted(monkeypatch):
     # 上場廃止で取っておいた期間に行の無い銘柄は n_symbols と expected_rows に入れない
     delisted = _features(0).assign(date=pd.bdate_range("2025-01-01", periods=len(DAYS)))
