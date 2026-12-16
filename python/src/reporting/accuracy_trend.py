@@ -16,6 +16,10 @@
 - daily_rank_corr_basis の列（両方の表の右端、#2219）は、JSON の頭の印で、daily_rank_corr と
   prediction_std をどう束ねたか（market_day は市場と取引日ごと、印の無い古い JSON は predicted_at
   ごと）を表す。この2つの移動平均は束ね方ごとに分けて取り、古い値と新しい値を同じ平均に入れない
+- majority_basis の列（daily_rank_corr_basis の右、#3412）は、各欄の多数派の基準の数え方の印
+  （market は市場ごと、印の無い前の JSON は市場を混ぜた pooled）。ALL の行の
+  majority_baseline_accuracy と hit_rate_minus_majority の移動平均は数え方ごとに分けて取る。
+  1市場の行（by_market）は数え方で値が変わらないので分けない
 - version_since の列（両方の表の右端、#2257）は、各欄の版の境の時刻（鍵の無い古い JSON・None は空）。
   移動平均は版の境ごとにも分けて取り、入れ替え・学び直しの前の版の日を今の版の平均に入れない
 - 各欄の daily_rank_corr_tstat（順位相関の t と日数、#2519）は別の表（build_rank_corr_t_trend、
@@ -57,17 +61,21 @@ BASIS_COLUMN = "daily_rank_corr_basis"
 LEGACY_BASIS = LEGACY_DAILY_RANK_CORR_BASIS
 # 束ね方で値が変わり、移動平均を束ね方ごとに分ける物差し
 BASIS_METRICS: tuple[str, ...] = ("daily_rank_corr", "prediction_std")
+# 多数派の基準の数え方の印の列（#3412）。印の無い前の JSON は市場を混ぜた数え方とみなす
+MAJORITY_BASIS_COLUMN = "majority_basis"
+LEGACY_MAJORITY_BASIS = "pooled"
+# 数え方で値が変わり、ALL の行の移動平均を数え方ごとに分ける物差し
+MAJORITY_METRICS: tuple[str, ...] = ("majority_baseline_accuracy", "hit_rate_minus_majority")
 # 各欄の版の境の列（#2257）。鍵の無い古い JSON・None は空の文字列にし、空どうしは1つの組にする
 VERSION_COLUMN = "version_since"
-_BASE_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(TREND_METRICS) + [BASIS_COLUMN, VERSION_COLUMN]
+_TAIL_COLUMNS = [BASIS_COLUMN, MAJORITY_BASIS_COLUMN, VERSION_COLUMN]
+_BASE_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(TREND_METRICS) + _TAIL_COLUMNS
 # 4週の窓（four_week、#2013）の表の列。鍵の無い欄（古い JSON・by_market の n_days など）は空
 FOUR_WEEK_METRICS: tuple[str, ...] = TREND_METRICS + (
     "n_days",
     "daily_direction_accuracy_mean",
 )
-_FOUR_WEEK_COLUMNS = (
-    _KEY_COLUMNS + ["n_scored"] + list(FOUR_WEEK_METRICS) + [BASIS_COLUMN, VERSION_COLUMN]
-)
+_FOUR_WEEK_COLUMNS = _KEY_COLUMNS + ["n_scored"] + list(FOUR_WEEK_METRICS) + _TAIL_COLUMNS
 
 
 def load_accuracy_reports(accuracy_dir: str) -> list[dict]:
@@ -79,6 +87,12 @@ def _basis(report: dict) -> str:
     """JSON の頭の束ね方の印。無い（古い）JSON は predicted_at ごとの束ね方とする。"""
     basis = report.get(BASIS_COLUMN)
     return basis if isinstance(basis, str) and basis else LEGACY_BASIS
+
+
+def majority_basis_of(section: dict) -> str:
+    """欄の多数派の基準の数え方の印。無い（前の）欄は市場を混ぜた数え方とする（#3412）。"""
+    basis = section.get(MAJORITY_BASIS_COLUMN)
+    return basis if isinstance(basis, str) and basis else LEGACY_MAJORITY_BASIS
 
 
 def _set_version(rows: list[dict], section: dict) -> None:
@@ -99,6 +113,7 @@ def _row(day: str, model: str, horizon: str, market: str, section: dict) -> dict
     }
     for metric in TREND_METRICS:
         row[metric] = finite_number(section.get(metric))
+    row[MAJORITY_BASIS_COLUMN] = majority_basis_of(section)
     return row
 
 
@@ -150,6 +165,7 @@ def _four_week_row(day: str, model: str, horizon: str, market: str, window: dict
     }
     for metric in FOUR_WEEK_METRICS:
         row[metric] = finite_number(window.get(metric))
+    row[MAJORITY_BASIS_COLUMN] = majority_basis_of(window)
     return row
 
 
@@ -283,6 +299,8 @@ def add_moving_average(df: pd.DataFrame, window: int) -> pd.DataFrame:
     列の名前は <物差し>_ma<window>。値の無い日は平均から外す（窓に値が1つも無ければ NaN）。
     BASIS_METRICS は組をさらに束ね方の印で分け、同じ束ね方の直近 window 行で平均する（#2219）。
     どの物差しも組を版の境（version_since）でも分け、同じ版の日だけで平均する（#2257）。
+    MAJORITY_METRICS は ALL の行の組を多数派の基準の数え方の印でも分ける。1市場の行は
+    数え方で値が変わらないので分けない（#3412）。
     """
     if window < 1:
         raise ValueError(f"window は1以上: {window}")
@@ -290,8 +308,12 @@ def add_moving_average(df: pd.DataFrame, window: int) -> pd.DataFrame:
     group_columns = _GROUP_COLUMNS + [VERSION_COLUMN]
     grouped = out.groupby(group_columns, sort=False)
     by_basis = out.groupby(group_columns + [BASIS_COLUMN], sort=False)
+    majority_key = out[MAJORITY_BASIS_COLUMN].where(out["market"] == ALL_MARKETS, "")
+    by_majority = out.groupby([out[c] for c in group_columns] + [majority_key], sort=False)
     for metric in TREND_METRICS:
         groups = by_basis if metric in BASIS_METRICS else grouped
+        if metric in MAJORITY_METRICS:
+            groups = by_majority
         out[f"{metric}_ma{window}"] = groups[metric].transform(
             lambda s: s.rolling(window, min_periods=1).mean()
         )
