@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+from src.prediction.backtest_promotion.old_production import _last_row_pos
 from src.prediction.base_bar_date import _base_bar_date
 from src.prediction.db import load_shap_latest
 from src.prediction.miss_shap import compute_unified_miss_shap, is_unified_model_name
@@ -62,8 +63,8 @@ def analyze_miss_causes(
         logger.warning("SHAP値なし: %s/%s モデル=%s", market, symbol, model_name)
         return []
 
-    miss_dates = _extract_dates(miss_df["predicted_at"].tolist(), market)
-    if not miss_dates:
+    miss_days = _base_days(miss_df["predicted_at"].tolist(), market)
+    if not miss_days:
         return []
 
     features_df = load_stock_features(market, symbol)
@@ -71,9 +72,7 @@ def analyze_miss_causes(
         logger.warning("stock_features なし: %s/%s", market, symbol)
         return []
 
-    features_df = features_df.copy()
-    features_df["_date_str"] = features_df["date"].astype(str).str[:10]
-    miss_rows = features_df[features_df["_date_str"].isin(miss_dates)]
+    miss_rows = _miss_feature_rows(features_df, miss_days, market, symbol)
     if miss_rows.empty:
         logger.debug("外れ日に対応する stock_features なし: %s/%s", market, symbol)
         return []
@@ -175,13 +174,49 @@ def _extract_dates(predicted_at_list: list[str], market: str) -> set[str]:
     UTC の日付ではなく、市場の引けで決まる基準の足の日を返すので、
     00:00 UTC より後の補完の回でも、予想に使った日の特徴量の行を引ける。
     """
-    dates: set[str] = set()
+    return set(_base_days(predicted_at_list, market))
+
+
+def _base_days(predicted_at_list: list[str], market: str) -> list[str]:
+    """外れの行ごとの基準の足の日（YYYY-MM-DD）の並び。読めない予測日時は除く。"""
+    days: list[str] = []
     for pa in predicted_at_list:
         try:
-            dates.add(_base_bar_date(str(pa), market).strftime("%Y-%m-%d"))
+            days.append(_base_bar_date(str(pa), market).strftime("%Y-%m-%d"))
         except ValueError:
             logger.warning("予測日時が読めないので外れ日から除く: %s", pa)
-    return dates
+    return days
+
+
+def _miss_feature_rows(
+    features_df: pd.DataFrame, miss_days: list[str], market: str, symbol: str
+) -> pd.DataFrame:
+    """外れの基準の日ごとに、その日以前の最後の stock_features の行を引く（#3447）。
+
+    基準の日が週末・休場日でも、予想に使った前の営業日の行に当たる。決め方は
+    old_production の _last_row_pos と同じ。同じ行に当たる外れは1行として数える
+    （行の値が同じなので、重ねると1つの足の異常を2回の外れ要因に数えてしまう）。
+    基準の日以前に行が無い外れだけを落とし、その数を info に残す。
+    """
+    row_days = pd.to_datetime(
+        features_df["date"].astype(str).str[:10], errors="coerce"
+    ).reset_index(drop=True)
+    positions: list[int] = []
+    dropped = 0
+    for day in miss_days:
+        pos = _last_row_pos(row_days, pd.Timestamp(day))
+        if pos is None:
+            dropped += 1
+        elif pos not in positions:
+            positions.append(pos)
+    if dropped:
+        logger.info(
+            "基準の日以前に stock_features の行が無い外れを %d件 落とした: %s/%s",
+            dropped,
+            market,
+            symbol,
+        )
+    return features_df.iloc[positions]
 
 
 def _warn_repeated_features(
