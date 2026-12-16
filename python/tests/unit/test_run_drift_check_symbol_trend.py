@@ -77,3 +77,23 @@ def test_cli_empty_dir_prints_no_data_and_zero_days(tmp_path, monkeypatch, capsy
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "データなし"
     assert lines[-1] == "一覧のある日: 0、一覧の無い日: 0"
+
+
+def test_cli_markdown_shows_days_not_evaluated(tmp_path, monkeypatch, capsys):
+    """判定した銘柄が0の日を、一覧のある日と分けて数を出す（#3435）。"""
+    import run_drift_check_symbol_trend as cli
+
+    _write_three_days(tmp_path)
+    _write(
+        tmp_path / "2026-11-15.json",
+        {
+            "n_evaluated": 0,
+            "triggered_symbols": [],
+            "not_evaluated": {"reason": "below_min_samples_after_boundary"},
+        },
+    )
+    monkeypatch.setattr(sys, "argv", ["run_drift_check_symbol_trend.py", "--dir", str(tmp_path)])
+    cli.main()
+    lines = capsys.readouterr().out.splitlines()
+    assert "判定していない日（判定した銘柄が0）: 1" in lines
+    assert lines[-1] == "一覧のある日: 2、一覧の無い日: 1"
