@@ -95,6 +95,19 @@ class DriftBreakdown:
 
 
 @dataclass
+class DriftNotEvaluatedMonth:
+    """月報で判定した銘柄が0の月の、判定できなかった理由と数（#3420）。
+
+    reason の値は日次のドリフト検査の not_evaluated（orchestration/jobs/drift_record.py）と同じ語。
+    n_below_min_samples は最小サンプル数に届かない銘柄の数（採点の行が無い月は0）。
+    """
+
+    reason: str
+    n_below_min_samples: int
+    min_samples: int
+
+
+@dataclass
 class MonthlyReportSummary:
     """月次KPIサマリー。
 

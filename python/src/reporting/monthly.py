@@ -418,7 +418,9 @@ def save_monthly_report_to_file(
         "",
         "Slippage は損の向きを正にした値（買いは高く、売りは安く約定するほど正）。",
         "",
-        *drift_section_lines(drift_count, _kpi.drift_breakdown),
+        *drift_section_lines(
+            drift_count, _kpi.drift_breakdown, _kpi.drift_not_evaluated, drift_since
+        ),
         *paper_weeks_lines(str(Path(get_results_dir()) / "paper"), summary.target_month),
         *rule_accuracy_lines(str(Path(get_results_dir()) / "rule_accuracy"), summary.target_month),
         *order_gate_lines(str(Path(get_results_dir()) / "orders"), summary.target_month),

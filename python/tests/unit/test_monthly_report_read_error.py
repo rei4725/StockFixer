@@ -55,13 +55,15 @@ def test_read_failure_raises_and_writes_no_report(failing):
 
 
 def test_no_rows_still_saves_na_and_zero():
-    """読めて0行の月は今までどおり Hit Rate N/A・閾値超過銘柄数 0 で保存する。"""
+    """読めて0行の月は Hit Rate N/A で保存し、ドリフトは判定していない月として
+    閾値超過銘柄数を N/A にする（劣化なしの0と読ませない。#3420）。"""
     with tempfile.TemporaryDirectory() as tmpdir:
         with patch(f"{_ACC}.pd.read_sql", return_value=pd.DataFrame()):
             path = _run_and_save(tmpdir)
         report = Path(path).read_text(encoding="utf-8")
     assert "| Hit Rate | N/A |" in report
-    assert "閾値超過銘柄数: 0" in report
+    assert "閾値超過銘柄数: N/A" in report
+    assert "判定していない: 0銘柄（" in report
 
 
 def test_default_callers_still_get_empty_frames():

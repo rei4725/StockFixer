@@ -8,17 +8,49 @@ monthly_report_trend.py は「閾値超過銘柄数:」の行だけを読み返�
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Optional
 
+from src.reporting.kpi import NO_CURRENT_SYMBOLS, NO_ROWS
 from src.reporting.monthly_format import _pct
-from src.reporting.types import DriftBreakdown
+from src.reporting.types import DriftBreakdown, DriftNotEvaluatedMonth
+from src.utils.japan_time import isoformat_utc
 
 DRIFT_SECTION = "## ドリフト状況（直近30日）"
 
 
-def drift_section_lines(drift_count: int, breakdown: Optional[DriftBreakdown]) -> list[str]:
-    """節の Markdown の行を返す（breakdown が None なら閾値超過銘柄数の1行だけ）。"""
+def not_evaluated_line(reason: DriftNotEvaluatedMonth, since: Optional[datetime]) -> str:
+    """判定0銘柄の月の1行を、週報の要注意の判定の行と同じ語で書く（#3420）。"""
+    boundary = "境不明。" if since is None else f"版の境 {isoformat_utc(since)} の後の"
+    below = f"最小サンプル数 {reason.min_samples} に届かない {reason.n_below_min_samples} 銘柄"
+    if reason.reason == NO_ROWS:
+        body = f"{boundary}採点の行が無い。{below}"
+    elif reason.reason == NO_CURRENT_SYMBOLS:
+        body = f"{boundary}採点の銘柄はどれも最後の予想が窓より古い。{below}"
+    else:
+        body = f"{boundary}採点が{below}"
+    return f"判定していない: 0銘柄（{body}）"
+
+
+def drift_section_lines(
+    drift_count: int,
+    breakdown: Optional[DriftBreakdown],
+    not_evaluated: Optional[DriftNotEvaluatedMonth] = None,
+    since: Optional[datetime] = None,
+) -> list[str]:
+    """節の Markdown の行を返す（breakdown が None なら閾値超過銘柄数の1行だけ）。
+
+    not_evaluated があれば判定0銘柄の月として、理由の1行と「閾値超過銘柄数: N/A」を書く
+    （流れの表は N/A を空に読む。#3420）。since は production の版の境。
+    """
     lines = [DRIFT_SECTION, ""]
+    if not_evaluated is not None:
+        return lines + [
+            not_evaluated_line(not_evaluated, since),
+            "",
+            "閾値超過銘柄数: N/A",
+            "",
+        ]
     if breakdown is not None:
         lines += [
             f"判定した銘柄数: {breakdown.n_evaluated}"
