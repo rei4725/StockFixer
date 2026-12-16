@@ -40,6 +40,7 @@ from src.reporting.monthly_paper_roundtrips import (
     paper_roundtrip_lines,
 )
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
+from src.reporting.monthly_pre_close import pre_close_lines
 from src.reporting.monthly_regime_leverage import RegimeLeverageRowsLoader, regime_leverage_lines
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
 from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
@@ -431,6 +432,7 @@ def save_monthly_report_to_file(
             str(Path(get_results_dir()) / "accuracy" / "shadow"), summary.target_month
         ),
         *horizon_exit_lines(str(Path(get_results_dir()) / "horizon_exit"), summary.target_month),
+        *pre_close_lines(str(Path(get_results_dir()) / "pre_close_alerts"), summary.target_month),
         *direction_lines(
             str(Path(get_results_dir()) / "prediction_invariants"),
             str(Path(get_results_dir()) / "challenger_direction"),
