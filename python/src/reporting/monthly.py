@@ -288,6 +288,7 @@ def save_monthly_report_to_file(
     analytics: AnalyticsQuery,
     baseline_fn: Optional[BaselineFn] = None,
     drift_since: Optional[datetime] = None,
+    challenger_since: Optional[datetime] = None,
     roundtrip_orders_loader: Optional[OrdersLoader] = None,
     roundtrip_split_loader: Optional[SplitLoaderFactory] = None,
     regime_leverage_rows_loader: Optional[RegimeLeverageRowsLoader] = None,
@@ -305,6 +306,8 @@ def save_monthly_report_to_file(
         baseline_fn: 基準の物差し（prediction.baseline_metrics）。合成ルートが渡す（#1816）
         drift_since: production の版の境。閾値超過銘柄数をこれより後の採点だけで数える。
             合成ルートが渡す。None なら絞らない（#2576）
+        challenger_since: 今の challenger の版の境。市場別の challenger の節をこれより後の
+            採点だけで数える。合成ルートが渡す。None なら絞らない（#3433）
         roundtrip_orders_loader: 紙の約定した買いと売りの読み手。合成ルートが渡す。
             None なら紙の往復の節は「データなし」（#3012）
         roundtrip_split_loader: 分割を直せなかった銘柄のリストを受け取り、分割の読み手を
@@ -403,7 +406,7 @@ def save_monthly_report_to_file(
         f"| WF スナップショット | {summary.wf_snapshot_file or 'N/A'} |",
         "",
         *wf_market_lines(summary.wf_by_market),
-        *market_baseline_lines(accuracy_df, baseline_fn),
+        *market_baseline_lines(accuracy_df, baseline_fn, challenger_since=challenger_since),
         *weekly_lines,
         "## paper/real 乖離（直近30日）",
         "",
