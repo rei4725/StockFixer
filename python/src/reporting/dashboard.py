@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Protocol
 
@@ -27,8 +28,15 @@ from src.reporting.drift_thresholds import (
     load_drift_thresholds,
     select_drifted_symbols,
 )
-from src.reporting.kpi import drop_stale_symbols
+from src.reporting.kpi import (
+    BELOW_MIN_SAMPLES,
+    NO_CURRENT_SYMBOLS,
+    NO_ROWS,
+    drop_stale_symbols,
+)
 from src.reporting.monthly import run_monthly_report
+from src.reporting.monthly_drift import not_evaluated_line
+from src.reporting.types import DriftNotEvaluatedMonth
 from src.utils.db import load_experiment_runs
 from src.utils.logger import get_logger
 
@@ -72,14 +80,24 @@ def _section_monthly_kpi(analytics: AnalyticsQuery) -> Optional[list[list]]:
     ]
 
 
-def _section_drift(
+@dataclass(frozen=True)
+class _DriftResult:
+    """ドリフト状況の節の中身。not_evaluated は判定した銘柄が0の回の理由（#3434）。"""
+
+    rows: list[list]
+    exceeded_count: int
+    selection: Optional[DriftSelection]
+    not_evaluated: Optional[DriftNotEvaluatedMonth]
+
+
+def _evaluate_drift(
     analytics: AnalyticsQuery,
     drift_n: int,
     drift_since: Optional[datetime] = None,
     thresholds: Optional[DriftThresholds] = None,
-) -> tuple[list[list], int, Optional[DriftSelection]]:
+) -> _DriftResult:
     """
-    ドリフト超過銘柄の行リストと超過件数と判定の結果を返す。
+    ドリフト超過銘柄の行リストと超過件数と判定の結果と、判定0銘柄の理由を返す。
 
     日次のドリフト検査・月報と同じ物差しで数える（#3028）。最後の予想が
     _DRIFT_STALE_DAYS 日より古い銘柄を外し、select_drifted_symbols でサンプル数の下限と
@@ -88,22 +106,25 @@ def _section_drift(
     drift_since は production の版の境（UTC）。渡すとその後に予想した採点の行だけで数える。
     None なら境で絞らない（#2593）。
 
-    Returns:
-        (rows, exceeded_count, selection)
-        rows: tabulate 用の行リスト
-        exceeded_count: 閾値超過銘柄数
-        selection: 判定の結果（実効の線と判定した銘柄数）。表が空なら None
+    判定した銘柄が0の回（境の後の採点が無い・古い銘柄を外すと残らない・全銘柄が
+    最小サンプル数に届かない）は、月報（#3420）と同じ語の理由を not_evaluated に入れる（#3434）。
     """
+    resolved = thresholds or load_drift_thresholds()
     df = analytics.drift_summary(horizon=1, recent_n=drift_n, since=drift_since)
     if df is None or df.empty:
-        return [], 0, None
+        return _DriftResult([], 0, None, DriftNotEvaluatedMonth(NO_ROWS, 0, resolved.min_samples))
 
     cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=_DRIFT_STALE_DAYS)
     df = drop_stale_symbols(df, cutoff)
     if df.empty:
-        return [], 0, None
+        return _DriftResult(
+            [], 0, None, DriftNotEvaluatedMonth(NO_CURRENT_SYMBOLS, 0, resolved.min_samples)
+        )
 
-    selection = select_drifted_symbols(df, thresholds or load_drift_thresholds())
+    selection = select_drifted_symbols(df, resolved)
+    if selection.n_evaluated == 0:
+        reason = DriftNotEvaluatedMonth(BELOW_MIN_SAMPLES, len(df), resolved.min_samples)
+        return _DriftResult([], 0, selection, reason)
     exceeded = selection.triggered
     rows = []
     for _, row in exceeded.iterrows():
@@ -116,7 +137,57 @@ def _section_drift(
                 int(row.get("n_samples", 0)),
             ]
         )
-    return rows, len(exceeded), selection
+    return _DriftResult(rows, len(exceeded), selection, None)
+
+
+def _section_drift(
+    analytics: AnalyticsQuery,
+    drift_n: int,
+    drift_since: Optional[datetime] = None,
+    thresholds: Optional[DriftThresholds] = None,
+) -> tuple[list[list], int, Optional[DriftSelection]]:
+    """
+    ドリフト超過銘柄の行リストと超過件数と判定の結果を返す（_evaluate_drift の前の形）。
+
+    Returns:
+        (rows, exceeded_count, selection)
+        rows: tabulate 用の行リスト
+        exceeded_count: 閾値超過銘柄数
+        selection: 判定の結果（実効の線と判定した銘柄数）。表が空なら None
+    """
+    result = _evaluate_drift(analytics, drift_n, drift_since, thresholds)
+    return result.rows, result.exceeded_count, result.selection
+
+
+def _print_drift(drift: _DriftResult, drift_since: Optional[datetime]) -> None:
+    """ドリフト状況の節の中身を標準出力に書く。
+
+    判定した銘柄が0の回は「閾値超過なし」と書かず、理由の1行と「閾値超過銘柄数: N/A」を
+    書く（語は月報 monthly_drift.py と同じ。#3434）。
+    """
+    if drift.not_evaluated is not None:
+        print(f"  {not_evaluated_line(drift.not_evaluated, drift_since)}")
+        print("  閾値超過銘柄数: N/A")
+        return
+    selection = drift.selection
+    if selection is not None:
+        print(
+            f"  実効の閾値: mean_abs_error >= {selection.mae_threshold:.4f}"
+            f" または direction_accuracy <= {selection.hit_rate_threshold:.4f}"
+            "（日次のドリフト検査と同じ）"
+        )
+        print(f"  判定した銘柄数: {selection.n_evaluated}")
+    if drift.exceeded_count == 0:
+        print("  閾値超過なし")
+    else:
+        print(f"  閾値超過銘柄数: {drift.exceeded_count}")
+        print(
+            tabulate(
+                drift.rows,
+                headers=["market", "symbol", "mean_abs_error", "direction_accuracy", "n"],
+                tablefmt="simple",
+            )
+        )
 
 
 def _section_paper_real_diff(d: dict) -> list[list]:
@@ -319,25 +390,7 @@ def run_dashboard(
         f"  production の版の境: {drift_since.isoformat() if drift_since else '不明（絞らない）'}"
     )
     try:
-        rows, count, selection = _section_drift(analytics, drift_n, drift_since)
-        if selection is not None:
-            print(
-                f"  実効の閾値: mean_abs_error >= {selection.mae_threshold:.4f}"
-                f" または direction_accuracy <= {selection.hit_rate_threshold:.4f}"
-                "（日次のドリフト検査と同じ）"
-            )
-            print(f"  判定した銘柄数: {selection.n_evaluated}")
-        if count == 0:
-            print("  閾値超過なし")
-        else:
-            print(f"  閾値超過銘柄数: {count}")
-            print(
-                tabulate(
-                    rows,
-                    headers=["market", "symbol", "mean_abs_error", "direction_accuracy", "n"],
-                    tablefmt="simple",
-                )
-            )
+        _print_drift(_evaluate_drift(analytics, drift_n, drift_since), drift_since)
     except Exception as e:
         logger.error("ドリフト取得失敗: %s", e, exc_info=True)
         print(f"  取得失敗: {e}")
