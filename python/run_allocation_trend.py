@@ -5,6 +5,9 @@ allocation_rebalance_log を読み、月報の損益曲線と同じ取り方の 
 TQQQ・短期債・現金の評価額、評価額、TQQQ の比率、目安（ALLOCATION_STRATEGY_TQQQ_RATIO）からの差、
 最高値からの落ち込みの表を CSV か Markdown で出す。読むだけで、DB にもファイルにも書かない
 （--output を渡したときだけそのファイルに書く）。建て直しの判定・比率・記録は変えない。
+--summary を渡すと、期間を通した騰落・最大の落ち込み・年率・Calmar・最高値の日・今の落ち込み・
+記録の行の数・最後の実行日時・次の建て直しの期日（最後の行 + 365 × ALLOCATION_STRATEGY_REBALANCE_YEARS
+日）の1行の表を出す（#3391）。
 """
 
 import argparse
@@ -17,6 +20,7 @@ import pandas as pd
 
 from config.settings import (
     ALLOCATION_STRATEGY_BOND_SYMBOL,
+    ALLOCATION_STRATEGY_REBALANCE_YEARS,
     ALLOCATION_STRATEGY_TQQQ_RATIO,
     ALLOCATION_STRATEGY_TQQQ_SYMBOL,
 )
@@ -24,12 +28,14 @@ from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAd
 from src.reporting.allocation_trend import (
     SplitFactor,
     allocation_trend_window,
+    build_allocation_summary,
     build_allocation_trend,
     format_allocation_trend_markdown,
 )
 from src.trading.allocation_strategy.equity import _factor, _load_price_series
 from src.trading.allocation_strategy.repository import list_snapshots
 from src.trading.allocation_strategy.split_check import fetch_us_splits, unrecorded_steps
+from src.trading.paper_drawdown import annualized_return, calmar, max_drawdown
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -42,6 +48,12 @@ def parse_args():
     parser.add_argument(
         "--days", type=int, default=180, help="表にする直近の日数（月報の損益曲線と同じ既定 180）"
     )
+    parser.add_argument(
+        "--summary",
+        action="store_true",
+        help="日ごとの表の代わりに、期間を通した騰落・最大の落ち込み・年率・Calmar と"
+        "次の建て直しの期日の1行の表を出す",
+    )
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
     return parser.parse_args()
@@ -52,9 +64,24 @@ def _today() -> pd.Timestamp:
 
 
 def _build_table(args) -> pd.DataFrame:
+    snapshots = list_snapshots()
+    trend = _build_trend(snapshots, args)
+    if not args.summary:
+        return trend
+    equity = trend["equity"].astype(float)
+    return build_allocation_summary(
+        trend,
+        snapshots,
+        ALLOCATION_STRATEGY_REBALANCE_YEARS,
+        max_drawdown=max_drawdown(equity),
+        annualized_return=annualized_return(equity),
+        calmar=calmar(equity),
+    )
+
+
+def _build_trend(snapshots, args) -> pd.DataFrame:
     empty_index = pd.DatetimeIndex([])
     empty_prices = pd.Series(dtype=float)
-    snapshots = list_snapshots()
     if not snapshots:
         logger.info("配分戦略の記録が無いため表は空")
         return build_allocation_trend(
