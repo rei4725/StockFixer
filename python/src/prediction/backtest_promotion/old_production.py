@@ -85,34 +85,58 @@ def _old_ratio(
     return None if outcome is None else outcome.diff_ratio
 
 
+def _skip(skipped: dict, by_day: dict, reason: str, day_key: str, n: int = 1) -> None:
+    """落ちた行を、全体と日ごと（市場:基準の日）の両方に数える（#3427）。"""
+    skipped[reason] += n
+    day = by_day.setdefault(day_key, {"no_features": 0, "no_price": 0, "no_prediction": 0})
+    day[reason] += n
+
+
+def _last_row_pos(row_days: pd.Series, base: pd.Timestamp) -> Optional[int]:
+    """基準の日以前の最後の特徴量の行の位置。無ければ None。"""
+    candidates = [i for i, d in enumerate(row_days) if pd.notna(d) and d <= base]
+    return candidates[-1] if candidates else None
+
+
 def _predict_symbol(
-    market: str, symbol: str, group: pd.DataFrame, models: list, skipped: dict[str, int]
+    market: str,
+    symbol: str,
+    group: pd.DataFrame,
+    models: list,
+    skipped: dict[str, int],
+    by_day: dict[str, dict[str, int]],
 ) -> list[dict]:
     """1銘柄の行について、旧 production の予想を足した行を返す。"""
+    bases = [pd.Timestamp(_base_bar_date(str(p), market)) for p in group["predicted_at"]]
+    keys = [f"{market}:{b.strftime('%Y-%m-%d')}" for b in bases]
     df = load_stock_features(market, symbol, raise_on_error=True)
     if df is None or df.empty or "date" not in df.columns:
-        skipped["no_features"] += len(group)
+        for key in keys:
+            _skip(skipped, by_day, "no_features", key)
         return []
     row_days = pd.to_datetime(df["date"], errors="coerce").dt.normalize()
-    bases = [pd.Timestamp(_base_bar_date(str(p), market)) for p in group["predicted_at"]]
+    # 先に使う行を決め、値段はその行の日の最も古い日から読む。基準の日が休場日や週末だと、
+    # 使う行の日は基準の日より前になるため（#3427）
+    positions = [_last_row_pos(row_days, base) for base in bases]
+    used = [pd.Timestamp(row_days.iloc[p]) for p in positions if p is not None]
     # 読めない銘柄は no_price に倒さず、特徴量と同じく例外にする（#2411）
-    closes = close_by_day(
-        load_raw_ohlcv(market, symbol, start_date=min(bases), raise_on_error=True)
+    closes = (
+        close_by_day(load_raw_ohlcv(market, symbol, start_date=min(used), raise_on_error=True))
+        if used
+        else {}
     )
     out = []
-    for (_, row), base in zip(group.iterrows(), bases):
-        candidates = [i for i, d in enumerate(row_days) if pd.notna(d) and d <= base]
-        if not candidates:
-            skipped["no_features"] += 1
+    for (_, row), pos, key in zip(group.iterrows(), positions, keys):
+        if pos is None:
+            _skip(skipped, by_day, "no_features", key)
             continue
-        pos = candidates[-1]
         price = closes.get(pd.Timestamp(row_days.iloc[pos]))
         if price is None:
-            skipped["no_price"] += 1
+            _skip(skipped, by_day, "no_price", key)
             continue
         old = _old_ratio(feature_row(df, pos, market), price, market, symbol, models)
         if old is None:
-            skipped["no_prediction"] += 1
+            _skip(skipped, by_day, "no_prediction", key)
             continue
         out.append(
             {
@@ -149,6 +173,8 @@ def measure_old_production(backups: list[str], rows: pd.DataFrame) -> dict:
         "new": None,
         "reason": None,
         "skipped": {"no_features": 0, "no_price": 0, "no_prediction": 0},
+        # 落ちた行のある日だけ（市場:基準の日 → 理由ごとの数、#3427）
+        "skipped_by_day": {},
     }
     if not backups:
         result["reason"] = NO_BACKUPS
@@ -166,7 +192,9 @@ def measure_old_production(backups: list[str], rows: pd.DataFrame) -> dict:
 
     compared: list[dict] = []
     for (market, symbol), group in rows.groupby(["market", "symbol"], sort=True):
-        compared += _predict_symbol(str(market), str(symbol), group, models, result["skipped"])
+        compared += _predict_symbol(
+            str(market), str(symbol), group, models, result["skipped"], result["skipped_by_day"]
+        )
     result["n_compared"] = len(compared)
     if not compared:
         result["reason"] = NO_PREDICTIONS
