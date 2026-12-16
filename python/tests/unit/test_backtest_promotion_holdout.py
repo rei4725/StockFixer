@@ -730,26 +730,32 @@ def _jp_keys(frames: dict) -> set:
 
 
 def test_jp_symbols_gone_from_table_block_win_by_watchlist_denominator(monkeypatch):
-    # 段差で jp の行が消え、表の jp は 130 銘柄の全部に行がある。今の分母は 130 で 130 / 130 になる
-    frames = _patch(monkeypatch, extra=_jp_frames(130))
-    gone = {str(5000 + i) for i in range(120)}
+    # 段差で jp の行が消え、表の jp は 13 銘柄の全部に行がある。今の分母は 13 で 13 / 13 になる。
+    # ウォッチリストは 25 銘柄で線は 20（0.8 倍）。銘柄の数を減らしてテストを軽くした（Issue 3468）
+    frames = _patch(monkeypatch, extra=_jp_frames(13))
+    gone = {str(5000 + i) for i in range(12)}
     _patch_watchlist(monkeypatch, _jp_keys(frames) | gone)
     ev = evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_by_market())
-    reason = "発注する市場 jp の行のある銘柄が足りない（130 銘柄、全 250 銘柄、必要 200 以上）"
+    reason = "発注する市場 jp の行のある銘柄が足りない（13 銘柄、全 25 銘柄、必要 20 以上）"
     assert ev.decision.won is False, "表から消えた銘柄の分だけ分母が縮んでも止める"
     assert reason in ev.decision.reasons
     assert ev.required_market_shortfalls == [reason]
-    assert ev.markets["jp"]["n_universe_symbols"] == ev.markets["jp"]["n_symbols"] == 130
+    assert ev.markets["jp"]["n_universe_symbols"] == ev.markets["jp"]["n_symbols"] == 13
 
 
-@pytest.mark.parametrize("n_rows, won", [(200, True), (199, False)], ids=["線の上", "線の下"])
+# ウォッチリスト 25 銘柄で線は 20（0.8 倍）。20 銘柄は線の上、19 銘柄は線の下（Issue 3468 で軽くした）
+@pytest.mark.parametrize("n_rows, won", [(20, True), (19, False)], ids=["線の上", "線の下"])
 def test_jp_watchlist_line_is_min_coverage_of_watchlist(monkeypatch, n_rows, won):
     frames = _patch(monkeypatch, extra=_jp_frames(n_rows))
-    gone = {str(5000 + i) for i in range(250 - n_rows)}
+    gone = {str(5000 + i) for i in range(25 - n_rows)}
     _patch_watchlist(monkeypatch, _jp_keys(frames) | gone)
     ev = evaluate_holdout(_dates(), _models(1.0), _models(-1.0), _live_by_market())
     assert ev.decision.won is won, ev.decision.reasons
     assert bool(ev.required_market_shortfalls) is not won
+    if not won:
+        assert ev.required_market_shortfalls == [
+            "発注する市場 jp の行のある銘柄が足りない（19 銘柄、全 25 銘柄、必要 20 以上）"
+        ]
 
 
 def test_jp_over_watchlist_line_keeps_candidate_loss_without_jp_reason(monkeypatch):
