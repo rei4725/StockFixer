@@ -319,6 +319,62 @@ class TestAnalyzeMissCauses(unittest.TestCase):
         result = self._analyze_at("us", "20261020_013000")
         self.assertEqual([r.feature for r in result], ["rsi_14", "volume_ma20"])
 
+    def _make_weekend_features_df(self):
+        # 金曜 2026-12-11 だけ異常、木曜 12-10 は平常。週末 12-12・12-13 の行は無い（#3447）
+        normal_dates = [f"2026-11-{d:02d}" for d in range(1, 21)]
+        normal_rsi = [50.0 + (i % 5 - 2) * 0.5 for i in range(20)]
+        normal_vol = [1000.0 + (i % 5 - 2) * 10 for i in range(20)]
+        return pd.DataFrame(
+            {
+                "date": normal_dates + ["2026-12-10", "2026-12-11"],
+                "rsi_14": normal_rsi + [50.0, 1.0],
+                "volume_ma20": normal_vol + [1000.0, 9000.0],
+            }
+        )
+
+    def _analyze_with(self, market, predicted_ats, features_df):
+        miss_df = pd.concat([self._make_miss_df(market=market)] * len(predicted_ats))
+        miss_df["predicted_at"] = predicted_ats
+        with patch("src.prediction.miss_analysis.load_shap_latest") as mock_shap, patch(
+            "src.prediction.miss_analysis.load_stock_features"
+        ) as mock_feat:
+            mock_shap.return_value = self._make_shap_df()
+            mock_feat.return_value = features_df
+            return analyze_miss_causes(market, "AAPL", miss_df)
+
+    def test_jp_monday_morning_run_reads_previous_friday_row(self):
+        # JST 12-14 月曜 07:45 の回は基準の日が 12-13 日曜。前の金曜 12-11 の行を引く（#3447）
+        result = self._analyze_with("jp", ["20261213_224544"], self._make_weekend_features_df())
+        self.assertEqual([r.feature for r in result], ["rsi_14", "volume_ma20"])
+        self.assertEqual([r.miss_count for r in result], [1, 1])
+
+    def test_us_sunday_evening_run_reads_previous_friday_row(self):
+        # NY 12-13 日曜 17:45 の回は基準の日が 12-13 日曜。前の金曜 12-11 の行を引く（#3447）
+        result = self._analyze_with("us", ["20261213_224544"], self._make_weekend_features_df())
+        self.assertEqual([r.feature for r in result], ["rsi_14", "volume_ma20"])
+        self.assertEqual([r.miss_count for r in result], [1, 1])
+
+    def test_weekday_run_reads_same_row_as_before(self):
+        # 平日の回（JST 12-11 金曜 07:30、基準の日 12-10 木曜）は 12-10 の行を引き、金曜の異常は拾わない
+        result = self._analyze_with("jp", ["20261210_223000"], self._make_weekend_features_df())
+        self.assertEqual(result, [])
+
+    def test_two_misses_on_same_row_count_once(self):
+        # 金曜の夜の補完の回と月曜の朝の回は、どちらも 12-11 の行に当たる。行は1つとして数える
+        result = self._analyze_with(
+            "jp", ["20261211_120000", "20261213_224544"], self._make_weekend_features_df()
+        )
+        self.assertEqual([r.miss_count for r in result], [1, 1])
+
+    def test_miss_before_first_row_dropped_and_logged(self):
+        # 基準の日以前に行が無い外れだけ落とし、落ちた数をログに出す
+        with self.assertLogs("src.prediction.miss_analysis", level="INFO") as cm:
+            result = self._analyze_with(
+                "jp", ["20201010_120000", "20261213_224544"], self._make_weekend_features_df()
+            )
+        self.assertEqual([r.feature for r in result], ["rsi_14", "volume_ma20"])
+        self.assertTrue(any("1件" in line for line in cm.output))
+
     def test_warn_repeated_features_logs_warning(self):
         causes = {
             ("us", "AAPL"): [MissCauseFeature("rsi_14", 1, 0.5, 3)],
