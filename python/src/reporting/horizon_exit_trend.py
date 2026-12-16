@@ -18,7 +18,8 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.accuracy_skip_trend import tail_days as _tail_days
+# 直近 days 日の行だけを残す（同じ日の2回はどちらも残す）。accuracy_skip_trend の1つに寄せる（#3442）
+from src.reporting.accuracy_skip_trend import tail_days as tail_days  # noqa: F401
 from src.reporting.drift_check_trend import format_drift_check_csv
 from src.reporting.json_reports import exact_int_or_none, read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
@@ -88,11 +89,6 @@ def build_horizon_exit_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
 def load_horizon_exit_trend(record_dir: str) -> pd.DataFrame:
     """record_dir の記録を読み、流れの表を返す。"""
     return build_horizon_exit_trend(read_horizon_exit_files(record_dir))
-
-
-def tail_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
-    """直近 days 日の行だけを残す（同じ日の2回はどちらも残す）。"""
-    return _tail_days(df, days)
 
 
 def format_horizon_exit_markdown(df: pd.DataFrame) -> str:
