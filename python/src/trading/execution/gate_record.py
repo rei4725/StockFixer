@@ -18,6 +18,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 8:50 の errors は注文の失敗に、params が読めず新規を止めた門の1件（#2191）と SL/TP を既定の
 損切りの線で判定した保有（#2548）を足した数のまま残す。それらを引いた注文の失敗の数は
 order_failure_count に写す（#2583。数え方は stats.order_failure_count の1か所）。
+8:50 の記録には出した注文の明細 placed_orders とその数も写す（#3436）。
 書き込みの失敗は ERROR のログで知らせ、発注は止めない。
 """
 
@@ -213,6 +214,10 @@ def save_order_gate_record(
         exceptions = [dict(row) for row in stats.get("order_exception_symbols") or []]
         payload["order_exception_symbols"] = exceptions
         payload["order_exception_count"] = len(exceptions)
+        # 出した注文の明細（#3436）。stats の order_details を写すだけ。side は OrderSide の int
+        placed = [dict(row) for row in stats.get("order_details") or []]
+        payload["placed_orders"] = placed
+        payload["placed_order_count"] = len(placed)
         no_prediction = stats.get("held_without_prediction_symbols")
         payload["held_without_prediction_symbols"] = no_prediction
         payload["held_without_prediction_count"] = (
