@@ -45,23 +45,23 @@ def _flagged(rows: list[str]) -> list[str]:
 
 def test_no_flag_below_min_samples():
     """n_samples が min_samples 未満の銘柄は、正解率が 0.45 以下でも印が付かない"""
-    from src.orchestration.jobs.weekly import _drift_flagged_for_weekly
+    from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
 
     df = _df([0.20, 0.40, 0.80], [3, 5, 4])
     with patch(_LOAD, return_value=DriftThresholds()):
-        flagged = _drift_flagged_for_weekly(df)
+        flagged = weekly_drift_marks(df, None)[0]
     assert flagged == set()
     assert _flagged(_rows(df, drift_flagged=flagged)) == []
 
 
 def test_no_flag_above_median_adjusted_line():
     """全銘柄の正解率が低く線が中央値-0.20 まで下がるとき、その線より上の銘柄に印が付かない"""
-    from src.orchestration.jobs.weekly import _drift_flagged_for_weekly
+    from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
 
     # 中央値 0.35 → 実効の線 min(0.45, 0.15) = 0.15。0.10 の銘柄だけが線以下
     df = _df([0.10, 0.30, 0.35, 0.40, 0.42], [20] * 5)
     with patch(_LOAD, return_value=DriftThresholds()):
-        flagged = _drift_flagged_for_weekly(df)
+        flagged = weekly_drift_marks(df, None)[0]
     assert flagged == {("us", "S0")}
     assert _flagged(_rows(df, drift_flagged=flagged)) == ["us/S0"]
 
@@ -77,16 +77,16 @@ def test_default_call_keeps_current_text():
 
 def test_thresholds_fall_back_to_default_when_unreadable():
     """線を読めないときは既定の線で判定する"""
-    from src.orchestration.jobs.weekly import _drift_flagged_for_weekly
+    from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
 
     df = _df([0.10, 0.30, 0.35, 0.40, 0.42], [20] * 5)
     with patch(_LOAD, side_effect=RuntimeError("db down")):
-        assert _drift_flagged_for_weekly(df) == {("us", "S0")}
+        assert weekly_drift_marks(df, None)[0] == {("us", "S0")}
 
 
 def test_none_for_empty_or_non_frame():
     """空の表・表でない値は None（今の印のまま）"""
-    from src.orchestration.jobs.weekly import _drift_flagged_for_weekly
+    from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
 
-    assert _drift_flagged_for_weekly(pd.DataFrame()) is None
-    assert _drift_flagged_for_weekly(None) is None
+    assert weekly_drift_marks(pd.DataFrame(), None)[0] is None
+    assert weekly_drift_marks(None, None)[0] is None

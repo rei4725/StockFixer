@@ -24,6 +24,9 @@ from src.reporting.json_reports import float_or_none
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
 from src.reporting.order_gate_trend import read_order_records
 
+# 直近 n 日を残す決まりは order_sector_cap_trend の1つに寄せる（#3442）
+from src.reporting.order_sector_cap_trend import tail_days as tail_days  # noqa: F401
+
 ZERO_QTY_KEY = "zero_qty_symbols"
 # どれかが false なら株数の計算に入らなかった日（#2858）
 _GATE_FLAG_KEYS: tuple[str, ...] = (
@@ -123,13 +126,6 @@ def to_zero_qty_days(records: list[dict]) -> list[ZeroQtyDay]:
 def load_zero_qty_days(rule_dir: str) -> list[ZeroQtyDay]:
     """rule_dir の 16:30 の記録を読み、鍵のある日の記録を返す。"""
     return to_zero_qty_days(_load_records(rule_dir))
-
-
-def tail_days(days: list[ZeroQtyDay], n: int | None) -> list[ZeroQtyDay]:
-    """鍵のある日のうち直近 n 日だけを返す（n が無いか 0 以下なら全部）。"""
-    if not n or n <= 0:
-        return list(days)
-    return list(days[-n:])
 
 
 def build_zero_qty_daily(days: list[ZeroQtyDay]) -> pd.DataFrame:
