@@ -25,7 +25,7 @@ from src.prediction.unified_frame import rows_without_nan, select_rows_and_colum
 from src.prediction.unified_split import is_trial_model as _is_trial_model
 from src.prediction.unified_split import sort_by_date as _sort_by_date
 from src.prediction.unified_split import split_train_val_by_date as _split_train_val_by_date
-from src.utils.data_path_utils import ensure_dir, get_models_dir
+from src.utils.data_path_utils import ensure_dir, get_models_dir, normalize_col
 from src.utils.db import load_all_stock_features
 from src.utils.logger import get_logger
 
@@ -412,8 +412,6 @@ def _load_all_ohlcv_for_unified(horizon: int) -> Tuple[pd.DataFrame, pd.Series]:
     Returns:
         (X, y): 特徴量DataFrame と ターゲットSeries
     """
-    import re
-
     from src.utils.db import load_all_raw_ohlcv_symbols, load_raw_ohlcv
 
     all_X = []
@@ -438,10 +436,7 @@ def _load_all_ohlcv_for_unified(horizon: int) -> Tuple[pd.DataFrame, pd.Series]:
             X_sym = X_sym.copy()
             X_sym["market_encoded"] = MARKET_CODES.get(market, -1)
 
-            def _norm(c):
-                return re.sub(r"[^0-9a-zA-Z_]", "_", str(c))
-
-            X_sym.columns = [_norm(c) for c in X_sym.columns]
+            X_sym.columns = [normalize_col(c) for c in X_sym.columns]
 
             all_X.append(X_sym)
             all_y.append(y_sym)

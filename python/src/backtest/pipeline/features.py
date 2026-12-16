@@ -4,10 +4,9 @@
 特徴量 DataFrame を構築する。run_backtest_single など実行系から呼ばれる。
 """
 
-import re
-
 import pandas as pd
 
+from src.utils.data_path_utils import normalize_col
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -164,7 +163,7 @@ def load_features(market: str, symbol: str, source: str) -> pd.DataFrame:
                 f"[backtest] 特徴量生成に失敗しました: {market}/{symbol}（{len(df)}行, {detail}）"
             )
             raise FeaturesUnavailableError(f"特徴量生成に失敗しました: {market}/{symbol}")
-        X.columns = [re.sub(r"[^0-9a-zA-Z_]", "_", str(c)) for c in X.columns]
+        X.columns = [normalize_col(c) for c in X.columns]
         X["y"] = y
         # シミュレーション用に Close・Open・High・Low・Volume 列を保持
         X["Close"] = close_series.reindex(X.index)
@@ -214,7 +213,7 @@ def load_features(market: str, symbol: str, source: str) -> pd.DataFrame:
                 f"[backtest] 特徴量生成に失敗しました: {market}/{symbol}（{len(df)}行, {detail}）"
             )
             raise FeaturesUnavailableError(f"特徴量生成に失敗しました: {market}/{symbol}")
-        X.columns = [re.sub(r"[^0-9a-zA-Z_]", "_", str(c)) for c in X.columns]
+        X.columns = [normalize_col(c) for c in X.columns]
         X["y"] = y
         X["Close"] = close_series.reindex(X.index)
         _attach_simulation_columns(X, price_df)
