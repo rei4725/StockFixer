@@ -6,7 +6,6 @@
 """
 
 import os
-from datetime import datetime
 
 # ===== ベースディレクトリ =====
 # pythonフォルダの絶対パス（このファイルから2階層上）
@@ -47,11 +46,6 @@ def get_models_subdir(market: str, symbol: str) -> str:
     return os.path.join(get_models_dir(), f"{market}_{symbol}")
 
 
-def get_model_path(market: str, symbol: str, model_name: str) -> str:
-    """指定market,symbol,モデル名のモデルファイルパスを返す"""
-    return os.path.join(get_models_subdir(market, symbol), f"{model_name}.joblib")
-
-
 # ===== 結果関連パス =====
 def get_results_dir() -> str:
     """結果保存用ディレクトリの絶対パスを返す（環境変数 STOCKFIXER_RESULTS_DIR 優先）。
@@ -63,18 +57,6 @@ def get_results_dir() -> str:
     if override:
         return override
     return os.path.join(_PYTHON_ROOT, "results")
-
-
-def get_results_subdir(timestamp: str = None) -> str:
-    """
-    結果サブディレクトリの絶対パスを返す
-
-    Args:
-        timestamp: タイムスタンプ文字列（例: "20260213_120000"）。Noneの場合は現在日時
-    """
-    if timestamp is None:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    return os.path.join(get_results_dir(), timestamp)
 
 
 # ===== 設定ファイル関連パス =====

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
@@ -13,6 +13,7 @@ from src.reporting.monthly import save_monthly_report_to_file
 from src.reporting.monthly_market_baseline import market_baseline_lines
 from src.reporting.monthly_report_trend import parse_monthly_market_rows
 from src.reporting.types import MonthlyReportSummary
+from src.utils.japan_time import isoformat_utc
 
 _HEADER = "| 市場 | 件数 | 的中率 | 多数派の基準 | 差 | rank_corr | 予想の上げ率 |"
 
@@ -225,6 +226,127 @@ class TestChallengerSection:
             ("jp", "4", "75.00%"),
             ("us", "4", "25.00%"),
         ]
+
+
+def _window_across_boundary() -> tuple[pd.DataFrame, datetime]:
+    """窓の中に、今の challenger の版の境の前と後の challenger の行がある表と境（#3433）。
+
+    境の後は jp 2件（_CH_JP と同じ値）。境の前は jp 1件と us 1件で、数えると jp が3件になり
+    us の行も出る。
+    """
+    boundary = datetime.now(timezone.utc) - timedelta(days=3)
+    after = _utc_stamp(1)
+    before = _utc_stamp(5)
+    extra = pd.DataFrame(
+        [
+            ("jp", "challenger", after, 0.01, -0.01),
+            ("jp", "challenger", after, 0.02, 0.02),
+            ("jp", "challenger", before, -0.05, 0.05),
+            ("us", "challenger", before, -0.01, 0.02),
+        ],
+        columns=["market", "model_name", "predicted_at", "predicted_ratio", "actual_ratio"],
+    )
+    return pd.concat([_production_only(), extra], ignore_index=True), boundary
+
+
+class TestChallengerBoundary:
+    def test_only_rows_after_boundary_counted(self):
+        df, boundary = _window_across_boundary()
+        lines = market_baseline_lines(df, baseline_metrics, challenger_since=boundary)
+        start = lines.index(_CHALLENGER_HEADING)
+        challenger = lines[start:]
+        rows = [
+            line for line in challenger if line.startswith("| jp |") or line.startswith("| us |")
+        ]
+        assert rows == [_CH_JP]
+        stamp = isoformat_utc(boundary)
+        assert f"今の challenger の版（{stamp} に学んだ版）の行だけで数えた値。" in " ".join(
+            challenger
+        )
+
+    def test_production_section_unchanged_with_boundary(self):
+        df, boundary = _window_across_boundary()
+        lines = market_baseline_lines(df, baseline_metrics, challenger_since=boundary)
+        start = lines.index(_CHALLENGER_HEADING)
+        assert lines[:start] == market_baseline_lines(_production_only(), baseline_metrics)
+
+    def test_none_boundary_counts_as_before(self):
+        """境が None なら今までと同じ行を数え、説明の行だけが違う。"""
+        df = _window_with_challenger()
+        old = market_baseline_lines(df, baseline_metrics)
+        new = market_baseline_lines(df, baseline_metrics, challenger_since=None)
+        assert [line for line in new if line.startswith("|")] == [
+            line for line in old if line.startswith("|")
+        ]
+        assert _CH_JP in new and _CH_US in new
+        assert any("版の境が分からないため" in line for line in new)
+
+    def test_no_rows_after_boundary_no_section(self):
+        df, _ = _window_across_boundary()
+        later = datetime.now(timezone.utc)
+        lines = market_baseline_lines(df, baseline_metrics, challenger_since=later)
+        assert _CHALLENGER_HEADING not in lines
+
+    def test_save_passes_boundary(self, tmp_path):
+        df, boundary = _window_across_boundary()
+        analytics = InMemoryAnalyticsQuery(accuracy=df)
+        summary = MonthlyReportSummary(
+            generated_at="2026-11-01T00:00:00",
+            target_month="2026-10",
+            net_return=None,
+            max_drawdown=None,
+            sharpe_ratio=None,
+            hit_rate=None,
+            avg_slippage=None,
+            wf_snapshot_file=None,
+            symbol_count=None,
+        )
+        with patch("src.reporting.monthly.get_results_dir", return_value=str(tmp_path)):
+            path = save_monthly_report_to_file(
+                summary,
+                analytics=analytics,
+                baseline_fn=baseline_metrics,
+                challenger_since=boundary,
+            )
+        text = open(path, encoding="utf-8").read()
+        section = text[text.index(_CHALLENGER_HEADING) :]
+        assert _CH_JP in section
+        assert "| us |" not in section.split("\n\n## ")[0]
+        assert isoformat_utc(boundary) in section
+
+    def test_job_reads_challenger_boundary_and_passes_it(self):
+        """合成ルートが今の challenger の版の境を読んで月報に渡す。"""
+        from src.orchestration.jobs import periodic
+
+        boundary = datetime(2026, 12, 14, 23, 1, 0, tzinfo=timezone.utc)
+        summary = MonthlyReportSummary(
+            generated_at="2026-12-01T03:00:00",
+            target_month="2026-11",
+            net_return=None,
+            max_drawdown=None,
+            sharpe_ratio=None,
+            hit_rate=None,
+            avg_slippage=None,
+            wf_snapshot_file=None,
+            symbol_count=None,
+        )
+        with patch("src.reporting.monthly.run_monthly_report", return_value=summary), patch(
+            "src.reporting.monthly.save_monthly_report_to_file",
+            return_value="results/monthly/2026-11_report.md",
+        ) as mock_save, patch(
+            "src.prediction.challenger_window.current_challenger_trained_at",
+            return_value=boundary,
+        ), patch(
+            "src.prediction.challenger_window.current_production_changed_at", return_value=None
+        ), patch(
+            "src.reporting.discord.discord_utils.send_monthly_report_notification"
+        ), patch(
+            "src.trading.paper_equity.get_paper_equity_curve",
+            return_value=MagicMock(dropna=lambda: []),
+        ):
+            periodic.run_monthly_report_job()
+
+        assert mock_save.call_args.kwargs["challenger_since"] == boundary
 
 
 class TestMonthlyReportHasSection:

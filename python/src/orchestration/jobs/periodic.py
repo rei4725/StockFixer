@@ -76,7 +76,10 @@ def run_monthly_report_job() -> None:
     from src.backtest.index_strategies_report import RESULTS_SUBDIR
     from src.infrastructure.persistence.analytics_query import PostgresAnalyticsQuery
     from src.prediction.baseline_metrics import baseline_metrics
-    from src.prediction.challenger_window import current_production_changed_at
+    from src.prediction.challenger_window import (
+        current_challenger_trained_at,
+        current_production_changed_at,
+    )
     from src.prediction.drift_monitor import check_weekly_hit_rate_drift
     from src.reporting.discord.discord_utils import send_monthly_report_notification
     from src.reporting.monthly import run_monthly_report, save_monthly_report_to_file
@@ -112,6 +115,9 @@ def run_monthly_report_job() -> None:
             # 閾値超過銘柄数は production の版の境より後の採点だけで数え、日次のドリフト検査と
             # 揃える。境が分からなければ絞らない（#2576）
             drift_since=current_production_changed_at(),
+            # 市場別の challenger の節は今の challenger の版の境より後の行だけで数え、日次の
+            # 採点の JSON と揃える。境が分からなければ絞らない（#3433）
+            challenger_since=current_challenger_trained_at(),
             # 紙の往復の道別の節。reporting は trading を import できないので読み手を渡す（#3012）
             roundtrip_orders_loader=_roundtrip_orders,
             roundtrip_split_loader=_roundtrip_split_loader,
