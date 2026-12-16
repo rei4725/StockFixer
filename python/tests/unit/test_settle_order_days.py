@@ -244,3 +244,66 @@ def test_cli_markdown_and_csv(tmp_path, monkeypatch, capsys):
     lines = out.read_text(encoding="utf-8").splitlines()
     assert lines[0].split(",") == SETTLE_ORDER_DAYS_COLUMNS
     assert len(lines) == 3
+
+
+def test_same_order_twice_in_one_run_counts_once_and_uses_later_row():
+    # 1回の orders に同じ order_id が held_no_bar・filled の順に載る
+    orders = [
+        _order("d1", "7201", "held_no_bar", "今日の足がまだ無い"),
+        _order("d1", "7201", "filled", "約定"),
+    ]
+    df = build_settle_order_days([("2026-12-15", _run("2026-12-15", "090500", orders))])
+    assert len(df) == 1
+    assert _rows(df)["d1"] == (
+        "7201",
+        -1,
+        1,
+        1,
+        "2026-12-15T09:05:00+09:00",
+        "2026-12-15T09:05:00+09:00",
+        "filled",
+        "約定",
+        0,
+    )
+
+
+def test_non_text_symbol_and_non_int_side_are_missing():
+    orders = [
+        _order("s1", 7201, "filled", side="1"),
+        _order("s2", 7201, "filled", side=1.0),
+        _order("s3", 7201, "filled", side=True),
+    ]
+    df = build_settle_order_days([("2026-12-15", _run("2026-12-15", "090500", orders))])
+    assert list(df["order_id"]) == ["s1", "s2", "s3"]
+    assert df["symbol"].isna().all()
+    assert df["side"].isna().all()
+    assert str(df["side"].dtype) == "Int64"
+
+    csv_lines = format_settle_order_days_csv(df).splitlines()
+    assert len(csv_lines) == 4
+    for order_id, line in zip(["s1", "s2", "s3"], csv_lines[1:]):
+        assert line.split(",")[:4] == [order_id, "null", "null", "1"]
+
+
+def test_missing_run_at_and_non_text_outcome():
+    no_time = {"orders": [_order("t1", "7201", None)]}
+    int_time = {"run_at_jst": 905, "orders": [_order("t1", "7201", 3)]}
+    timed = _run("2026-12-15", "091500", [_order("t1", "7201", "held_no_bar")])
+    records = [
+        ("2026-12-15", no_time),
+        ("2026-12-15", int_time),
+        ("2026-12-15", timed),
+    ]
+
+    row = _rows(build_settle_order_days(records[:2]))["t1"]
+    # 時刻が文字でない回は first・last が欠け、outcome が文字でない行は据え置きに数えない
+    assert row[2:4] == (2, 1)
+    assert row[4] is None and row[5] is None
+    assert row[6] is None
+    assert row[8] == 0
+
+    row = _rows(build_settle_order_days(records))["t1"]
+    assert row[2:4] == (3, 1)
+    assert row[4] is None
+    assert row[5:7] == ("2026-12-15T09:15:00+09:00", "held_no_bar")
+    assert row[8] == 1
