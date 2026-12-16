@@ -125,3 +125,43 @@ def test_empty_list_day_counts_as_day_with_list(tmp_path):
 
     assert (result.n_days_with_list, result.n_days_without_list) == (1, 1)
     assert result.table.empty
+
+
+def _write_record(tmp_path, date: str, record: dict) -> None:
+    (tmp_path / f"{date}.json").write_text(json.dumps(record), encoding="utf-8")
+
+
+def test_zero_evaluated_day_is_not_counted_as_day_with_list(tmp_path):
+    """判定した銘柄が0の日は、一覧のある日に数えず判定していない日に入れる（#3435）。"""
+    _write(tmp_path, "2026-12-04", [_entry("us", "LITE", "retrained", 0.05, 0.4)])
+    _write_record(
+        tmp_path,
+        "2026-12-15",
+        {
+            "n_evaluated": 0,
+            "triggered_symbols": [],
+            "not_evaluated": {"reason": "below_min_samples_after_boundary"},
+        },
+    )
+    # 12-07 のように理由の鍵が無くても、n_evaluated が0なら判定していない日
+    _write_record(tmp_path, "2026-12-07", {"n_evaluated": 0, "triggered_symbols": []})
+
+    result = load_drift_symbol_trend(str(tmp_path))
+
+    assert result.n_days_with_list == 1
+    assert result.n_days_without_list == 0
+    assert result.days_not_evaluated == ["2026-12-07", "2026-12-15"]
+    assert result.n_days_not_evaluated == 2
+    assert list(result.table["symbol"]) == ["LITE"]
+    assert result.table.iloc[0]["n_days"] == 1
+
+
+def test_not_evaluated_key_alone_marks_day_not_evaluated(tmp_path):
+    """n_evaluated が無くても not_evaluated のある日は判定していない日に入れる。"""
+    _write_record(
+        tmp_path, "2026-12-09", {"triggered_symbols": [], "not_evaluated": {"reason": "x"}}
+    )
+
+    result = load_drift_symbol_trend(str(tmp_path))
+
+    assert (result.n_days_with_list, result.n_days_not_evaluated) == (0, 1)

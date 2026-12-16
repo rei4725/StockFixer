@@ -6,6 +6,8 @@ drift_check_trend.py の表は日ごとに1行で、銘柄ごとに窓の中で�
 
 - 一覧（triggered_symbols）の無い記録・形の違う記録は飛ばし、その日を別に返す
 - 空の一覧（超えた銘柄が0の日）は一覧のある日に数える
+- 判定した銘柄が0の日（n_evaluated が0、または not_evaluated のある日）は一覧のある日に
+  数えず、判定していない日として別に返す（#3435。語は日ごとの表 #3325・週報・月報にそろえる）
 - 同じ日に同じ銘柄が重なっても1日と数え、その日の値は後の行を使う
 - 並びは超えた日の数の多い順、同じなら market・symbol の順
 """
@@ -47,15 +49,28 @@ SYMBOL_TREND_COLUMNS: list[str] = [
 
 @dataclass
 class DriftSymbolTrend:
-    """銘柄ごとの表と、一覧のある日・無い日の数。"""
+    """銘柄ごとの表と、一覧のある日・無い日・判定していない日の数。"""
 
     table: pd.DataFrame
     n_days_with_list: int = 0
     days_without_list: list[str] = field(default_factory=list)
+    days_not_evaluated: list[str] = field(default_factory=list)
 
     @property
     def n_days_without_list(self) -> int:
         return len(self.days_without_list)
+
+    @property
+    def n_days_not_evaluated(self) -> int:
+        return len(self.days_not_evaluated)
+
+
+def _is_not_evaluated(data: dict) -> bool:
+    """判定した銘柄が0の日か。n_evaluated の鍵が無い記録は判定した日と見る。"""
+    if isinstance(data.get("not_evaluated"), dict):
+        return True
+    n_evaluated = data.get("n_evaluated")
+    return isinstance(n_evaluated, int) and not isinstance(n_evaluated, bool) and n_evaluated == 0
 
 
 def _new_row(market: str, symbol: str, date: str) -> dict:
@@ -69,7 +84,11 @@ def build_drift_symbol_trend(records: list[tuple[str, dict]]) -> DriftSymbolTren
     rows: dict[tuple[str, str], dict] = {}
     with_list = 0
     without_list: list[str] = []
+    not_evaluated: list[str] = []
     for date, data in sorted(records, key=lambda r: r[0]):
+        if _is_not_evaluated(data):
+            not_evaluated.append(date)
+            continue
         entries = triggered_entries(data)
         if entries is None:
             without_list.append(date)
@@ -88,7 +107,12 @@ def build_drift_symbol_trend(records: list[tuple[str, dict]]) -> DriftSymbolTren
             row["last_direction_accuracy"] = float_or_none(entry.get("direction_accuracy"))
     ordered = sorted(rows.values(), key=lambda r: (-r["n_days"], r["market"], r["symbol"]))
     table = pd.DataFrame(ordered, columns=SYMBOL_TREND_COLUMNS)
-    return DriftSymbolTrend(table=table, n_days_with_list=with_list, days_without_list=without_list)
+    return DriftSymbolTrend(
+        table=table,
+        n_days_with_list=with_list,
+        days_without_list=without_list,
+        days_not_evaluated=not_evaluated,
+    )
 
 
 def load_drift_symbol_trend(record_dir: str) -> DriftSymbolTrend:
