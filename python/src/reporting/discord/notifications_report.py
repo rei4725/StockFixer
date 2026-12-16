@@ -142,6 +142,7 @@ def send_weekly_report(
     llm_review: Optional[str] = None,
     accuracy_reports: Optional[list[dict]] = None,
     drift_flagged: Optional[set[tuple[str, str]]] = None,
+    drift_not_evaluated: Optional[str] = None,
 ) -> bool:
     """
     週次パフォーマンスレポートを Discord Webhook に送信する。
@@ -163,6 +164,8 @@ def send_weekly_report(
             その下に市場ごとの平均正解率と、four_week.by_market の市場ごとの基準の行を足す（#2436）
         drift_flagged: 要注意の印を付ける (market, symbol) の集まり。日次のドリフト検査と同じ
             select_drifted_symbols の判定を入口が渡す（#3373）。None なら正解率 0.45 以下に付ける
+        drift_not_evaluated: 判定した銘柄が0の週に、印の代わりに銘柄別の節の下へ出す行（#3404）。
+            None なら行を出さない
 
     Returns:
         成功時 True、失敗時 False
@@ -193,6 +196,8 @@ def send_weekly_report(
             f"{symbol_name_suffix(row['market'], row['symbol'])} "
             f"正解率={acc:.1%}, 平均誤差={err:.4f}, N={n}{flag}"
         )
+    if drift_not_evaluated:
+        lines.append(drift_not_evaluated)
 
     # 全体サマリー
     mean_acc = accuracy_df["direction_accuracy"].mean()
