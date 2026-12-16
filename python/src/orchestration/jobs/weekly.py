@@ -12,7 +12,7 @@ from src.orchestration.jobs.common import _is_first_week_of_month
 from src.orchestration.jobs.index_strategies_stage import run_index_strategies_backtest_stage
 from src.orchestration.jobs.scoring_stage import weekly_rule_scoring_stage
 from src.orchestration.jobs.symbol_master_job import run_symbol_master_refresh
-from src.orchestration.jobs.weekly_drift_marks import WeeklyDriftMarks, weekly_drift_marks
+from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
 from src.orchestration.jobs.weekly_optimization import (  # noqa: F401  re-export（#2584）
     run_weekly_optimization,
 )
@@ -39,19 +39,6 @@ def _load_accuracy_reports_for_weekly() -> list[dict] | None:
     except Exception as e:
         logger.error("週報: 採点の JSON を読めず基準の行を省く: %s", e, exc_info=True)
         return None
-
-
-def _weekly_drift_marks(summary: Any, changed_at: datetime | None) -> WeeklyDriftMarks:
-    """要注意の印と判定0銘柄の行を選ぶ（#3373・#3404。本体は weekly_drift_marks）。"""
-    return weekly_drift_marks(summary, changed_at)
-
-
-def _drift_flagged_for_weekly(summary: Any) -> set[tuple[str, str]] | None:
-    """週報の要注意の印を付ける (market, symbol) を、日次のドリフト検査と同じ物差しで選ぶ（#3373）。
-
-    空の表・表でない値・選べないときは None を返し、週報は今の印（正解率 0.45 以下）で送る。
-    """
-    return weekly_drift_marks(summary, None)[0]
 
 
 def _record_weekly_review(
@@ -141,7 +128,7 @@ def run_weekly_report():
             review_port=get_text_review_port(),
         )
         _record_weekly_review(week_start, summary, diff_summary, llm_review)
-        drift_flagged, not_evaluated_line = _weekly_drift_marks(summary, changed_at)
+        drift_flagged, not_evaluated_line = weekly_drift_marks(summary, changed_at)
         # 判定0銘柄の週だけ行を渡し、判定した週の呼び方と文は今のまま（#3404）
         send = (
             send_weekly_report

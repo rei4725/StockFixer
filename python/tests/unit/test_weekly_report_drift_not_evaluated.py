@@ -40,10 +40,10 @@ def _text(accuracy_df, **kwargs) -> str:
 
 
 def _marks(df, changed_at=_BOUNDARY):
-    from src.orchestration.jobs.weekly import _weekly_drift_marks
+    from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
 
     with patch(_LOAD, return_value=DriftThresholds()):
-        return _weekly_drift_marks(df, changed_at)
+        return weekly_drift_marks(df, changed_at)
 
 
 def test_all_below_min_samples_writes_not_evaluated_line():
