@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import math
 import unittest
+from contextlib import redirect_stdout
 from datetime import date
 from unittest.mock import MagicMock, patch
 
@@ -13,6 +15,7 @@ import pytest
 from src.domain.ports import MarketDataPort
 from src.infrastructure.in_memory import InMemoryAnalyticsQuery, InMemoryTradeDiffSink
 from src.reporting.dashboard import (
+    _DriftResult,
     _section_drift,
     _section_model_accuracy,
     _section_monthly_kpi,
@@ -400,19 +403,28 @@ class TestRunDashboard(unittest.TestCase):
         "src.reporting.dashboard._section_paper_real_diff",
         return_value=[["追跡件数", "0"]],
     )
-    @patch("src.reporting.dashboard._section_drift", return_value=([], 0, None))
+    @patch(
+        "src.reporting.dashboard._evaluate_drift",
+        return_value=_DriftResult([], 0, None, None),
+    )
     @patch(
         "src.reporting.dashboard._section_monthly_kpi",
         return_value=[["Net Return", "N/A"]],
     )
-    def test_runs_without_error(self, *_mocks):
-        """全モックで run_dashboard が例外なく完走することを確認する。"""
-        run_dashboard(
-            recent_days=7,
-            drift_n=10,
-            analytics=InMemoryAnalyticsQuery(),
-            paper_broker=MagicMock(),
-        )
+    def test_runs_without_error(self, *mocks):
+        """全モックで run_dashboard が例外なく完走し、ドリフトの節が差し替えた結果を書く。"""
+        drift_mock = mocks[1]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            run_dashboard(
+                recent_days=7,
+                drift_n=10,
+                analytics=InMemoryAnalyticsQuery(),
+                paper_broker=MagicMock(),
+            )
+        drift_mock.assert_called_once()
+        drift_section = out.getvalue().split("--- [2]")[1].split("--- [3]")[0]
+        self.assertIn("閾値超過なし", drift_section)
 
     @patch(
         "src.reporting.dashboard._section_model_accuracy",
@@ -427,22 +439,29 @@ class TestRunDashboard(unittest.TestCase):
         side_effect=Exception("DB error"),
     )
     @patch(
-        "src.reporting.dashboard._section_drift",
+        "src.reporting.dashboard._evaluate_drift",
         side_effect=Exception("DB error"),
     )
     @patch(
         "src.reporting.dashboard._section_monthly_kpi",
         side_effect=Exception("DB error"),
     )
-    def test_continues_on_section_failure(self, *_mocks):
+    def test_continues_on_section_failure(self, *mocks):
         """各セクションが例外を起こしても run_dashboard が最後まで実行されること。"""
-        # 例外が伝播しないことを確認（print で失敗メッセージが出るだけ）
-        run_dashboard(
-            recent_days=7,
-            drift_n=10,
-            analytics=InMemoryAnalyticsQuery(),
-            paper_broker=MagicMock(),
-        )
+        # 例外が伝播せず、ドリフトの節は「取得失敗」と書いて次の節へ進む
+        drift_mock = mocks[1]
+        out = io.StringIO()
+        with redirect_stdout(out):
+            run_dashboard(
+                recent_days=7,
+                drift_n=10,
+                analytics=InMemoryAnalyticsQuery(),
+                paper_broker=MagicMock(),
+            )
+        drift_mock.assert_called_once()
+        drift_section = out.getvalue().split("--- [2]")[1].split("--- [3]")[0]
+        self.assertIn("取得失敗: DB error", drift_section)
+        self.assertIn("--- [3]", out.getvalue())
 
 
 if __name__ == "__main__":

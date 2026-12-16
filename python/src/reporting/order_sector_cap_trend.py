@@ -15,6 +15,7 @@ sector_cap）。ここでは読むだけで、日・業種ごとに1行の表と
 """
 
 from dataclasses import dataclass
+from typing import TypeVar
 
 import pandas as pd
 
@@ -25,6 +26,8 @@ from src.reporting.order_gate_trend import read_order_records
 SECTOR_CAP_KEY = "sector_cap_by_sector"
 DAILY_COLUMNS: tuple[str, ...] = ("date", "sector", "dropped")
 SUMMARY_COLUMNS: tuple[str, ...] = ("sector", "dropped", "days", "recorded_days")
+
+_DayT = TypeVar("_DayT")
 
 
 @dataclass(frozen=True)
@@ -60,8 +63,11 @@ def load_sector_cap_days(orders_dir: str) -> list[SectorCapDay]:
     return to_sector_cap_days(_load_records(orders_dir))
 
 
-def tail_days(days: list[SectorCapDay], n: int | None) -> list[SectorCapDay]:
-    """鍵のある日のうち直近 n 日だけを返す（n が無いか 0 以下なら全部）。"""
+def tail_days(days: list[_DayT], n: int | None) -> list[_DayT]:
+    """鍵のある日のうち直近 n 日だけを返す（n が無いか 0 以下なら全部）。
+
+    日の一覧の要素の型は問わない（rule_zero_qty_trend も同じ物を使う。#3442）。
+    """
     if not n or n <= 0:
         return list(days)
     return list(days[-n:])
