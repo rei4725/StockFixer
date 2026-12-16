@@ -5,12 +5,14 @@ import pytest
 
 from src.reporting import (
     accuracy_skip_trend,
+    horizon_exit_trend,
     pre_close_alerts_trend,
     prediction_run_stats_trend,
     settle_trend,
 )
 
-_MODULES = [pre_close_alerts_trend, prediction_run_stats_trend, settle_trend]
+# horizon_exit_trend は #3442 で包みから re-export に寄せた
+_MODULES = [pre_close_alerts_trend, prediction_run_stats_trend, settle_trend, horizon_exit_trend]
 
 
 def _old_tail_days(df: pd.DataFrame, days: int) -> pd.DataFrame:
