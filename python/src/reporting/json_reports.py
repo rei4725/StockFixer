@@ -15,6 +15,7 @@ JSON の値を文字列・真偽として読む text_or_none・bool_or_none も�
 欠けを pd.NA にして読む number_or_na・bool_or_na・text_or_na もここに置く（#2860）。
 置き場を listdir で読み名前の正規表現に合う JSON を読む read_listed_json_files もここに置く（#2943）。
 名前の形に合う JSON を読み name_key を上書きする read_named_rule_reports もここに置く（#2880）。
+記録の並びの直近 N 日だけを元の順のまま残す tail_days_records もここに置く（#3443）。
 """
 
 import glob
@@ -234,3 +235,19 @@ def read_named_rule_reports(
         report[name_key] = os.path.splitext(name)[0]
         reports.append(report)
     return reports
+
+
+def tail_days_records(
+    records: list[tuple[str, dict]],
+    date_of: Callable[[tuple[str, dict]], str],
+    tail: int,
+) -> list[tuple[str, dict]]:
+    """直近 tail 日の記録だけを元の順のまま残す（同じ日の回はすべて残す。#3443）。
+
+    日は date_of で記録から取る。tail が 0 以下なら空を返す。
+    horizon_exit_symbol_days と settle_order_days に写していた _tail_days を1か所にする。
+    """
+    if tail <= 0:
+        return []
+    kept_dates = set(sorted({date_of(r) for r in records})[-tail:])
+    return [r for r in records if date_of(r) in kept_dates]
