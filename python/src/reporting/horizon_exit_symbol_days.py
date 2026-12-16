@@ -17,6 +17,7 @@ from typing import Any
 import pandas as pd
 
 from src.reporting.horizon_exit_trend import read_horizon_exit_files
+from src.reporting.json_reports import tail_days_records
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
 
 # 種類の名前（記録の鍵と同じ）。表の並びもこの順にする
@@ -70,19 +71,12 @@ def build_horizon_exit_symbol_days(records: list[tuple[str, dict]]) -> pd.DataFr
     return df.astype({"days": "int64", "runs": "int64", "recorded_days": "int64"})
 
 
-def _tail_days(records: list[tuple[str, dict]], tail: int) -> list[tuple[str, dict]]:
-    """直近 tail 日の記録だけを残す（同じ日の2回はどちらも残す）。"""
-    if tail <= 0:
-        return []
-    kept_dates = set(sorted({stem[:10] for stem, _ in records})[-tail:])
-    return [r for r in records if r[0][:10] in kept_dates]
-
-
 def load_horizon_exit_symbol_days(record_dir: str, tail: int | None = None) -> pd.DataFrame:
     """record_dir の記録を読み、銘柄ごとの表を返す（tail を渡せば直近 N 日の記録だけ）。"""
     records = read_horizon_exit_files(record_dir)
     if tail is not None:
-        records = _tail_days(records, tail)
+        # 同じ日の2回はどちらも残す。日は名前の先頭10文字
+        records = tail_days_records(records, lambda r: r[0][:10], tail)
     return build_horizon_exit_symbol_days(records)
 
 
