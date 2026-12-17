@@ -22,6 +22,7 @@ import pandas as pd
 
 from src.reporting.walk_forward_trend import (
     ALL_MARKETS,
+    error_mask,
     format_walk_forward_trend_csv,
     format_walk_forward_trend_markdown,
     load_walk_forward_summaries,
@@ -51,13 +52,6 @@ POSITIVE_COLUMNS: tuple[str, ...] = (
 )
 
 
-def _error_flags(df: pd.DataFrame) -> pd.Series:
-    if "error" not in df.columns:
-        return pd.Series(False, index=df.index)
-    errors = df["error"]
-    return errors.notna() & (errors.astype(str).str.strip() != "")
-
-
 def _numeric(df: pd.DataFrame, column: str) -> pd.Series:
     if column not in df.columns:
         return pd.Series(float("nan"), index=df.index, dtype=float)
@@ -78,7 +72,7 @@ def _long_table(runs: list[tuple[str, pd.DataFrame]]) -> pd.DataFrame:
                     "symbol": df["symbol"].astype(str),
                     "total_return": _numeric(df, "total_return"),
                     "sharpe_ratio": _numeric(df, "sharpe_ratio"),
-                    "is_error": _error_flags(df),
+                    "is_error": error_mask(df),
                 }
             )
         )
@@ -142,7 +136,7 @@ def build_symbol_streaks(
 
 def _positive_row(run: str, market: str, df: pd.DataFrame) -> dict[str, Any]:
     total_return = _numeric(df, "total_return")
-    valid = total_return[~_error_flags(df) & total_return.notna()]
+    valid = total_return[~error_mask(df) & total_return.notna()]
     n_valid = int(len(valid))
     n_positive = int((valid > 0).sum())
     return {
