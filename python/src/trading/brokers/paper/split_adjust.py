@@ -209,7 +209,8 @@ def pending_split_after(
     since_date = _to_jst_date(since)
     steps = [
         (day, ratio)
-        for day, ratio in pending_split_steps(bars, pd.Timestamp(bars.index.max()))
+        # 紙の保有は東証の銘柄（.T）なので、窓は東証の営業日で数える（#3523）
+        for day, ratio in pending_split_steps(bars, pd.Timestamp(bars.index.max()), market="jp")
         if date.fromisoformat(day) > since_date
     ]
     if not steps:
