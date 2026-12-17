@@ -161,7 +161,8 @@ def _load_symbol_data(
                 continue
             df = port.add_technical_indicators(df)
             df = df.dropna(subset=["Close"])
-            steps = pending_split_steps(df, df.index[-1]) if not df.empty else []
+            # 窓は市場の営業日で数える（#3523）
+            steps = pending_split_steps(df, df.index[-1], market=market) if not df.empty else []
             if steps:
                 # 記録待ちの分割の偽の上げ下げで成績を数えない（#3345）
                 logger.warning(
