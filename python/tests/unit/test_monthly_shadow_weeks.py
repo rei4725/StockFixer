@@ -138,7 +138,35 @@ def test_missing_flags_are_na_and_not_counted(tmp_path):
     assert _table_rows(lines) == [
         "| 2026-W46 | 50.00% | N/A | N/A | N/A | N/A | N/A | N/A | N/A |",
     ]
-    assert "月の週数: 1、challenger が勝った週: 0、昇格した週: 0" in lines
+    # challenger_wins の欠けた週は比べていない週に数える（#3500）
+    assert "月の週数: 1（比べていない週: 1）、challenger が勝った週: 0、昇格した週: 0" in lines
+
+
+def test_unmeasured_weeks_are_counted_apart_from_month_weeks(tmp_path):
+    """window_days 0・shadow_failed 真・challenger_wins 欠けの週を、月の週数と別に数える（#3500）。"""
+    shadow_dir = tmp_path / "shadow"
+    _write_week(shadow_dir, "2026-W45", challenger_wins=False, window_days=5, promoted=False)
+    _write_week(
+        shadow_dir,
+        "2026-W46",
+        challenger_wins=False,
+        window_days=0,
+        gate_skipped_reason="no_shadow_data",
+        promoted=False,
+    )
+    _write_week(shadow_dir, "2026-W47", challenger_wins=False, shadow_failed=True, promoted=False)
+    _write_week(shadow_dir, "2026-W48", production_hit_rate=0.5)
+    _write_week(shadow_dir, "2026-W49", challenger_wins=True, window_days=5, promoted=True)
+
+    lines = shadow_weeks_lines(str(shadow_dir), "2026-11")
+
+    assert lines[-3:] == [
+        "",
+        "月の週数: 5（比べていない週: 3）、challenger が勝った週: 1、昇格した週: 1",
+        "",
+    ]
+    # 表の行は変えない
+    assert _week_names(lines) == ["2026-W45", "2026-W46", "2026-W47", "2026-W48", "2026-W49"]
 
 
 def test_no_shadow_dir_shows_no_data(tmp_path):
@@ -182,7 +210,7 @@ def test_unreadable_week_names_are_skipped(tmp_path):
     lines = shadow_weeks_lines(str(shadow_dir), "2026-11")
 
     assert _week_names(lines) == ["2026-W45"]
-    assert "月の週数: 1、challenger が勝った週: 0、昇格した週: 0" in lines
+    assert "月の週数: 1（比べていない週: 1）、challenger が勝った週: 0、昇格した週: 0" in lines
 
 
 def test_weeks_across_year_end_go_to_monday_month(tmp_path):
