@@ -167,6 +167,31 @@ def test_zero_window_week_carries_not_win_streak():
     assert _streak_values(df, CONSTANT_STREAK) == [1, None, 2]
 
 
+def test_short_window_win_carries_not_win_streak():
+    # 窓が短く判定を据え置いた週の勝ちで 0 に戻さない（#3540）
+    short = dict(
+        _full(
+            "2026-W45",
+            0.4,
+            0.6,
+            True,
+            False,
+            skipped="window_too_short: window_days_jp=2 < min_window_days=3 window_days=2",
+        ),
+        window_days=2,
+    )
+    records = [
+        _full("2026-W44", 0.4, 0.3, False, False),
+        short,
+        _full("2026-W46", 0.4, 0.3, False, False),
+    ]
+    df = build_shadow_trend(records)
+    assert _streak_values(df, NOT_WIN_STREAK) == [1, None, 2]
+    assert _streak_values(df, CONSTANT_STREAK) == [0, None, 0]
+    # 記録の欄の値は変えない
+    assert df["challenger_wins"].tolist() == [False, True, False]
+
+
 def test_markdown_leaves_carried_streak_blank():
     records = [_full("2026-W44", 0.4, 0.3, False, False), {"week": "2026-W45"}]
     lines = format_shadow_markdown(build_shadow_trend(records)).splitlines()
