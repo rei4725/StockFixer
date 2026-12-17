@@ -26,14 +26,14 @@ BC の独立の契約により trading の型は import せず、同じ名前の
 
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Optional, Protocol
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from src.reporting.markdown_table import format_markdown_table
+from src.utils.japan_time import JAPAN_TIMEZONE
 from src.utils.logger import get_logger
 
-JST = ZoneInfo("Asia/Tokyo")
+JST = JAPAN_TIMEZONE
 REASON_SEPARATOR = "; "
 _COLUMNS = [
     "date",
