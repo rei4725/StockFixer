@@ -60,7 +60,8 @@ def load_walk_forward_summaries(report_dir: str) -> list[tuple[str, pd.DataFrame
     return runs
 
 
-def _error_mask(df: pd.DataFrame) -> pd.Series:
+def error_mask(df: pd.DataFrame) -> pd.Series:
+    """error の列が空でない行を True にする印を返す。列が無ければ全部 False。"""
     if "error" not in df.columns:
         return pd.Series(False, index=df.index)
     errors = df["error"]
@@ -72,7 +73,7 @@ def _stats_row(run: str, market: str, df: pd.DataFrame) -> dict[str, Any]:
         "run": run,
         "market": market,
         "n_symbols": int(len(df)),
-        "n_errors": int(_error_mask(df).sum()),
+        "n_errors": int(error_mask(df).sum()),
     }
     for metric in METRICS:
         if metric in df.columns:
