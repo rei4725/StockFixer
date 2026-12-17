@@ -442,7 +442,7 @@ def run_accuracy_check(
         # 前の回に保存した偽の外れを集計から外す（集計は direction_match が NULL の行を数えない）。
         # 記録が届き raw の足が調整し直されると、段差が消えて上の分割の直しで採点し直される（#2035）
         if len(base_dates) > 0 and pending_split_steps(
-            ohlcv.loc[base_dates[-1] : actual_day], ohlcv.index[-1]
+            ohlcv.loc[base_dates[-1] : actual_day], ohlcv.index[-1], market=str(market)
         ):
             skipped["記録待ちの分割の段差"] += 1
             new_rows.append(

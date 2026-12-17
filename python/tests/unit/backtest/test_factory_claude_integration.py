@@ -65,6 +65,32 @@ def test_claude_hypotheses_included_when_enabled(
     assert mock_generate.call_args.kwargs["review_port"] is review_port
 
 
+@patch("src.backtest.factory.prepare_sandbox_data")
+@patch("src.backtest.factory.generate_claude_hypotheses")
+@patch("src.backtest.factory._load_symbol_data")
+def test_sandbox_receives_warmup_frame_and_eval_start(
+    mock_load_data, mock_generate, mock_prepare, monkeypatch
+):
+    """サンドボックスにも助走込みの表と評価の始まりを渡す（#3505）。"""
+    monkeypatch.setattr("src.backtest.factory.FACTORY_CLAUDE_RULEGEN_ENABLED", True)
+    loaded = _sample_data()
+    mock_load_data.return_value = {"TEST": loaded}
+    mock_prepare.return_value = ("/tmp/dummy_data", "/tmp/dummy_windows.json")
+    mock_generate.return_value = []
+
+    run_factory_batch(
+        market="us", symbols=["TEST"], budget=1, n_windows=4, review_port=InMemoryTextReviewPort()
+    )
+
+    mock_prepare.assert_called_once()
+    passed_data = mock_prepare.call_args.args[0]
+    eval_start = mock_prepare.call_args.kwargs["eval_start"]
+    load_start = mock_load_data.call_args.args[2]
+    assert eval_start == pd.Timestamp(load_start)
+    # 切らずに渡す（助走の行も含む）
+    assert passed_data["TEST"].index.equals(loaded.index)
+
+
 @patch("src.backtest.factory.generate_claude_hypotheses")
 @patch("src.backtest.factory._load_symbol_data")
 def test_claude_hypotheses_skipped_when_disabled(mock_load_data, mock_generate, monkeypatch):
