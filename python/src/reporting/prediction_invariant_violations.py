@@ -25,18 +25,9 @@ from src.reporting.drift_check_trend import (
     format_drift_check_markdown,
     read_drift_check_files,
 )
+from src.reporting.json_reports import float_or_none, text_or_none
 
 COLUMNS: list[str] = ["date", "id", "observed", "threshold", "excess", "description"]
-
-
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
-
-
-def _text(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
 
 
 def _violations(data: dict) -> list[dict]:
@@ -50,16 +41,16 @@ def _violations(data: dict) -> list[dict]:
 
 
 def _row(date: str, violation: dict) -> dict[str, Any]:
-    observed = _number(violation.get("observed"))
-    threshold = _number(violation.get("threshold"))
+    observed = float_or_none(violation.get("observed"))
+    threshold = float_or_none(violation.get("threshold"))
     excess = observed - threshold if observed is not None and threshold is not None else None
     return {
         "date": date,
-        "id": _text(violation.get("id")),
+        "id": text_or_none(violation.get("id")),
         "observed": observed,
         "threshold": threshold,
         "excess": excess,
-        "description": _text(violation.get("description")),
+        "description": text_or_none(violation.get("description")),
     }
 
 
