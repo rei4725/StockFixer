@@ -260,8 +260,8 @@ class TestLoadSymbolData(unittest.TestCase):
         self.assertEqual(recorded["end"], "2024-12-01")
 
     @patch("src.backtest.factory.get_backtest_data_port")
-    def test_warmup_rows_are_trimmed_from_result(self, mock_get_port):
-        """助走区間ぶんダウンロードしても、返却データはstart以降のみ。"""
+    def test_warmup_rows_are_kept_in_result(self, mock_get_port):
+        """助走区間の行は返却データに残す（評価期間への切り出しは evaluate_hypothesis、#3493）。"""
         port = MagicMock()
         port.download.side_effect = lambda ticker, start=None, end=None: self._ohlcv(start=start)
         port.add_technical_indicators.side_effect = lambda df: df
@@ -270,7 +270,10 @@ class TestLoadSymbolData(unittest.TestCase):
         data = _load_symbol_data("jp", ["AAA"], start="2024-06-01", end="2024-12-01")
 
         self.assertIn("AAA", data)
-        self.assertGreaterEqual(data["AAA"].index.min(), pd.Timestamp("2024-06-01"))
+        self.assertLess(data["AAA"].index.min(), pd.Timestamp("2024-06-01"))
+        self.assertGreaterEqual(
+            int((data["AAA"].index >= pd.Timestamp("2024-06-01")).sum()), _MIN_SYMBOL_ROWS
+        )
 
     @patch("src.backtest.factory.get_backtest_data_port")
     def test_thin_eval_window_is_skipped_even_with_enough_raw_rows(self, mock_get_port):
