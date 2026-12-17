@@ -12,6 +12,7 @@ import pytest
 from src.orchestration.jobs.invariant_record import write_prediction_invariants_record
 from src.reporting.prediction_invariant_violations import (
     COLUMNS,
+    build_prediction_invariant_violations,
     format_prediction_invariant_violations_csv,
     format_prediction_invariant_violations_markdown,
     load_prediction_invariant_violations,
@@ -111,6 +112,45 @@ def test_no_details_bad_json_and_non_numeric_observed(tmp_path):
     lines = format_prediction_invariant_violations_csv(df).splitlines()
     assert lines[-2] == "2026-12-17,B-1,null,0.5,null,null"
     assert lines[-1] == "2026-12-17,B-2,null,null,null,null"
+
+
+def test_value_kinds_read_as_before_json_reports():
+    # #3526: _number と _text を json_reports の部品へ寄せても、値の読み方が変わらないこと
+    violations = [
+        {"id": "I-1", "observed": 3, "threshold": 1, "description": "int"},
+        {"id": "F-1", "observed": 1.5, "threshold": 0.25, "description": ""},
+        {"id": "N-1", "observed": float("nan"), "threshold": 0.5, "description": 7},
+        {"id": "B-1", "observed": True, "threshold": False, "description": None},
+        {"id": "S-1", "observed": "1.0", "threshold": "0.5", "description": ["x"]},
+        {"id": 5, "description": {"k": "v"}},
+        {"id": None, "observed": 2, "threshold": float("nan")},
+    ]
+    df = build_prediction_invariant_violations(
+        [("2026-12-18", {"details": {"violations": violations}})]
+    )
+
+    assert list(df.columns) == COLUMNS
+    assert [str(t) for t in df[["observed", "threshold", "excess"]].dtypes] == ["float64"] * 3
+    i1, f1, n1, b1, s1, x1, x2 = (df.iloc[k] for k in range(7))
+    # int は float にし、差も float
+    assert (i1["observed"], i1["threshold"], i1["excess"]) == (3.0, 1.0, 2.0)
+    assert isinstance(i1["observed"], float) and i1["description"] == "int"
+    assert (f1["observed"], f1["threshold"], f1["excess"]) == (1.5, 0.25, 1.25)
+    # 空の文字列は欠けにしない
+    assert f1["description"] == ""
+    # NaN は数として残し、差も NaN。文字でない description は欠け
+    assert pd.isna(n1["observed"]) and n1["threshold"] == 0.5 and pd.isna(n1["excess"])
+    assert pd.isna(n1["description"])
+    # 真偽値・文字の数は欠け
+    for row in (b1, s1):
+        assert pd.isna(row["observed"]) and pd.isna(row["threshold"]) and pd.isna(row["excess"])
+        assert pd.isna(row["description"])
+    # 文字でない id と description、無い observed・threshold は欠け
+    assert pd.isna(x1["id"]) and pd.isna(x1["description"]) and pd.isna(x1["observed"])
+    assert pd.isna(x2["id"]) and x2["observed"] == 2.0 and pd.isna(x2["threshold"])
+    lines = format_prediction_invariant_violations_csv(df).splitlines()
+    assert lines[1] == "2026-12-18,I-1,3.0,1.0,2.0,int"
+    assert lines[6] == "2026-12-18,null,null,null,null,null"
 
 
 def test_only_no_violation_days_give_no_data(tmp_path):
