@@ -15,6 +15,7 @@ from tests.unit.backtest.factory_gate_synthetic import champion_evaluation, dail
 from src.backtest import factory_report
 from src.backtest.factory import (
     _MIN_SYMBOL_ROWS,
+    _MTF_WARMUP_CALENDAR_DAYS,
     _WARMUP_CALENDAR_DAYS,
     _load_symbol_data,
     _window_bounds,
@@ -248,29 +249,37 @@ class TestLoadSymbolData(unittest.TestCase):
             return self._ohlcv(start="2024-01-01")
 
         port.download.side_effect = _download
-        port.add_technical_indicators.side_effect = lambda df: df
+        port.add_technical_indicators.side_effect = lambda df, warmup=None: df
         mock_get_port.return_value = port
 
         _load_symbol_data("jp", ["AAA"], start="2024-06-01", end="2024-12-01")
 
-        expected_warmup_start = (
-            pd.Timestamp("2024-06-01") - pd.Timedelta(days=_WARMUP_CALENDAR_DAYS)
+        # 週足・月足の暖めのため、取得の始まりは本番と同じ深さまで前へずらす（#3531）
+        expected_fetch_start = (
+            pd.Timestamp("2024-06-01") - pd.Timedelta(days=_MTF_WARMUP_CALENDAR_DAYS)
         ).strftime("%Y-%m-%d")
-        self.assertEqual(recorded["start"], expected_warmup_start)
+        self.assertEqual(recorded["start"], expected_fetch_start)
         self.assertEqual(recorded["end"], "2024-12-01")
 
     @patch("src.backtest.factory.get_backtest_data_port")
     def test_warmup_rows_are_kept_in_result(self, mock_get_port):
         """助走区間の行は返却データに残す（評価期間への切り出しは evaluate_hypothesis、#3493）。"""
         port = MagicMock()
-        port.download.side_effect = lambda ticker, start=None, end=None: self._ohlcv(start=start)
-        port.add_technical_indicators.side_effect = lambda df: df
+        port.download.side_effect = lambda ticker, start=None, end=None: self._ohlcv(
+            start=start, periods=len(pd.bdate_range(start, end))
+        )
+        port.add_technical_indicators.side_effect = lambda df, warmup=None: df
         mock_get_port.return_value = port
 
         data = _load_symbol_data("jp", ["AAA"], start="2024-06-01", end="2024-12-01")
 
         self.assertIn("AAA", data)
         self.assertLess(data["AAA"].index.min(), pd.Timestamp("2024-06-01"))
+        # 表の行は助走の始まりから。それより前の足は週足・月足の暖めにだけ使う（#3531）
+        self.assertGreaterEqual(
+            data["AAA"].index.min(),
+            pd.Timestamp("2024-06-01") - pd.Timedelta(days=_WARMUP_CALENDAR_DAYS),
+        )
         self.assertGreaterEqual(
             int((data["AAA"].index >= pd.Timestamp("2024-06-01")).sum()), _MIN_SYMBOL_ROWS
         )
@@ -282,10 +291,11 @@ class TestLoadSymbolData(unittest.TestCase):
         # 助走開始日から _MIN_SYMBOL_ROWS を超える営業日数を返すが、大半が助走区間に
         # 落ちるため、start以降（評価期間側）は _MIN_SYMBOL_ROWS を割り込む設定。
         raw_periods = _MIN_SYMBOL_ROWS + 30
+        warmup_start = pd.Timestamp("2024-06-01") - pd.Timedelta(days=_WARMUP_CALENDAR_DAYS)
         port.download.side_effect = lambda ticker, start=None, end=None: self._ohlcv(
-            start=start, periods=raw_periods
+            start=warmup_start, periods=raw_periods
         )
-        port.add_technical_indicators.side_effect = lambda df: df
+        port.add_technical_indicators.side_effect = lambda df, warmup=None: df
         mock_get_port.return_value = port
 
         data = _load_symbol_data("jp", ["AAA"], start="2024-06-01", end="2024-12-01")
@@ -589,7 +599,7 @@ class TestRunFactoryBatch(unittest.TestCase):
 
         port = MagicMock()
         port.download.side_effect = _download
-        port.add_technical_indicators.side_effect = lambda df: df
+        port.add_technical_indicators.side_effect = lambda df, warmup=None: df
         mock_port.return_value = port
 
         data = _load_symbol_data("jp", ["GOOD", "BAD", "NONE"], "2025-06-01", "2026-08-28")

@@ -29,10 +29,16 @@ class BacktestMarketDataAdapter:
 
         return get_raw_ohlcv_from_db(market, symbol, start, end)
 
-    def add_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame:
+    def add_technical_indicators(
+        self, df: pd.DataFrame, warmup: Optional[pd.DataFrame] = None
+    ) -> pd.DataFrame:
         from src.market_data.technical import add_technical_indicators
 
-        return add_technical_indicators(df)
+        # warmup は週足・月足の列を暖めるためだけの前の足（日足の値は変えない、#3531）。
+        # 渡さない道（バックテスト・スクリーナー等）の呼び方は今までどおりにする
+        if warmup is None:
+            return add_technical_indicators(df)
+        return add_technical_indicators(df, warmup=warmup)
 
     def create_basic_lag_features(
         self, df: pd.DataFrame, n_lags: int = 10

@@ -422,7 +422,8 @@ def _pending_split_held(
     out: list[str] = []
     for symbol in _held_in_week(orders, candidates, base_day, week_end):
         rows = orders[orders["symbol"].astype(str) == symbol]
-        prices = loaded.get((str(rows["market"].iloc[0]), symbol))
+        market = str(rows["market"].iloc[0])
+        prices = loaded.get((market, symbol))
         if prices is None or prices.empty:
             continue
         prices = prices.sort_index()
@@ -435,7 +436,7 @@ def _pending_split_held(
         steps = [
             (day, ratio)
             for day, ratio in find_price_steps(window.to_frame("Close"))
-            if is_pending_split(np.datetime64(day, "D"), ratio, latest)
+            if is_pending_split(np.datetime64(day, "D"), ratio, latest, market)  # #3523
         ]
         if steps:
             logger.warning(

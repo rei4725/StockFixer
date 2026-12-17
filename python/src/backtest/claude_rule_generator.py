@@ -24,12 +24,22 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# 表に入る週足・月足の列の名前（market_data.technical の _add_multi_timeframe_features が
+# 出す列と同じ。#3531 で実の列の名前に合わせた）
+_MTF_FEATURE_COLUMNS = tuple(
+    f"{prefix}_{name}"
+    for prefix in ("weekly", "monthly")
+    for name in ("close_vs_ema_fast", "close_vs_ema_slow", "ema_gap", "rsi", "macd_diff")
+)
+
 _SYSTEM_PROMPT = (
     "あなたはクオンツトレーディングシステムのルール開発者です。"
     "OHLCV + テクニカル指標（macd, macd_signal, macd_diff, ema_fast, ema_slow, atr, rsi, "
     "bb_upper, bb_middle, bb_lower, bb_width, stoch_k, stoch_d, obv, volume_ratio, "
     "volume_price_trend, volume_ma_deviation, day_of_week, month, is_month_end, "
-    "および w_/m_ 接頭辞の週足/月足マルチタイムフレーム特徴量）を受け取り、"
+    "および週足/月足マルチタイムフレーム特徴量 "
+    + ", ".join(_MTF_FEATURE_COLUMNS)
+    + "）を受け取り、"
     "1=buy, -1=sell, 0=hold を返す generate_signal(self, df) を実装した新しい "
     "売買ルールクラスを1つ提案してください。"
     "既存の手書きルール（出来高ブレイクアウト・EMAモメンタム・RSI逆張り・"
