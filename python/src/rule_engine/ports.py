@@ -9,17 +9,8 @@ from typing import Optional, Protocol, runtime_checkable
 
 import pandas as pd
 
-
-@runtime_checkable
-class TradingRule(Protocol):
-    """ルールベースシグナル生成プロトコル"""
-
-    name: str
-    description: str
-
-    def generate_signal(self, df: pd.DataFrame) -> pd.Series:
-        """OHLCV + テクニカル指標 DataFrame からシグナル（1=buy/-1=sell/0=hold）を生成する"""
-        ...
+# ルールの型の正本は domain にある（#3506）。同じ名前で import し直す。
+from src.domain.generated_rules import TradingRule as TradingRule  # noqa: F401
 
 
 @runtime_checkable
