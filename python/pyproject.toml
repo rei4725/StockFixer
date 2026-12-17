@@ -9,6 +9,9 @@ profile = "black"
 line_length = 100
 src_paths = ["src"]
 known_first_party = ["config", "src"]
+# .pytest_tmp_runs は pytest の一時ディレクトリで、テストが書いた見本のコードが残る。
+# black の force-exclude と同じく走査から外す
+extend_skip = [".pytest_tmp_runs"]
 
 [tool.mypy]
 # グローバル設定（既存の pre-commit args と同一）

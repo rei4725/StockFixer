@@ -41,10 +41,22 @@ def _series_payload(returns: pd.Series | None) -> dict | None:
     }
 
 
-def _load_windows(windows_file: str) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+def _load_windows(
+    windows_file: str,
+) -> tuple[list[tuple[pd.Timestamp, pd.Timestamp]], pd.Timestamp | None]:
+    """窓と評価の始まりを読む。
+
+    新しい形は {"windows": [...], "eval_start": ...}（データは助走込み、#3505）。
+    古い形（窓の list だけ）は評価の始まりなしとして従来どおり読む。
+    """
     with open(windows_file, "r", encoding="utf-8") as f:
         raw = json.load(f)
-    return [(pd.Timestamp(w[0]), pd.Timestamp(w[1])) for w in raw]
+    eval_start = None
+    if isinstance(raw, dict):
+        if raw.get("eval_start"):
+            eval_start = pd.Timestamp(raw["eval_start"])
+        raw = raw["windows"]
+    return [(pd.Timestamp(w[0]), pd.Timestamp(w[1])) for w in raw], eval_start
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -110,7 +122,7 @@ def main() -> int:
             lookback_years=args.lookback_years,
         )
         data_by_symbol = _load_data_by_symbol(args.data_dir)
-        windows = _load_windows(args.windows_file)
+        windows, eval_start = _load_windows(args.windows_file)
 
         # evaluate_hypothesis() は銘柄ごとの例外を握りつぶし「取引数0」として扱うため、
         # generate_signal() のクラッシュがそのままではゲート不合格（修復不能）に埋もれて
@@ -121,7 +133,8 @@ def main() -> int:
             smoke_rule = build_rule(hypothesis.rule_spec)
             smoke_rule.generate_signal(data_by_symbol[smoke_symbol])
 
-        evaluation = evaluate_hypothesis(hypothesis, data_by_symbol, windows)
+        # eval_start があれば、助走込みの表でシグナルを作ってから評価の始まり以後で数える
+        evaluation = evaluate_hypothesis(hypothesis, data_by_symbol, windows, eval_start=eval_start)
 
         print(
             json.dumps(
