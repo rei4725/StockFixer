@@ -90,7 +90,8 @@ def _rescore_market(
         actual_price = float(bars["Close"].iloc[actual_pos])
         if _is_close(actual_price, row["actual_price"], _SAME_CLOSE_TOLERANCE):
             continue
-        if pending_split_steps(bars.iloc[pos - 1 : actual_pos + 1], bars.index[-1]):
+        window = bars.iloc[pos - 1 : actual_pos + 1]
+        if pending_split_steps(window, bars.index[-1], market=market):  # 市場の営業日（#3523）
             counts["記録待ちの分割の段差"] += 1
             continue
 
