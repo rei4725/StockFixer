@@ -140,8 +140,8 @@ def run_rule_backtest(
         raise RuleBacktestDataError(f"終値が全部欠けている: {ticker}")
 
     # yfinance が分割の記録と過去の足の調整を遅れて入れる間は、直近の足だけが分割の後の値段になる。
-    # 偽の暴落・急騰で成績を数えず、評価できない銘柄にする（#3345）
-    steps = pending_split_steps(df, df.index[-1]) if not df.empty else []
+    # 偽の暴落・急騰で成績を数えず、評価できない銘柄にする（#3345）。窓は市場の営業日で数える（#3523）
+    steps = pending_split_steps(df, df.index[-1], market=market) if not df.empty else []
     if steps:
         detail = ", ".join(f"{day} 比 {ratio:.3f}" for day, ratio in steps)
         logger.warning(f"記録待ちの分割の段差があるため評価しない: {ticker}（段差 {detail}）")
