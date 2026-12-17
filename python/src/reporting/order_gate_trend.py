@@ -32,6 +32,8 @@
   空のリストは空の文字、鍵の無い記録・null は欠け
 - DD の率と縮めの倍率（dd_ratio・dd_scale）は、どれかの記録に片方でも鍵があるときだけ、
   2つそろえて銘柄の列のさらに右に置く（#3375）。鍵の無い記録（今の 16:30 も）・null・数でない値は欠け
+- VIX と縮めの倍率（vix・vix_scale）は、どれかの記録に片方でも鍵があるときだけ、
+  2つそろえて DD の列のさらに右に置く（#3501）。鍵の無い記録・null・数でない値・bool は欠け
 - 読めないファイル・形の違う JSON は警告を出して飛ばす
 """
 
@@ -120,6 +122,8 @@ REJECT_COUNT_COLUMNS: tuple[str, ...] = (
 CORRELATION_SYMBOLS_COLUMN = "correlation_symbols"
 # DD の率と縮めの倍率の列（#3375）。どれかの記録に鍵があるときだけ、2つそろえて表の右端に置く
 DD_COLUMNS: tuple[str, ...] = ("dd_ratio", "dd_scale")
+# VIX と縮めの倍率の列（#3501）。どれかの記録に鍵があるときだけ、2つそろえて表の右端に置く
+VIX_COLUMNS: tuple[str, ...] = ("vix", "vix_scale")
 SKIP_PREFIX = "skip_"
 _KEY_COLUMNS = ["date", "route"]
 _BASE_COLUMNS = (
@@ -280,6 +284,10 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
     for row, record in zip(rows, records):
         for key in dd:
             row[key] = _number(record.get(key))
+    vix = list(VIX_COLUMNS) if any(key in r for r in records for key in VIX_COLUMNS) else []
+    for row, record in zip(rows, records):
+        for key in vix:
+            row[key] = _number(record.get(key))
     columns = (
         _BASE_COLUMNS
         + [SKIP_PREFIX + k for k in reason_keys]
@@ -291,11 +299,12 @@ def build_order_gate_trend(records: list[dict]) -> pd.DataFrame:
         + rejects
         + symbols
         + dd
+        + vix
     )
     df = pd.DataFrame(rows, columns=columns)
     for column in symbols:
         df[column] = df[column].astype("string")
-    for column in dd:
+    for column in dd + vix:
         df[column] = df[column].astype("Float64")
     for column in consecutive + n_symbols + failures + rejects:
         df[column] = df[column].astype("Int64")
