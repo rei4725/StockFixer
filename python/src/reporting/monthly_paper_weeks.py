@@ -5,25 +5,59 @@ YYYY-Www.json）は月報に出なかった。end が対象の月に入る週を
 読むのは reporting/paper_weekly_trend.py の load_paper_weekly_reports で、値は変えない。
 monthly_report_trend.py は知らない節を読み飛ばすので、月報の読み返しの値は変わらない。
 投資比率の次に、日ごとの投資比率の週の最大 max_exposure を置く（#3198）。鍵の無い古い週は N/A。
+表の後ろに、市場ごとにその月の最後の週（end の一番遅い週）の始まりからの最大の落ち込み・
+年率・Calmar とベンチマークの同じ3つ（#2209 の6つ）の2つ目の表を置く（#3502）。1列目は市場で、
+落ち込みと年率は百分率、Calmar は小数2桁、欠けは N/A。どの市場にも値の無い月は表を出さない。
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from src.reporting.monthly_format import _pct, _value
-from src.reporting.paper_weekly_trend import build_paper_weekly_trend, load_paper_weekly_reports
+import pandas as pd
+
+from src.reporting.monthly_format import _f2, _pct, _value
+from src.reporting.paper_weekly_trend import (
+    DRAWDOWN_METRICS,
+    build_paper_weekly_trend,
+    load_paper_weekly_reports,
+)
 
 PAPER_WEEKS_SECTION = "## 紙の売買の週の成績"
 _NO_DATA = "紙の週の成績データなし"
 _HEADER = (
     "| 週 | 市場 | 開始 | 終了 | 騰落率 | ベンチマーク | 超過 | 投資比率 | 最大投資比率 | 約定数 |"
 )
+_DD_TITLE = "始まりからの最大の落ち込み・年率・Calmar（市場ごとの月の最後の週）"
+_DD_HEADER = (
+    "| 市場 | 週 | 最大の落ち込み | 年率 | Calmar "
+    "| ベンチマークの最大の落ち込み | ベンチマークの年率 | ベンチマークの Calmar |"
+)
 
 
 def _fills(value: Any) -> str:
     number = _value(value)
     return "N/A" if number is None else str(int(number))
+
+
+def _drawdown_lines(df: pd.DataFrame) -> list[str]:
+    """市場ごとに end の一番遅い週の6つの値の表（どの市場にも値が無ければ空）。"""
+    latest = (
+        df.sort_values(["end", "week"], kind="stable")
+        .groupby("market", sort=True)
+        .tail(1)
+        .sort_values("market", kind="stable")
+    )
+    if latest[list(DRAWDOWN_METRICS)].isna().all().all():
+        return []
+    rows = []
+    for r in latest.itertuples(index=False):
+        cells = [
+            _f2(_value(getattr(r, m))) if "calmar" in m else _pct(_value(getattr(r, m)))
+            for m in DRAWDOWN_METRICS
+        ]
+        rows.append(f"| {r.market} | {r.week} | " + " | ".join(cells) + " |")
+    return [_DD_TITLE, "", _DD_HEADER, "|---|---|---|---|---|---|---|---|", *rows, ""]
 
 
 def paper_weeks_lines(paper_dir: str, target_month: str) -> list[str]:
@@ -41,4 +75,5 @@ def paper_weeks_lines(paper_dir: str, target_month: str) -> list[str]:
         f"| {_pct(_value(r.max_exposure))} | {_fills(r.fills)} |"
         for r in df.itertuples(index=False)
     ]
-    return lines + [_HEADER, "|---|---|---|---|---|---|---|---|---|---|", *rows, ""]
+    sep = "|---|---|---|---|---|---|---|---|---|---|"
+    return lines + [_HEADER, sep, *rows, "", *_drawdown_lines(df)]

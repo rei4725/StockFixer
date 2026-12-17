@@ -276,6 +276,153 @@ def test_report_appends_section_after_drift(tmp_path):
     assert len(_table_rows(lines)) == 3
 
 
+_DD_TITLE = "始まりからの最大の落ち込み・年率・Calmar（市場ごとの月の最後の週）"
+_DD_HEADER = (
+    "| 市場 | 週 | 最大の落ち込み | 年率 | Calmar "
+    "| ベンチマークの最大の落ち込み | ベンチマークの年率 | ベンチマークの Calmar |"
+)
+
+
+def _dd(section: dict, values: tuple) -> dict:
+    keys = (
+        "max_drawdown",
+        "annualized_return",
+        "calmar",
+        "benchmark_max_drawdown",
+        "benchmark_annualized_return",
+        "benchmark_calmar",
+    )
+    return {**section, **dict(zip(keys, values))}
+
+
+def _dd_rows(lines: list[str]) -> list[str]:
+    start = lines.index(_DD_HEADER)
+    return [line for line in lines[start + 2 :] if line.startswith("|")]
+
+
+def test_drawdown_table_matches_json(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _write_week(
+        paper_dir,
+        "2026-W46",
+        "2026-11-09",
+        "2026-11-13",
+        {
+            "jp": _dd(
+                _section(0.01, 0.02, -0.01, 0.5, 3),
+                (0.130136, 0.069096, 0.530952, 0.12307, 0.079101, 0.642729),
+            )
+        },
+    )
+
+    lines = paper_weeks_lines(str(paper_dir), "2026-11")
+
+    assert _DD_TITLE in lines
+    assert _dd_rows(lines) == [
+        "| jp | 2026-W46 | 13.01% | 6.91% | 0.53 | 12.31% | 7.91% | 0.64 |",
+    ]
+    assert lines[-1] == ""
+    # 1つ目の表の行は変わらない
+    assert _table_rows(lines) == [
+        "| 2026-W46 | jp | 2026-11-09 | 2026-11-13 | 1.00% | 2.00% | -1.00% | 50.00% | N/A | 3 |"
+    ]
+
+
+def test_drawdown_table_uses_latest_week_per_market(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _write_week(
+        paper_dir,
+        "2026-W46",
+        "2026-11-09",
+        "2026-11-13",
+        {
+            "jp": _dd(_section(0.01, 0.02, -0.01, 0.5, 3), (0.1, 0.2, 2.0, 0.1, 0.1, 1.0)),
+            "us": _dd(_section(0.01, 0.02, -0.01, 0.5, 3), (0.05, 0.1, 2.0, 0.04, 0.12, 3.0)),
+        },
+    )
+    _write_week(
+        paper_dir,
+        "2026-W47",
+        "2026-11-16",
+        "2026-11-20",
+        {"jp": _dd(_section(0.01, 0.02, -0.01, 0.5, 3), (0.15, 0.06, 0.4, 0.12, 0.09, 0.75))},
+    )
+
+    rows = _dd_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
+
+    # jp は end の遅い W47、us は W47 に無いので自分の最後の W46
+    assert rows == [
+        "| jp | 2026-W47 | 15.00% | 6.00% | 0.40 | 12.00% | 9.00% | 0.75 |",
+        "| us | 2026-W46 | 5.00% | 10.00% | 2.00 | 4.00% | 12.00% | 3.00 |",
+    ]
+
+
+def test_drawdown_null_values_show_na(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _write_week(
+        paper_dir,
+        "2026-W46",
+        "2026-11-09",
+        "2026-11-13",
+        {
+            "jp": _dd(_section(0.01, 0.02, -0.01, 0.5, 3), (0.1, 0.2, None, 0.1, None, 1.0)),
+            "us": _section(0.002, 0.01, -0.001, 0.3, 0),
+        },
+    )
+
+    rows = _dd_rows(paper_weeks_lines(str(paper_dir), "2026-11"))
+
+    assert rows == [
+        "| jp | 2026-W46 | 10.00% | 20.00% | N/A | 10.00% | N/A | 1.00 |",
+        "| us | 2026-W46 | N/A | N/A | N/A | N/A | N/A | N/A |",
+    ]
+
+
+def test_old_weeks_without_drawdown_keys_keep_output(tmp_path):
+    paper_dir = tmp_path / "paper"
+    _three_months(paper_dir)
+    # 6つの鍵のある週が前の月にあっても、11月の最後の週に無ければ表は出ない
+    _write_week(
+        paper_dir,
+        "2026-W43",
+        "2026-10-19",
+        "2026-10-23",
+        {"jp": _dd(_section(0.01, 0.02, -0.01, 0.5, 3), (0.1, 0.2, 2.0, 0.1, 0.1, 1.0))},
+    )
+
+    lines = paper_weeks_lines(str(paper_dir), "2026-11")
+
+    assert _DD_TITLE not in lines
+    assert _DD_HEADER not in lines
+    assert lines[-2].startswith("| 2026-W48 |")
+    assert lines[-1] == ""
+
+
+def test_report_parse_unchanged_with_drawdown_table(tmp_path):
+    old_dir = tmp_path / "old"
+    _three_months(old_dir / "paper")
+    new_dir = tmp_path / "new"
+    _three_months(new_dir / "paper")
+    # 11月の最後の週 W48 に6つの鍵を足す（ほかの値は old と同じ）
+    _write_week(
+        new_dir / "paper",
+        "2026-W48",
+        "2026-11-23",
+        "2026-11-27",
+        {"jp": _dd(_section(None, 0.005, 0.001, 0.4, 1), (0.1, 0.2, 2.0, 0.1, 0.1, 1.0))},
+    )
+
+    before = _report(old_dir)
+    after = _report(new_dir)
+
+    assert _DD_HEADER in after.splitlines()
+    assert _DD_HEADER not in before.splitlines()
+    assert parse_monthly_report(after, "2026-11") == parse_monthly_report(before, "2026-11")
+    assert parse_monthly_market_rows(after, "2026-11") == parse_monthly_market_rows(
+        before, "2026-11"
+    )
+
+
 def test_report_trend_ignores_new_section(tmp_path):
     _three_months(tmp_path / "paper")
 
