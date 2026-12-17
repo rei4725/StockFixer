@@ -121,7 +121,7 @@ def _get_today_signal(
 
     # yfinance が分割の記録と過去の足の調整を遅れて入れる間は、直近の足だけが分割の後の値段になる。
     # 偽の暴落・急騰でルールを判定させず、出せない銘柄にする（#3330）
-    steps = pending_split_steps(df, df.index[-1])
+    steps = pending_split_steps(df, df.index[-1], market=market)
     if steps:
         logger.warning(
             f"記録待ちの分割の段差があるためシグナルを出さない: {market}/{symbol} "
