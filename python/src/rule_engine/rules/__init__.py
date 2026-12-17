@@ -1,4 +1,4 @@
-from src.rule_engine.rules.base import TradingRule
+from src.rule_engine.ports import TradingRule
 from src.rule_engine.rules.technical import (
     ALL_RULES,
     BollingerBandRule,
