@@ -23,7 +23,9 @@ class BacktestDataPort(Protocol):
         self, market: str, symbol: str, start: Optional[str] = None, end: Optional[str] = None
     ) -> Optional[pd.DataFrame]: ...
 
-    def add_technical_indicators(self, df: pd.DataFrame) -> pd.DataFrame: ...
+    def add_technical_indicators(
+        self, df: pd.DataFrame, warmup: Optional[pd.DataFrame] = None
+    ) -> pd.DataFrame: ...
 
     def create_basic_lag_features(
         self, df: pd.DataFrame, n_lags: int = 10

@@ -23,6 +23,7 @@ from typing import Any, Optional
 import pandas as pd
 
 from src.reporting.markdown_table import format_markdown_table, null_cell
+from src.reporting.walk_forward_trend import error_mask
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -85,13 +86,6 @@ def load_optimize_runs(optimize_dir: str) -> list[tuple[str, str, str, pd.DataFr
     return runs
 
 
-def _error_mask(df: pd.DataFrame) -> pd.Series:
-    if "error" not in df.columns:
-        return pd.Series(False, index=df.index)
-    errors = df["error"]
-    return errors.notna() & (errors.astype(str).str.strip() != "")
-
-
 def _best_row(valid: pd.DataFrame, sort_by: str) -> Optional[pd.Series]:
     if valid.empty:
         return None
@@ -124,7 +118,7 @@ def build_optimize_history_trend(
     rows: list[dict[str, Any]] = []
     previous_threshold: dict[tuple[str, str], Any] = {}
     for market, symbol, run, df in ordered:
-        errors = _error_mask(df)
+        errors = error_mask(df)
         best = _best_row(df[~errors], sort_by)
         row: dict[str, Any] = {
             "market": market,

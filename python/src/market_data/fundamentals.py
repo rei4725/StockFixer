@@ -204,4 +204,12 @@ def fetch_fundamentals(market: str, symbol: str) -> Optional[FundamentalRecord]:
         logger.warning("[fundamentals] 有効な財務指標なし market=%s symbol=%s", market, symbol)
         return None
 
+    # 質ゲートに要る値は .info からしか取れない。1つも無い回は .info が空だったとみて
+    # 取得失敗とし、呼び手が前の行を欠けた行で上書きしないようにする（#3532）
+    if roe is None and debt_to_equity is None and market_cap is None:
+        logger.warning(
+            "[fundamentals] 質ゲートの値なし（.info が空） market=%s symbol=%s", market, symbol
+        )
+        return None
+
     return record
