@@ -29,6 +29,15 @@ def _get(metrics: dict, key: str) -> Optional[float]:
     return None if value is None else float(value)
 
 
+def _outside_band(rate: float) -> bool:
+    return rate > UP_RATE_HIGH or rate < UP_RATE_LOW
+
+
+def _skewed_day_count(daily_up_rates: Optional[dict[str, float]]) -> int:
+    """上がる予想の割合が UP_RATE_LOW〜UP_RATE_HIGH の外の日の数（#3556）。"""
+    return sum(1 for rate in (daily_up_rates or {}).values() if _outside_band(float(rate)))
+
+
 def judge_win(
     candidate: dict,
     production: dict,
@@ -97,6 +106,7 @@ def judge_rollback(
     backtest_candidate: dict,
     old_same_window: Optional[dict],
     new_same_window: Optional[dict] = None,
+    daily_up_rates: Optional[dict[str, float]] = None,
 ) -> RollbackDecision:
     """入れ替え後の実測（採点済み5営業日）から、戻すかを判定する。
 
@@ -116,6 +126,9 @@ def judge_rollback(
         old_same_window: 同じ5日・同じ行の旧 production の baseline_metrics()。測れなければ None
         new_same_window: old_same_window と同じ行の新 production の baseline_metrics()。
             None なら live を使う
+        daily_up_rates: 実測の「市場:取引日」ごとの上がる予想の割合。まとめた値が線の内でも、
+            線の外の日が数えた日の半分以上なら当たりにする（#3556。月報のドリフト検知の #3539 と
+            同じ決まり）。None か空なら、まとめた値だけで見る
     """
     triggered: list[str] = []
 
@@ -137,8 +150,15 @@ def judge_rollback(
         triggered.append(f"実測の順位相関が0以下（daily_rank_corr {live_rc}）")
 
     up_rate = _get(live, "predicted_up_rate")
-    if up_rate is not None and (up_rate > UP_RATE_HIGH or up_rate < UP_RATE_LOW):
+    skewed_days = _skewed_day_count(daily_up_rates)
+    n_days = len(daily_up_rates or {})
+    if up_rate is not None and _outside_band(up_rate):
         triggered.append(f"上がる予想の割合が偏っている（{up_rate}）")
+    elif n_days > 0 and skewed_days * 2 >= n_days:
+        triggered.append(
+            "上がる予想の割合が市場と取引日ごとに偏っている"
+            f"（線の外の日 {skewed_days}/{n_days} 日、まとめた値 {up_rate}）"
+        )
 
     new = live if new_same_window is None else new_same_window
     new_hit = _get(new, "hit_rate_minus_majority")
