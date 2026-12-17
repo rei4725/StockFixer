@@ -174,13 +174,22 @@ class TestVerifySymbolActive(unittest.TestCase):
         self.assertFalse(result)
 
     @patch("yfinance.Ticker")
-    def test_exception_returns_false(self, mock_ticker_cls):
-        """例外発生時は False が返ること"""
+    def test_exception_returns_none(self, mock_ticker_cls):
+        """取得の例外は取引不可（False）ではなく、確かめられなかった（None）を返すこと"""
         from src.watchlist.manager import verify_symbol_active
 
         mock_ticker_cls.side_effect = Exception("APIエラー")
         result = verify_symbol_active("AAPL", "us")
-        self.assertFalse(result)
+        self.assertIsNone(result)
+
+    @patch("yfinance.Ticker")
+    def test_history_exception_returns_none(self, mock_ticker_cls):
+        """history の例外（レート制限など）でも None を返すこと"""
+        from src.watchlist.manager import verify_symbol_active
+
+        mock_ticker_cls.return_value.history.side_effect = Exception("Too Many Requests")
+        result = verify_symbol_active("AAPL", "us")
+        self.assertIsNone(result)
 
     @patch("yfinance.Ticker")
     def test_jp_symbol_active(self, mock_ticker_cls):
@@ -246,6 +255,46 @@ class TestDiffWatchlist(unittest.TestCase):
         result = diff_watchlist([], [], "us")
         assert isinstance(result.added, list)
         assert isinstance(result.removed, list)
+
+    @patch("yfinance.Ticker")
+    def test_fetch_exception_goes_to_unverified_not_removed(self, mock_ticker_cls):
+        """history が例外を投げた銘柄は removed に入らず removed_unverified に入ること"""
+        from src.watchlist.manager import diff_watchlist
+
+        mock_ticker_cls.return_value.history.side_effect = Exception("Too Many Requests")
+        current = [f"S{i:02d}" for i in range(20)] + ["GOOG"]
+        fetched = [f"S{i:02d}" for i in range(20)]
+        result = diff_watchlist(current, fetched, "us")
+        self.assertNotIn("GOOG", result.removed)
+        self.assertIn("GOOG", result.removed_unverified)
+        self.assertFalse(result.has_changes)
+
+    @patch("yfinance.Ticker")
+    def test_empty_history_goes_to_removed(self, mock_ticker_cls):
+        """履歴が取れて空の銘柄は今までどおり removed に入ること"""
+        from src.watchlist.manager import diff_watchlist
+
+        mock_ticker_cls.return_value.history.return_value = pd.DataFrame()
+        current = [f"S{i:02d}" for i in range(20)] + ["GOOG"]
+        fetched = [f"S{i:02d}" for i in range(20)]
+        result = diff_watchlist(current, fetched, "us")
+        self.assertEqual(result.removed, ["GOOG"])
+        self.assertEqual(result.removed_unverified, [])
+
+    @patch("src.watchlist.manager.verify_symbol_active")
+    def test_removal_cap_counts_only_confirmed(self, mock_verify):
+        """削除上限は確かめた削除だけに効き、確かめられなかった銘柄は保留に残ること"""
+        from src.watchlist.manager import diff_watchlist
+
+        # 現在20件 → 上限 max(1, int(20*0.10)) = 2件
+        current = [f"S{i:02d}" for i in range(20)]
+        fetched = current[:15]
+        status = {"S15": False, "S16": False, "S17": False, "S18": None, "S19": True}
+        mock_verify.side_effect = lambda symbol, market: status[symbol]
+        result = diff_watchlist(current, fetched, "us")
+        self.assertEqual(result.removed, ["S15", "S16"])
+        self.assertTrue(result.capped)
+        self.assertEqual(result.removed_unverified, ["S18", "S19"])
 
 
 class TestRunWatchlistRefresh(unittest.TestCase):
