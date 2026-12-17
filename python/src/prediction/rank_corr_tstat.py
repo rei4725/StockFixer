@@ -9,9 +9,11 @@
 - t = 平均 / sqrt(長期の分散 / n)。ラグ0は平均を標準誤差（母分散 / n の平方根）で割った値、
   ラグ1は gamma_0 + gamma_1 を長期の分散とした値になる
 - 日が2日より少ない・値がみな同じ・長期の分散が0以下のときは t を出せないので None（0 にしない）
-- 値の元になった別々の取引日（市場を問わない）が2日より少ないときも None（#2941）。同じ取引日の
-  jp と us の値は、互いに独り立ちした観測と見なせないため。数えた取引日の数は
-  daily_rank_corr_n_trading_days に置く。daily_rank_corr_n_days は今のとおり市場と取引日の組の数
+- 値の元になった別々の取引日（市場を問わない）が5日（1週の取引日）より少ないときも None
+  （#2941、#3510）。同じ取引日の jp と us の値は、互いに独り立ちした観測と見なせないため。
+  線を5日に置くのは、値が少ない t は自由度が小さく、t が 2 を越えるかの線では読めないため
+  （値2つの t の5%の線は約12.7）。数えた取引日の数は daily_rank_corr_n_trading_days に置く。
+  daily_rank_corr_n_days は今のとおり市場と取引日の組の数
 
 判定（昇格・影の比べの勝ち）には使わない。記録に並べるだけ。
 """
@@ -28,8 +30,8 @@ from src.prediction.baseline_metrics import daily_rank_corr_items
 DAILY_RANK_CORR_T_KEY = "daily_rank_corr_t"
 DAILY_RANK_CORR_N_DAYS_KEY = "daily_rank_corr_n_days"
 DAILY_RANK_CORR_N_TRADING_DAYS_KEY = "daily_rank_corr_n_trading_days"
-# t を出すのに要る、別々の取引日の数の下限
-_MIN_TRADING_DAYS = 2
+# t を出すのに要る、別々の取引日の数の下限（1週の取引日、#3510）
+_MIN_TRADING_DAYS = 5
 # これより狭い幅の列は、値がみな同じと見なす（順位相関は -1 から 1 の値）
 _SAME_VALUE_SPREAD = 1e-12
 
@@ -68,7 +70,7 @@ def daily_rank_corr_tstat(rows: pd.DataFrame, horizon: int) -> dict:
     """行の日ごとの順位相関の Newey-West の t と、数えた日数・取引日の数を返す。
 
     日は取引日の順に並べ、同じ取引日の市場は市場の名前の順に並べる。
-    別々の取引日が2日より少なければ、市場と取引日の組が2つ以上あっても t は None（#2941）。
+    別々の取引日が5日より少なければ、市場と取引日の組が2つ以上あっても t は None（#2941、#3510）。
 
     Args:
         rows: predicted_ratio・actual_ratio と日の列（date か predicted_at）を持つ行
