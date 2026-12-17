@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from unittest.mock import patch
 
 import pandas as pd
@@ -11,7 +12,7 @@ from src.infrastructure.in_memory import InMemoryAnalyticsQuery
 from src.reporting.kpi import MonthlyKPI
 from src.reporting.monthly import run_monthly_report, save_monthly_report_to_file
 from src.reporting.monthly_report_trend import parse_monthly_market_rows, parse_monthly_report
-from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
+from src.reporting.monthly_shadow_weeks import _week_monday, shadow_weeks_lines
 
 _SECTION = "## 影の比べの週"
 _ORDER_GATE_SECTION = "## 発注の門"
@@ -151,6 +152,65 @@ def test_no_week_in_target_month_shows_no_data(tmp_path):
     _weeks(shadow_dir)
 
     assert shadow_weeks_lines(str(shadow_dir), "2026-09") == [_SECTION, "", _NO_DATA, ""]
+
+
+def _week_names(lines: list[str]) -> list[str]:
+    """表の行（見出しと区切りを除く）の週の欄を返す。"""
+    return [
+        line.split("|")[1].strip()
+        for line in lines
+        if line.startswith("| ") and line != _HEADER and not line.startswith("|---")
+    ]
+
+
+def test_week_monday_returns_none_for_unreadable_names():
+    assert _week_monday("notes") is None
+    # 2025 年は52週で、W53 は無い
+    assert _week_monday("2025-W53") is None
+    assert _week_monday("2026-W45") == date(2026, 11, 2)
+
+
+def test_unreadable_week_names_are_skipped(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    _write_week(shadow_dir, "2026-W45", production_hit_rate=0.5)
+    _write_week(shadow_dir, "2025-W53", production_hit_rate=0.6)
+    # week の無い JSON は、read_json_reports がファイル名の notes を週に入れる
+    (shadow_dir / "notes.json").write_text(
+        json.dumps({"production_hit_rate": 0.7}), encoding="utf-8"
+    )
+
+    lines = shadow_weeks_lines(str(shadow_dir), "2026-11")
+
+    assert _week_names(lines) == ["2026-W45"]
+    assert "月の週数: 1、challenger が勝った週: 0、昇格した週: 0" in lines
+
+
+def test_weeks_across_year_end_go_to_monday_month(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    # 2026-W53 は月曜が 2026-12-28、2027-W01 は月曜が 2027-01-04
+    _write_week(shadow_dir, "2026-W53", production_hit_rate=0.5)
+    _write_week(shadow_dir, "2027-W01", production_hit_rate=0.6)
+
+    assert _week_names(shadow_weeks_lines(str(shadow_dir), "2026-12")) == ["2026-W53"]
+    assert _week_names(shadow_weeks_lines(str(shadow_dir), "2027-01")) == ["2027-W01"]
+
+
+def test_empty_skipped_reason_is_na(tmp_path):
+    shadow_dir = tmp_path / "shadow"
+    _write_week(
+        shadow_dir,
+        "2026-W46",
+        production_hit_rate=0.5,
+        challenger_wins=False,
+        gate_skipped_reason="",
+        promoted=False,
+    )
+
+    lines = shadow_weeks_lines(str(shadow_dir), "2026-11")
+
+    assert _table_rows(lines) == [
+        "| 2026-W46 | 50.00% | N/A | N/A | N/A | N/A | false | N/A | false |",
+    ]
 
 
 def _report(tmp_path) -> str:
