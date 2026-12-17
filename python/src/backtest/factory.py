@@ -139,8 +139,12 @@ def _load_symbol_data(
 
     指標（EMA/MACD/出来高ブレイクアウト等）の助走区間が評価期間 [start, end) に
     混入すると評価値がデータ取得開始日に依存してしまうため、start より
-    _WARMUP_CALENDAR_DAYS 日前からダウンロードして指標を計算し、その後
-    評価対象期間へスライスしてから返す（#629）。
+    _WARMUP_CALENDAR_DAYS 日前からダウンロードして指標を計算する（#629）。
+
+    返す表は助走の行を残したままにする。ルールが generate_signal の中で自分で
+    計算する指標（窓が 12/26 でない EMA・出来高ブレイクアウトの rolling）にも
+    助走を効かせるため、evaluate_hypothesis が助走込みの表でシグナルを作り、
+    eval_start で評価期間へ切る（#3493）。行数の下限は評価期間側の行で数える。
     """
     port = get_backtest_data_port()
     warmup_start = (pd.Timestamp(start) - pd.Timedelta(days=_WARMUP_CALENDAR_DAYS)).strftime(
@@ -167,8 +171,7 @@ def _load_symbol_data(
                     ", ".join(f"{day} 比 {ratio:.3f}" for day, ratio in steps),
                 )
                 continue
-            df = df[df.index >= eval_start]
-            if len(df) < _MIN_SYMBOL_ROWS:
+            if int((df.index >= eval_start).sum()) < _MIN_SYMBOL_ROWS:
                 logger.warning("データ不足のためスキップ: %s/%s", market, symbol)
                 continue
             data[symbol] = df
@@ -251,8 +254,13 @@ def evaluate_hypothesis(
     stop_loss_pct: Optional[float] = 0.07,
     min_trades_per_symbol: Optional[int] = None,
     dynamic_slippage: bool = True,
+    eval_start: Optional[pd.Timestamp] = None,
 ) -> FactoryEvaluation:
     """1仮説を全銘柄 × 全期間 + 窓別に評価する。
+
+    - eval_start: 渡すと、data_by_symbol の表は助走の行を含むとみなし、シグナルを
+      助走込みの表で作ってから、表とシグナルを eval_start 以後に切って売買を数える
+      （#3493）。None なら渡された表をそのまま評価期間として使う（サンドボックス）。
 
     - 全期間メトリクス: 銘柄あたり最低取引数を満たす銘柄のみで集計する（#625）。
       取引が 2 回だけの銘柄は Sharpe が発散するため、混ぜると平均が壊れる。
@@ -271,9 +279,15 @@ def evaluate_hypothesis(
     window_returns_by_symbol: list[list[float]] = []
     equity_by_symbol: dict[str, pd.Series] = {}
 
-    for symbol, df in data_by_symbol.items():
+    for symbol, full_df in data_by_symbol.items():
         try:
-            signal = rule.generate_signal(df)
+            # ルールの自前の指標にも助走を効かせるため、切る前の表でシグナルを作る
+            full_signal = rule.generate_signal(full_df)
+            if eval_start is None:
+                df, signal = full_df, full_signal
+            else:
+                in_eval = full_df.index >= eval_start
+                df, signal = full_df.loc[in_eval], full_signal.loc[in_eval]
             if int((signal == 1).sum()) == 0:
                 window_returns_by_symbol.append([0.0] * len(windows))
                 continue
@@ -386,7 +400,8 @@ def run_factory_batch(
         )
 
     windows = _window_bounds(start, end, n_windows)
-    evaluations = [evaluate_hypothesis(h, data, windows) for h in batch]
+    eval_start = pd.Timestamp(start)
+    evaluations = [evaluate_hypothesis(h, data, windows, eval_start=eval_start) for h in batch]
 
     claude_evaluations: list[FactoryEvaluation] = []
     if FACTORY_CLAUDE_RULEGEN_ENABLED:
@@ -394,7 +409,9 @@ def run_factory_batch(
         pre_champion_sharpe = (
             pre_champion.portfolio_sharpe_ratio if pre_champion is not None else float("nan")
         )
-        shared_data_dir, windows_file = prepare_sandbox_data(data, windows)
+        # サンドボックスは eval_start を受け取らないため、従来どおり評価期間へ切って渡す
+        eval_data = {s: df[df.index >= eval_start] for s, df in data.items()}
+        shared_data_dir, windows_file = prepare_sandbox_data(eval_data, windows)
         try:
             claude_evaluations = generate_claude_hypotheses(
                 market,
