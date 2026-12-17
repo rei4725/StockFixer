@@ -735,6 +735,25 @@ def test_failed_fetch_with_old_row_is_judged_but_counted(tmp_positions, monkeypa
     assert "財務を取れず: 1/1 件" in message
 
 
+def test_empty_info_keeps_prior_row_and_marks_it(tmp_positions, monkeypatch):
+    """#3532: .info が空で財務表だけ取れた銘柄は失敗に数え、前の良い行で判定して印を付ける。"""
+    good_row = _stored_row(30)
+    world = _FundamentalsWorld(
+        monkeypatch, [_trend("NOINFO")], {"NOINFO": {}}, stored={("us", "NOINFO"): good_row}
+    )
+    _patch_notify(monkeypatch)
+
+    payload = multibagger_job.run_monthly_multibagger_screen(market="us")
+
+    assert world.events == ["gate"]
+    assert world.stored[("us", "NOINFO")] is good_row
+    assert payload["fundamentals_failed"] == 1
+    assert [c.symbol for c in payload["new_candidates"]] == ["NOINFO"]
+    message = payload["message"]
+    assert "財務を取れず: 1/1 件" in message
+    assert "※前の行で判定" in message
+
+
 # ── 前の行の as_of と取得が全部落ちた回（#1644）─────────────────
 
 

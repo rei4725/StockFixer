@@ -288,6 +288,9 @@ def run_daily_auto_order():
         # 期限を過ぎた保有の決済は先に走らせてある（#932）
         logger.error("自動発注失敗: %s", e, exc_info=True)
         order_error, stats = e, order_run_stats(e)  # 出した売りを知らせてから投げる（#3121）
+        # stats の有無にかかわらず、ホライズン決済の失敗を投げる例外に書き添える（#3530）
+        if horizon_exit_error is not None:
+            e.add_note(f"ホライズン決済チェックも失敗: {horizon_exit_error!r}")
         if stats is None:
             raise
     else:
@@ -299,8 +302,6 @@ def run_daily_auto_order():
     notify_correlation_blocked(stats)  # 相関リスク警告通知
 
     if order_error is not None:
-        if horizon_exit_error is not None:
-            order_error.add_note(f"ホライズン決済チェックも失敗: {horizon_exit_error!r}")
         raise order_error
     if horizon_exit_error is not None:
         raise horizon_exit_error
