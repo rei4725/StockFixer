@@ -152,6 +152,30 @@ class TestFetchFundamentals(unittest.TestCase):
         self.assertIsNone(rec)
         self.assertTrue(any("有効な財務指標なし" in m for m in cm.output))
 
+    def test_empty_info_with_financials_returns_none(self):
+        """#3532: .info が空で財務表だけ取れた回は、質ゲートの値が無いので取得失敗とする。"""
+        for info in ({}, {"totalRevenue": 400.0, "trailingEps": 5.5}):
+            with self.subTest(info=info):
+                with patch(
+                    "src.market_data.fundamentals.yf.Ticker", return_value=_make_ticker(info)
+                ):
+                    with self.assertLogs("src.market_data.fundamentals", level="WARNING") as cm:
+                        rec = fetch_fundamentals("us", "NOINFO")
+                self.assertIsNone(rec)
+                self.assertTrue(any("質ゲートの値なし" in m for m in cm.output))
+
+    def test_one_gate_key_in_info_keeps_record(self):
+        """質ゲートの3つの鍵のうち1つでもあれば記録を返す。"""
+        for key in ("returnOnEquity", "debtToEquity", "marketCap"):
+            with self.subTest(key=key):
+                with patch(
+                    "src.market_data.fundamentals.yf.Ticker",
+                    return_value=_make_ticker({key: 1.0}),
+                ):
+                    rec = fetch_fundamentals("us", "ONE")
+                self.assertIsNotNone(rec)
+                self.assertEqual(rec.revenue, 400.0)
+
 
 class TestFundamentalsDb(unittest.TestCase):
     def setUp(self):
