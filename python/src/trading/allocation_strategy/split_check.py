@@ -41,7 +41,8 @@ def unrecorded_steps(bars: Any, splits: Any, since: Any) -> list[tuple[str, floa
         recorded = {_to_jst_date(d) for d, r in splits.items() if float(r) > 0}
     return [
         (day, ratio)
-        for day, ratio in pending_split_steps(bars, pd.Timestamp(bars.index.max()))
+        # 配分戦略の銘柄は米国の ETF なので、窓は米国の営業日で数える（#3523）
+        for day, ratio in pending_split_steps(bars, pd.Timestamp(bars.index.max()), market="us")
         if date.fromisoformat(day) > since_date and date.fromisoformat(day) not in recorded
     ]
 
