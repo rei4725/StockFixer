@@ -19,15 +19,7 @@ from src.domain.business_days import count_business_days_behind
 from src.domain.generated_rules import GENERATED_RULES
 from src.domain.split_steps import pending_split_steps
 from src.rule_engine.ports import OHLCVWithIndicatorsPort
-from src.rule_engine.rules import (
-    BollingerBandRule,
-    EMAMomentumRule,
-    MACDRSIRule,
-    RSIContrarianRule,
-    TradingRule,
-    VolatilityBreakoutRule,
-    VolumeBreakoutRule,
-)
+from src.rule_engine.rules import ALL_RULES, TradingRule
 from src.rule_engine.types import RuleSignalBatch, UnavailableRuleSymbol
 from src.utils.data_path_utils import get_ticker
 from src.utils.db.rule_results import load_effective_rules, upsert_rule_signal
@@ -35,13 +27,9 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# 組み込みのルールは rules.ALL_RULES の1か所で並べ、名前で引けるようにする（#3507）
 _RULE_INSTANCES: dict[str, TradingRule] = {
-    "volume_breakout": VolumeBreakoutRule(),
-    "ema_momentum": EMAMomentumRule(),
-    "rsi_contrarian": RSIContrarianRule(),
-    "bollinger_band": BollingerBandRule(),
-    "macd_rsi": MACDRSIRule(),
-    "volatility_breakout": VolatilityBreakoutRule(),
+    **{rule.name: rule for rule in ALL_RULES},
     **GENERATED_RULES,
 }
 
