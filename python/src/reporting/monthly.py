@@ -43,6 +43,7 @@ from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_pre_close import pre_close_lines
 from src.reporting.monthly_regime_leverage import RegimeLeverageRowsLoader, regime_leverage_lines
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
+from src.reporting.monthly_settle import settle_lines
 from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
 from src.reporting.monthly_wf_market import wf_market_lines
 from src.reporting.types import MonthlyReportSummary, WfMarketKPI
@@ -443,6 +444,7 @@ def save_monthly_report_to_file(
         ),
         *regime_leverage_lines(summary.target_month, regime_leverage_rows_loader),
         *index_strategies_lines(index_strategies_dir, summary.target_month),
+        *settle_lines(str(Path(get_results_dir()) / "settle"), summary.target_month),
         *ops_alerts_lines(str(Path(get_results_dir()) / "ops_alerts"), summary.target_month),
     ]
 
