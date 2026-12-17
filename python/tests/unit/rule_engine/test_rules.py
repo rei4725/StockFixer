@@ -1,4 +1,7 @@
-"""ユニットテスト: rule_engine/rules/composite.py + technical.py"""
+"""ユニットテスト: rule_engine/rules/technical.py
+
+AndRule・OrRule の場合は tests/unit/test_backtest_composite_rules.py が確かめる（#3475）。
+"""
 
 from __future__ import annotations
 
@@ -7,7 +10,6 @@ import unittest
 import numpy as np
 import pandas as pd
 
-from src.rule_engine.rules.composite import AndRule, OrRule
 from src.rule_engine.rules.technical import (
     ALL_RULES,
     BollingerBandRule,
@@ -19,11 +21,6 @@ from src.rule_engine.rules.technical import (
 )
 
 
-def _make_df(n: int = 5) -> pd.DataFrame:
-    idx = pd.date_range("2024-01-01", periods=n, freq="D")
-    return pd.DataFrame({"Close": np.linspace(100.0, 110.0, n)}, index=idx)
-
-
 def _make_base(n: int = 40) -> pd.DataFrame:
     idx = pd.date_range("2024-01-01", periods=n, freq="B")
     close = np.linspace(1000.0, 1100.0, n)
@@ -31,127 +28,6 @@ def _make_base(n: int = 40) -> pd.DataFrame:
         {"Close": close, "Volume": np.full(n, 500_000.0)},
         index=idx,
     )
-
-
-# ---------------------------------------------------------------------------
-# Stub rules for composite tests
-# ---------------------------------------------------------------------------
-
-
-class _ConstRule:
-    def __init__(self, signal: int, name: str = "stub"):
-        self._signal = signal
-        self.name = name
-        self.description = f"const_{signal}"
-
-    def generate_signal(self, df: pd.DataFrame) -> pd.Series:
-        return pd.Series(self._signal, index=df.index)
-
-
-class _SeriesRule:
-    def __init__(self, signals: list[int], name: str = "series"):
-        self._signals = signals
-        self.name = name
-        self.description = "series"
-
-    def generate_signal(self, df: pd.DataFrame) -> pd.Series:
-        return pd.Series(self._signals, index=df.index)
-
-
-# ---------------------------------------------------------------------------
-# AndRule
-# ---------------------------------------------------------------------------
-
-
-class TestAndRule(unittest.TestCase):
-    def test_all_buy_returns_buy(self):
-        df = _make_df()
-        rule = AndRule([_ConstRule(1, "a"), _ConstRule(1, "b")])
-        self.assertTrue((rule.generate_signal(df) == 1).all())
-
-    def test_partial_buy_returns_neutral(self):
-        df = _make_df()
-        rule = AndRule([_ConstRule(1, "a"), _ConstRule(0, "b")])
-        self.assertTrue((rule.generate_signal(df) == 0).all())
-
-    def test_any_sell_gives_sell(self):
-        df = _make_df()
-        rule = AndRule([_ConstRule(1, "a"), _ConstRule(-1, "b")])
-        self.assertTrue((rule.generate_signal(df) == -1).all())
-
-    def test_all_sell_returns_sell(self):
-        df = _make_df()
-        rule = AndRule([_ConstRule(-1, "a"), _ConstRule(-1, "b")])
-        self.assertTrue((rule.generate_signal(df) == -1).all())
-
-    def test_auto_name_joined_from_children(self):
-        rule = AndRule([_ConstRule(1, "ema"), _ConstRule(1, "rsi")])
-        self.assertIn("ema", rule.name)
-        self.assertIn("rsi", rule.name)
-
-    def test_custom_name(self):
-        rule = AndRule([_ConstRule(1, "x")], name="custom")
-        self.assertEqual(rule.name, "custom")
-
-    def test_description_contains_child(self):
-        rule = AndRule([_ConstRule(1, "a"), _ConstRule(1, "b")])
-        self.assertIn("const_1", rule.description)
-
-
-# ---------------------------------------------------------------------------
-# OrRule
-# ---------------------------------------------------------------------------
-
-
-class TestOrRule(unittest.TestCase):
-    def test_one_of_two_buy_threshold_half(self):
-        df = _make_df()
-        rule = OrRule([_ConstRule(1, "a"), _ConstRule(0, "b")], threshold=0.5)
-        self.assertTrue((rule.generate_signal(df) == 1).all())
-
-    def test_all_neutral_returns_neutral(self):
-        df = _make_df()
-        rule = OrRule([_ConstRule(0, "a"), _ConstRule(0, "b")])
-        self.assertTrue((rule.generate_signal(df) == 0).all())
-
-    def test_threshold_1_requires_all_agree(self):
-        df = _make_df()
-        rule = OrRule(
-            [_ConstRule(1, "a"), _ConstRule(0, "b"), _ConstRule(0, "c")],
-            threshold=1.0,
-        )
-        self.assertTrue((rule.generate_signal(df) == 0).all())
-
-    def test_majority_buy_gives_buy(self):
-        df = _make_df()
-        rule = OrRule(
-            [_ConstRule(1, "a"), _ConstRule(1, "b"), _ConstRule(0, "c")],
-            threshold=0.5,
-        )
-        self.assertTrue((rule.generate_signal(df) == 1).all())
-
-    def test_per_row_signals(self):
-        df = _make_df(3)
-        rule = OrRule(
-            [_SeriesRule([1, 0, -1], "r1"), _SeriesRule([1, 0, -1], "r2")],
-            threshold=0.5,
-        )
-        sig = rule.generate_signal(df)
-        self.assertEqual(sig.iloc[0], 1)
-        self.assertEqual(sig.iloc[1], 0)
-        self.assertEqual(sig.iloc[2], -1)
-
-    def test_auto_name_joined_from_children(self):
-        rule = OrRule([_ConstRule(1, "vol"), _ConstRule(1, "rsi")])
-        self.assertIn("vol", rule.name)
-
-    def test_custom_name(self):
-        rule = OrRule([_ConstRule(1, "a")], name="my_or")
-        self.assertEqual(rule.name, "my_or")
-
-    def test_description_contains_threshold_percent(self):
-        rule = OrRule([_ConstRule(1, "a")], threshold=0.6)
-        self.assertIn("60%", rule.description)
 
 
 # ---------------------------------------------------------------------------
