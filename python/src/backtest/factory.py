@@ -56,7 +56,7 @@ from src.backtest.sandbox_executor import prepare_sandbox_data
 from src.backtest.slippage import make_slippage_fn
 from src.backtest.types import FactoryBatchResult, FactoryEvaluation, FactoryHypothesis
 from src.domain.ports import TextReviewPort
-from src.domain.split_steps import pending_split_steps
+from src.domain.split_steps import pending_split_steps, warmup_after_steps
 from src.utils.data_path_utils import get_ticker
 from src.utils.db import (
     count_factory_runs,
@@ -78,6 +78,10 @@ _MIN_SYMBOL_ROWS = 100
 # slow_window=50 等、トレーディング日数）に、週末・祝日を考慮した安全マージンを載せた
 # カレンダー日数。
 _WARMUP_CALENDAR_DAYS = 120
+
+# 週足・月足の列を暖めるために、評価の始まりより前から読む暦の日数（#3531）。
+# 本番の特徴量の道（market_data/pipeline.py の _MTF_WARMUP_DAYS、#2363）と同じ深さ。
+_MTF_WARMUP_CALENDAR_DAYS = 5 * 365
 
 
 # ---------------------------------------------------------------------------
@@ -145,21 +149,29 @@ def _load_symbol_data(
     計算する指標（窓が 12/26 でない EMA・出来高ブレイクアウトの rolling）にも
     助走を効かせるため、evaluate_hypothesis が助走込みの表でシグナルを作り、
     eval_start で評価期間へ切る（#3493）。行数の下限は評価期間側の行で数える。
+
+    週足・月足の列は、本番の特徴量と同じく start の _MTF_WARMUP_CALENDAR_DAYS 日前
+    からの足で暖める（#3531）。取得は1回のまま始まりだけを前へずらし、
+    _WARMUP_CALENDAR_DAYS より前の足は暖めの足として渡すだけで表の行にはしない。
     """
     port = get_backtest_data_port()
-    warmup_start = (pd.Timestamp(start) - pd.Timedelta(days=_WARMUP_CALENDAR_DAYS)).strftime(
-        "%Y-%m-%d"
-    )
     eval_start = pd.Timestamp(start)
+    warmup_ts = eval_start - pd.Timedelta(days=_WARMUP_CALENDAR_DAYS)
+    fetch_start = (eval_start - pd.Timedelta(days=_MTF_WARMUP_CALENDAR_DAYS)).strftime("%Y-%m-%d")
 
     data: dict[str, pd.DataFrame] = {}
     for symbol in symbols:
         try:
-            df = port.download(get_ticker(market, symbol), start=warmup_start, end=end)
-            if df is None or df.empty:
+            raw = port.download(get_ticker(market, symbol), start=fetch_start, end=end)
+            if raw is None or raw.empty:
                 logger.warning("データ不足のためスキップ: %s/%s", market, symbol)
                 continue
-            df = port.add_technical_indicators(df)
+            df = raw[raw.index >= warmup_ts]
+            if df.empty:
+                logger.warning("データ不足のためスキップ: %s/%s", market, symbol)
+                continue
+            mtf_bars = warmup_after_steps(raw[raw.index < warmup_ts].dropna(subset=["Close"]), df)
+            df = port.add_technical_indicators(df, warmup=mtf_bars)
             df = df.dropna(subset=["Close"])
             steps = pending_split_steps(df, df.index[-1]) if not df.empty else []
             if steps:
