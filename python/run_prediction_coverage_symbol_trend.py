@@ -2,8 +2,8 @@
 予想を出せなかった銘柄ごとの表を出すスクリプト（#2774。CLI ラッパー）
 
 results/prediction_coverage の日ごとの JSON の stale・error・other の一覧を読み、節と銘柄ごとに
-続いた日数と種類ごとの数を1行にした表を CSV か Markdown で出す。Markdown では、読んだ記録の日の数を
-表の後ろに1行添える。読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
+続いた日数と種類ごとの数を1行にした表を CSV か Markdown で出す。Markdown では、節と種類ごとの
+一覧の鍵のあった日の数（#3485）と、読んだ記録の日の数を表の後ろに添える。読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 """
 
 import argparse
@@ -13,6 +13,7 @@ import sys
 from src.reporting.prediction_coverage_symbol_trend import (
     format_prediction_coverage_symbol_trend_csv,
     format_prediction_coverage_symbol_trend_markdown,
+    format_recorded_days_lines,
     load_prediction_coverage_symbol_trend,
 )
 from src.utils.data_path_utils import get_results_dir
@@ -42,10 +43,13 @@ def main():
     if args.format == "csv":
         text = format_prediction_coverage_symbol_trend_csv(trend.table)
     else:
+        footer = format_recorded_days_lines(trend.recorded_days)
+        footer.append(f"記録のある日: {trend.n_record_days}")
         text = (
             format_prediction_coverage_symbol_trend_markdown(trend.table)
             + "\n\n"
-            + f"記録のある日: {trend.n_record_days}\n"
+            + "\n".join(footer)
+            + "\n"
         )
     if args.output:
         with open(args.output, "w", encoding="utf-8", newline="") as f:

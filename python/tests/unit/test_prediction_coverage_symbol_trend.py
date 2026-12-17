@@ -170,6 +170,77 @@ def test_cli_markdown_prints_table_and_record_days(tmp_path, monkeypatch, capsys
     assert lines[-1] == "記録のある日: 3"
 
 
+def _mixed_other_keys(directory):
+    # 1日目: どちらの節も other_symbols の鍵が無い
+    _write(
+        directory / "2026-12-03.json",
+        {
+            "production": _section(stale=[("us", "KVUE")]),
+            "challenger": _section(stale=[("us", "KVUE")]),
+        },
+    )
+    # 2日目: production だけに other_symbols の鍵がある
+    _write(
+        directory / "2026-12-07.json",
+        {
+            "production": _section(stale=[("us", "KVUE")], other=[("us", "TECH")]),
+            "challenger": _section(stale=[("us", "KVUE")]),
+        },
+    )
+    # 3日目: 両方に other_symbols の鍵がある
+    _write(
+        directory / "2026-12-11.json",
+        {
+            "production": _section(stale=[("us", "KVUE")], other=[("us", "TECH")]),
+            "challenger": _section(stale=[("us", "KVUE")], other=[("us", "SOFT")]),
+        },
+    )
+
+
+def test_recorded_days_count_days_with_each_list_key(tmp_path):
+    """節と種類ごとに、一覧の鍵があった日だけを数える。n_record_days は変えない。"""
+    _mixed_other_keys(tmp_path)
+
+    result = load_prediction_coverage_symbol_trend(str(tmp_path))
+
+    assert result.n_record_days == 3
+    assert result.recorded_days == {
+        "production": {"stale": 3, "error": 3, "other": 2},
+        "challenger": {"stale": 3, "error": 3, "other": 1},
+    }
+
+
+def test_recorded_days_skip_days_without_section(tmp_path):
+    """節が無い日・節が形の違う日は、その節のどの種類の日数にも数えない。"""
+    _write(tmp_path / "2026-12-03.json", {"production": _section(stale=[("us", "A")], other=[])})
+    _write(tmp_path / "2026-12-04.json", {"production": _section(), "challenger": "broken"})
+    section = _section(other=[])
+    section["stale_symbols"] = ["broken"]
+    _write(tmp_path / "2026-12-05.json", {"production": section, "challenger": _section()})
+
+    result = load_prediction_coverage_symbol_trend(str(tmp_path))
+
+    assert result.n_record_days == 3
+    assert result.recorded_days == {
+        "production": {"stale": 2, "error": 3, "other": 2},
+        "challenger": {"stale": 1, "error": 1, "other": 0},
+    }
+
+
+def test_cli_markdown_prints_recorded_days(tmp_path, monkeypatch, capsys):
+    import run_prediction_coverage_symbol_trend as cli
+
+    _mixed_other_keys(tmp_path)
+    monkeypatch.setattr(
+        sys, "argv", ["run_prediction_coverage_symbol_trend.py", "--dir", str(tmp_path)]
+    )
+    cli.main()
+    lines = capsys.readouterr().out.splitlines()
+    assert "一覧の鍵のあった日 production: stale 3, error 3, other 2" in lines
+    assert "一覧の鍵のあった日 challenger: stale 3, error 3, other 1" in lines
+    assert lines[-1] == "記録のある日: 3"
+
+
 def test_cli_csv_output_writes_table_only(tmp_path, monkeypatch, capsys):
     import run_prediction_coverage_symbol_trend as cli
 

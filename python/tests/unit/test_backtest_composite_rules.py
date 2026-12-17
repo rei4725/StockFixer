@@ -174,6 +174,11 @@ class TestOrRuleNaming(unittest.TestCase):
         rule = OrRule([_ConstRule(1, "a")], threshold=0.75)
         self.assertIn("75%", rule.description)
 
+    def test_description_contains_threshold_60_percent(self):
+        """rule_engine 側の写しのテストから移した場合（#3475）"""
+        rule = OrRule([_ConstRule(1, "a")], threshold=0.6)
+        self.assertIn("60%", rule.description)
+
 
 if __name__ == "__main__":
     unittest.main()
