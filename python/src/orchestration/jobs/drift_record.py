@@ -9,6 +9,7 @@
 import math
 import os
 import time
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
@@ -139,11 +140,15 @@ def build_triggered_symbols(
     retrained: list[dict],
     mae_threshold: float,
     hit_rate_threshold: float,
+    hit_rate_lines: Mapping[tuple[str, str], float] | None = None,
 ) -> list[DriftTriggeredSymbol] | None:
     """閾値を超えた銘柄の一覧を、ジョブが持つ値から組む（組めなければ None。例外は出さない）。
 
     超えた線の式は reporting/drift_thresholds.py の select_drifted_symbols と同じ（等号を含む）。
+    Hit Rate は (market, symbol) ごとの線（hit_rate_lines）があればそれと比べ、無い銘柄は
+    hit_rate_threshold と比べる。件数の少ない銘柄は判定と同じ広げた線で印を付ける（#3538）。
     """
+    lines = {} if hit_rate_lines is None else hit_rate_lines
     try:
         dispositions: dict[tuple[str, str], str] = {}
         # 後から書くものが勝つ（対象のうち成功したものだけ retrained になる）
@@ -161,7 +166,10 @@ def build_triggered_symbols(
                 mean_abs_error=_number_or_none(s["mean_abs_error"]),
                 direction_accuracy=_number_or_none(s["direction_accuracy"]),
                 mae_over=bool(s["mean_abs_error"] >= mae_threshold),
-                hit_rate_over=bool(s["direction_accuracy"] <= hit_rate_threshold),
+                hit_rate_over=bool(
+                    s["direction_accuracy"]
+                    <= lines.get((s["market"], s["symbol"]), hit_rate_threshold)
+                ),
                 disposition=dispositions.get((s["market"], s["symbol"]), OVER_CAP),
             )
             for s in ranked

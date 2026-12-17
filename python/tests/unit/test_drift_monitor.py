@@ -257,7 +257,9 @@ class TestWeeklyHitRateWeekWindow(unittest.TestCase):
                         checked_at = datetime.now() if rescored_now else day + timedelta(days=1)
                         # 予想の向きは上げ・下げを交互にし（週の上げ率 0.6）、片寄りの週として
                         # 判定から外れないようにする（#3389）。当たり外れの並びは変えない
-                        pred = 0.01 if d % 2 == 0 else -0.01
+                        # 日ごとにも A と B で向きを分け、日の上げ率を 0.5 にする（#3539）
+                        flip = 1 if symbol == "B" else 0
+                        pred = 0.01 if (d + flip) % 2 == 0 else -0.01
                         con.execute(
                             """
                             INSERT INTO prediction_accuracy

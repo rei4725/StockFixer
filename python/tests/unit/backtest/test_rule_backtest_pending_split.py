@@ -146,7 +146,7 @@ class TestLoadSymbolDataPendingSplit(unittest.TestCase):
         df = _bars(ratio, tail=tail, periods=300)
         port = MagicMock()
         port.download.side_effect = lambda ticker, start=None, end=None: df.copy()
-        port.add_technical_indicators.side_effect = lambda d: d
+        port.add_technical_indicators.side_effect = lambda d, warmup=None: d
         with patch("src.backtest.factory.get_backtest_data_port", return_value=port):
             return _load_symbol_data("jp", ["AAA"], start="2024-01-01", end="2024-12-28")
 
