@@ -5,6 +5,7 @@ from typing import Any
 
 import pandas as pd
 
+from src.domain.business_days import count_business_days_behind
 from src.domain.jp_market_holidays import is_jp_business_day
 from src.domain.market_close import MARKET_CLOSE
 from src.trading.brokers.paper import settle_outcome as so
@@ -121,17 +122,6 @@ def held_limit_bar_position(
     return None
 
 
-def business_days_after(start: date, end: date) -> int:
-    """start の次の日から end までの東証の営業日の数"""
-    count = 0
-    day = start + timedelta(days=1)
-    while day <= end:
-        if is_jp_business_day(day):
-            count += 1
-        day += timedelta(days=1)
-    return count
-
-
 def held_due_bar_missing(
     hist: pd.DataFrame, signal_date: date | None, created_at: Any, today: date
 ) -> bool:
@@ -173,7 +163,10 @@ def choose_settle_bar(
     # 有効な日の行が足に無い指値は、ほかの日の足で約定も失効もさせない（#3073）
     if is_limit and market != "us" and held_due_bar_missing(hist, signal_date, created_at, today):
         due = held_due_date(signal_date, created_at)
-        if due is not None and business_days_after(due, today) >= HELD_NO_BAR_EXPIRE_BDAYS:
+        if (
+            due is not None
+            and count_business_days_behind(due, today, "jp") >= HELD_NO_BAR_EXPIRE_BDAYS
+        ):
             # 有効な日から3営業日たっても読めない1日限りの指値は、約定させずに失効させる
             logger.warning(f"[paper] {symbol}: 有効な日={due} の行が読めないまま失効させる")
             return None, bar_date, (so.EXPIRED, f"有効な日の行が読めないまま失効（有効な日={due}）")
