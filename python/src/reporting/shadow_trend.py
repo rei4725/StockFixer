@@ -20,6 +20,7 @@
 """
 
 import math
+from collections.abc import Mapping
 from typing import Any
 
 import pandas as pd
@@ -150,8 +151,11 @@ def _row(record: dict) -> dict:
     return row
 
 
-def _unmeasured(row: dict) -> bool:
-    """比べていない週か（challenger_wins が欠け・影の比べが落ちた・窓が0日）を返す（#2822）。"""
+def is_unmeasured(row: Mapping[str, Any]) -> bool:
+    """比べていない週か（challenger_wins が欠け・影の比べが落ちた・窓が0日）を返す（#2822）。
+
+    月報の影の比べの節（monthly_shadow_weeks.py）も、この1か所で数える（#3500）。
+    """
     return row["challenger_wins"] is None or row["shadow_failed"] is True or row["window_days"] == 0
 
 
@@ -177,7 +181,7 @@ def build_shadow_trend(records: list[dict]) -> pd.DataFrame:
     rows = sorted((_row(r) for r in records), key=lambda r: r["week"])
     wins = [r["challenger_wins"] for r in rows]
     constants = [r["challenger_constant"] for r in rows]
-    measured = [not _unmeasured(r) for r in rows]
+    measured = [not is_unmeasured(r) for r in rows]
     not_wins = _streaks(wins, measured, False)
     constant_streaks = _streaks(constants, measured, True)
     for row, not_win, constant in zip(rows, not_wins, constant_streaks):

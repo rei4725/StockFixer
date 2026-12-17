@@ -75,6 +75,33 @@ class TestRuleEngineRules(unittest.TestCase):
             self.assertEqual(len(sig), len(df))
             self.assertTrue(sig.isin([-1, 0, 1]).all())
 
+    def test_rule_instances_keys_order_and_classes(self):
+        """日次シグナルの表は組み込みの6つを決まった順で持ち、その後に生成ルールが続く（#3507）。"""
+        from src.domain.generated_rules import GENERATED_RULES
+        from src.domain.technical_rules import (
+            BollingerBandRule,
+            EMAMomentumRule,
+            MACDRSIRule,
+            RSIContrarianRule,
+            VolatilityBreakoutRule,
+            VolumeBreakoutRule,
+        )
+        from src.rule_engine.pipeline import _RULE_INSTANCES
+
+        expected = [
+            ("volume_breakout", VolumeBreakoutRule),
+            ("ema_momentum", EMAMomentumRule),
+            ("rsi_contrarian", RSIContrarianRule),
+            ("bollinger_band", BollingerBandRule),
+            ("macd_rsi", MACDRSIRule),
+            ("volatility_breakout", VolatilityBreakoutRule),
+        ]
+        keys = list(_RULE_INSTANCES)
+        self.assertEqual(keys[: len(expected)], [name for name, _ in expected])
+        for name, cls in expected:
+            self.assertIs(type(_RULE_INSTANCES[name]), cls)
+        self.assertEqual(keys[len(expected) :], list(GENERATED_RULES))
+
 
 class TestRunRuleSignalPipeline(unittest.TestCase):
     def test_empty_effective_rules_returns_empty(self):

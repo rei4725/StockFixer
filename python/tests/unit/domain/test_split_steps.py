@@ -116,3 +116,47 @@ def test_pending_split_steps_returns_only_pending_with_tz_aware_latest() -> None
 def test_pending_split_steps_without_steps_is_empty() -> None:
     latest = pd.Timestamp("2023-03-03", tz="America/New_York")
     assert pending_split_steps(_frame([100.0, 101.0, 99.0]), latest) == []
+
+
+# --- 市場ごとの営業日（#3511） ------------------------------------------------
+
+
+def _bars(days: List[str], closes: List[float]) -> pd.DataFrame:
+    return pd.DataFrame({"Close": closes}, index=pd.DatetimeIndex(days))
+
+
+def test_pending_split_steps_jp_counts_tse_business_days_over_golden_week() -> None:
+    # 段差 2027-04-28（水）、最新 2027-05-06（木）。4/29・5/3〜5/5 は東証の休場で、
+    # 東証の営業日の足は 4/30・5/6 の2本しか届いていない。平日で数えると6で窓の外になる
+    df = _bars(
+        ["2027-04-27", "2027-04-28", "2027-04-30", "2027-05-06"],
+        [100.0, 50.0, 50.0, 50.0],
+    )
+    latest = pd.Timestamp("2027-05-06")
+    assert pending_split_steps(df, latest) == []
+    assert pending_split_steps(df, latest, market="jp") == [("2027-04-28", 0.5)]
+
+
+@pytest.mark.parametrize("market", [None, "jp", "us"])
+def test_pending_split_steps_week_without_holidays_is_unchanged(market: Optional[str]) -> None:
+    # 月曜 2023-03-06 の段差から、翌月曜は5営業日で残り、翌火曜は6営業日で外れる
+    df = _frame([100.0, 100.0, 100.0, 50.0], start="2023-03-01")
+    assert df.index[3].strftime("%Y-%m-%d") == "2023-03-06"
+    assert pending_split_steps(df, pd.Timestamp("2023-03-13"), market=market) == [
+        ("2023-03-06", 0.5)
+    ]
+    assert pending_split_steps(df, pd.Timestamp("2023-03-14"), market=market) == []
+
+
+def test_is_pending_split_us_does_not_count_thanksgiving() -> None:
+    # 段差 2026-11-20（金）、最新 2026-11-30（月）。平日では 11/20・23〜27 の6で外れるが、
+    # 11/26 は感謝祭の休場で、米国の営業日は 11/23・24・25・27・30 の5で残る
+    assert is_pending_split(_day("2026-11-20"), 0.5, _day("2026-11-30")) is False
+    assert is_pending_split(_day("2026-11-20"), 0.5, _day("2026-11-30"), market="us") is True
+    # 翌火曜は米国の営業日で6になり外れる
+    assert is_pending_split(_day("2026-11-20"), 0.5, _day("2026-12-01"), market="us") is False
+
+
+def test_is_pending_split_with_market_step_after_latest_uses_same_window() -> None:
+    assert is_pending_split(_day("2027-05-06"), 0.5, _day("2027-04-28"), market="jp") is True
+    assert is_pending_split(_day("2023-03-14"), 0.5, _day("2023-03-06"), market="jp") is False

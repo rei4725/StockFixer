@@ -141,12 +141,18 @@ def _returns_from_payload(payload: Optional[dict]) -> Optional[pd.Series]:
 def prepare_sandbox_data(
     data_by_symbol: dict[str, pd.DataFrame],
     windows: list[tuple[pd.Timestamp, pd.Timestamp]],
+    eval_start: Optional[pd.Timestamp] = None,
 ) -> tuple[str, str]:
     """バッチ全体で使い回す共有データディレクトリ/windowsファイルを1回だけ作る。
 
     呼び出し元が一晩のバッチにつき1回だけ呼び、返り値のパスを
     run_sandboxed_evaluation に渡す。呼び出し元は使用後にディレクトリを
     削除する責務を持つ（tempfile.TemporaryDirectory 等で管理）。
+
+    eval_start を渡すと、data_by_symbol は助走の行を含む表とみなし、windowsファイルを
+    {"windows": [...], "eval_start": ...} の形で書く。サンドボックスは助走込みの表で
+    シグナルを作ってから評価の始まり以後で売買を数える（#3505）。None なら従来どおり
+    窓の list だけを書く。
     """
     workspace = _workspace_dir()
     data_dir = tempfile.mkdtemp(prefix="factory_sandbox_data_", dir=workspace)
@@ -157,8 +163,11 @@ def prepare_sandbox_data(
         prefix="factory_sandbox_windows_", suffix=".json", dir=workspace
     )
     raw = [[w[0].isoformat(), w[1].isoformat()] for w in windows]
+    content: object = raw
+    if eval_start is not None:
+        content = {"windows": raw, "eval_start": pd.Timestamp(eval_start).isoformat()}
     with os.fdopen(windows_fd, "w", encoding="utf-8") as f:
-        json.dump(raw, f)
+        json.dump(content, f)
 
     return data_dir, windows_path
 

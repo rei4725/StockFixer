@@ -11,6 +11,9 @@ backtest BC と rule_engine BC は import-linter の BC independence contract
 
 新規ルールを追加する場合は、このファイルへの1エントリ追加のみで完結させる。
 個々のルールクラス定義は python/src/rule_engine/rules/generated/ 配下に置く。
+
+ルールの型 TradingRule の Protocol もここが正本である（#3506）。backtest/rules/base.py と
+rule_engine/ports.py は同じ名前で import し直すだけにし、片方だけ形を変えてずれるのを防ぐ。
 """
 
 from __future__ import annotations
@@ -21,17 +24,26 @@ import pandas as pd
 
 
 @runtime_checkable
-class GeneratedRule(Protocol):
+class TradingRule(Protocol):
+    """ルールベースのシグナル生成プロトコル（週次のルール評価と本番の日次シグナルで共有）。"""
+
     name: str
     description: str
 
     def generate_signal(self, df: pd.DataFrame) -> pd.Series:
         """OHLCV + テクニカル指標 DataFrame からシグナルを生成する。
 
+        Args:
+            df: Open/High/Low/Close/Volume + テクニカル指標列を含む DataFrame
+                （add_technical_indicators 適用済みを想定）
+
         Returns:
             pd.Series: 1=buy, -1=sell, 0=hold（インデックスは df と同じ）
         """
         ...
+
+
+GeneratedRule = TradingRule
 
 
 GENERATED_RULES: dict[str, GeneratedRule] = {}
