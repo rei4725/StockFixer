@@ -319,6 +319,28 @@ def _bp_path_check(path: dict) -> str:
     return "\n".join(lines)
 
 
+def _bp_daily_wins(evaluation: dict) -> str:
+    """日ごとの勝ち越しを、判定 judge_win と同じ票の日だけで数えた文にする（#3517）。
+
+    vote_dates のある記録は票の日だけを数え、diff の無い日は勝ちに数えず日数には入れる。
+    票に数えない日があれば、その日数を添える。vote_dates の無い古い記録は daily の全日で数える。
+    """
+    daily = evaluation.get("daily") or []
+    vote_dates = evaluation.get("vote_dates")
+    if isinstance(vote_dates, list):
+        vote_set = set(vote_dates)
+        daily = [d for d in daily if d.get("date") in vote_set]
+        n_days = len(vote_dates)
+    else:
+        n_days = len(daily)
+    wins = sum(1 for d in daily if isinstance(d.get("diff"), (int, float)) and d["diff"] > 0)
+    text = f"{wins}/{n_days} 日"
+    n_skipped = len(evaluation.get("vote_skipped") or []) if isinstance(vote_dates, list) else 0
+    if n_skipped:
+        text += f"（票に数えない日: {n_skipped}）"
+    return text
+
+
 def send_backtest_promotion_result(result: dict) -> bool:
     """バックテストの評価の結果（勝ち／負け／比べが成り立たない／失敗／見送り）を送る。
 
@@ -343,10 +365,8 @@ def send_backtest_promotion_result(result: dict) -> bool:
     if evaluation:
         fields.append(_bp_field("🧪 候補", _bp_metrics(evaluation.get("candidate"))))
         fields.append(_bp_field("🏭 Production", _bp_metrics(evaluation.get("production"))))
-        daily = evaluation.get("daily") or []
-        wins = sum(1 for d in daily if isinstance(d.get("diff"), (int, float)) and d["diff"] > 0)
         path = evaluation.get("path_check") or {}
-        fields.append(_bp_field("📈 日ごとの勝ち越し", f"{wins}/{len(daily)} 日", True))
+        fields.append(_bp_field("📈 日ごとの勝ち越し", _bp_daily_wins(evaluation), True))
         fields.append(_bp_field("🛣️ 道の一致", _bp_path_check(path), True))
     reasons = (evaluation.get("decision") or {}).get("reasons") or []
     detail = "\n".join(reasons) or result.get("reason") or ""

@@ -46,30 +46,36 @@ def _rows(market, day, preds, acts):
     ]
 
 
-def _three_day_rows() -> pd.DataFrame:
+def _five_day_rows() -> pd.DataFrame:
     preds = [0.01, 0.02, 0.03]
     rows = (
         _rows("jp", "20261021", preds, [0.01, 0.02, 0.03])  # 順位相関 1
         + _rows("jp", "20261019", preds, [0.03, 0.02, 0.01])  # -1
         + _rows("jp", "20261020", preds, [0.01, 0.03, 0.02])  # 0.5
+        + _rows("jp", "20261023", preds, [0.01, 0.02, 0.03])  # 1
+        + _rows("jp", "20261022", preds, [0.01, 0.03, 0.02])  # 0.5
     )
     return pd.DataFrame(rows)
 
 
+# 日の順 19..23 の値 [-1, 0.5, 1, 0.5, 1]: 平均 0.4、偏差 [-1.4, 0.1, 0.6, 0.1, 0.6]
+# gamma_0 = (1.96 + 0.01 + 0.36 + 0.01 + 0.36) / 5 = 0.54
+# 手で計算した t（ラグ0）= 0.4 / sqrt(0.54 / 5) = 0.4 * sqrt(250/27)
+_FIVE_DAY_T_LAG0 = 0.4 * math.sqrt(250.0 / 27.0)
+
+
 def test_daily_rank_corr_tstat_lag0():
-    # 日ごとの値 [1, -1, 0.5]: 平均 1/6、gamma_0 = 78/36/3 = 13/18
-    # t = (1/6) / sqrt(13/18 / 3) = sqrt(54/13) / 6
-    result = daily_rank_corr_tstat(_three_day_rows(), horizon=1)
-    assert result["daily_rank_corr_n_days"] == 3
-    assert result["daily_rank_corr_t"] == pytest.approx(math.sqrt(54.0 / 13.0) / 6.0)
+    result = daily_rank_corr_tstat(_five_day_rows(), horizon=1)
+    assert result["daily_rank_corr_n_days"] == 5
+    assert result["daily_rank_corr_t"] == pytest.approx(_FIVE_DAY_T_LAG0)
 
 
 def test_daily_rank_corr_tstat_orders_days_for_lag():
-    # 日の順は 19, 20, 21 で値 [-1, 0.5, 1]。偏差 [-7/6, 1/3, 5/6]
-    # gamma_1 = (1/3 * -7/6 + 5/6 * 1/3) / 3 = -1/27
-    # 長期の分散 = 13/18 - 1/27 = 37/54、t = (1/6) / sqrt(37/54 / 3) = sqrt(162/37) / 6
-    result = daily_rank_corr_tstat(_three_day_rows(), horizon=2)
-    assert result["daily_rank_corr_t"] == pytest.approx(math.sqrt(162.0 / 37.0) / 6.0)
+    # 手で計算: 日の順の偏差 [-1.4, 0.1, 0.6, 0.1, 0.6] で
+    # gamma_1 = (0.1 * -1.4 + 0.6 * 0.1 + 0.1 * 0.6 + 0.6 * 0.1) / 5 = 0.008、
+    # 長期の分散 = 0.54 + 2 * (1 - 1/2) * 0.008 = 0.548、t = 0.4 * sqrt(5 / 0.548)
+    result = daily_rank_corr_tstat(_five_day_rows(), horizon=2)
+    assert result["daily_rank_corr_t"] == pytest.approx(0.4 * math.sqrt(1250.0 / 137.0))
 
 
 def test_daily_rank_corr_tstat_none_with_one_day():
@@ -94,10 +100,10 @@ def test_daily_rank_corr_tstat_empty_rows():
 def test_mean_matches_baseline_daily_rank_corr():
     from src.prediction.baseline_metrics import baseline_metrics, daily_rank_corr_items
 
-    rows = _three_day_rows()
+    rows = _five_day_rows()
     corrs = [c for _, c in daily_rank_corr_items(rows)]
     assert sum(corrs) / len(corrs) == pytest.approx(baseline_metrics(rows)["daily_rank_corr"])
-    assert baseline_metrics(rows)["daily_rank_corr"] == pytest.approx(1.0 / 6.0)
+    assert baseline_metrics(rows)["daily_rank_corr"] == pytest.approx(0.4)
 
 
 def _acc_rows() -> pd.DataFrame:
@@ -107,6 +113,8 @@ def _acc_rows() -> pd.DataFrame:
         ("20261019_223000", [0.01, 0.02, 0.03]),
         ("20261020_223000", [0.03, 0.02, 0.01]),
         ("20261021_223000", [0.01, 0.03, 0.02]),
+        ("20261022_223000", [0.01, 0.03, 0.02]),
+        ("20261023_223000", [0.01, 0.02, 0.03]),
     ):
         for sym, p, a in zip(("7203", "6758", "9984"), preds, acts):
             rows.append(
@@ -143,12 +151,13 @@ def test_accuracy_report_four_week_t_and_days():
     tstat = four_week_rank_corr_tstat(_acc_rows(), 1)
     assert tstat["window"] == "four_week"
     assert tstat["lag"] == 0
-    # 全体は jp の3日と us の1日（順位相関 1）の4日
-    assert tstat["daily_rank_corr_n_days"] == 4
+    # 全体は jp の5日と us の1日（順位相関 1）の6つ。取引日は5日
+    assert tstat["daily_rank_corr_n_days"] == 6
+    assert tstat["daily_rank_corr_n_trading_days"] == 5
     assert tstat["daily_rank_corr_t"] is not None
     jp = tstat["by_market"]["jp"]
-    assert jp["daily_rank_corr_n_days"] == 3
-    assert jp["daily_rank_corr_t"] == pytest.approx(math.sqrt(54.0 / 13.0) / 6.0)
+    assert jp["daily_rank_corr_n_days"] == 5
+    assert jp["daily_rank_corr_t"] == pytest.approx(_FIVE_DAY_T_LAG0)
     assert tstat["by_market"]["us"] == {
         "daily_rank_corr_t": None,
         "daily_rank_corr_n_days": 1,
@@ -188,10 +197,8 @@ def test_daily_json_has_t_for_production_and_challenger(tmp_path):
         )
     for model in ("production", "challenger"):
         tstat = pending.sections[model]["1"]["daily_rank_corr_tstat"]
-        assert tstat["daily_rank_corr_n_days"] == 4
-        assert tstat["by_market"]["jp"]["daily_rank_corr_t"] == pytest.approx(
-            math.sqrt(54.0 / 13.0) / 6.0
-        )
+        assert tstat["daily_rank_corr_n_days"] == 6
+        assert tstat["by_market"]["jp"]["daily_rank_corr_t"] == pytest.approx(_FIVE_DAY_T_LAG0)
         # four_week の欄の形は変えない
         assert "daily_rank_corr_t" not in pending.sections[model]["1"]["four_week"]
 
@@ -205,12 +212,12 @@ def test_shadow_fields_overall_and_by_market():
     from src.prediction.shadow_evaluation import _rank_corr_t_fields
 
     fields = _rank_corr_t_fields("challenger", _acc_rows(), 1)
-    assert fields["challenger_daily_rank_corr_n_days"] == 4
+    assert fields["challenger_daily_rank_corr_n_days"] == 6
     assert fields["challenger_daily_rank_corr_t"] is not None
     jp = fields["challenger_daily_rank_corr_by_market"]["jp"]
-    assert jp["daily_rank_corr"] == pytest.approx(1.0 / 6.0)
-    assert jp["daily_rank_corr_n_days"] == 3
-    assert jp["daily_rank_corr_t"] == pytest.approx(math.sqrt(54.0 / 13.0) / 6.0)
+    assert jp["daily_rank_corr"] == pytest.approx(0.4)
+    assert jp["daily_rank_corr_n_days"] == 5
+    assert jp["daily_rank_corr_t"] == pytest.approx(_FIVE_DAY_T_LAG0)
     us = fields["challenger_daily_rank_corr_by_market"]["us"]
     assert us["daily_rank_corr"] == pytest.approx(1.0)
     assert us["daily_rank_corr_t"] is None
@@ -268,35 +275,91 @@ def test_t_none_with_one_trading_day_two_markets():
 
 
 def test_n_trading_days_counts_distinct_days():
-    result = daily_rank_corr_tstat(_three_day_rows(), horizon=1)
-    assert result["daily_rank_corr_n_trading_days"] == 3
-    assert result["daily_rank_corr_t"] == pytest.approx(math.sqrt(54.0 / 13.0) / 6.0)
+    result = daily_rank_corr_tstat(_five_day_rows(), horizon=1)
+    assert result["daily_rank_corr_n_trading_days"] == 5
+    assert result["daily_rank_corr_t"] == pytest.approx(_FIVE_DAY_T_LAG0)
 
 
 def test_n_trading_days_without_market_prefix():
     preds = [0.01, 0.02, 0.03]
+    days = (
+        ("20261019", [0.01, 0.02, 0.03]),
+        ("20261020", [0.01, 0.03, 0.02]),
+        ("20261021", [0.01, 0.02, 0.03]),
+        ("20261022", [0.01, 0.03, 0.02]),
+        ("20261023", [0.01, 0.02, 0.03]),
+    )
     rows = [
         {"date": day, "predicted_ratio": p, "actual_ratio": a}
-        for day, acts in (("20261019", [0.01, 0.02, 0.03]), ("20261020", [0.01, 0.03, 0.02]))
+        for day, acts in days
         for p, a in zip(preds, acts)
     ]
     result = daily_rank_corr_tstat(pd.DataFrame(rows), horizon=1)
-    assert result["daily_rank_corr_n_trading_days"] == 2
+    assert result["daily_rank_corr_n_trading_days"] == 5
     assert result["daily_rank_corr_t"] is not None
 
 
-def test_two_trading_days_two_markets_keeps_t():
-    # jp・us に取引日2日（組は4つ）のときは、今のとおり4つの値から t を出す
+def _acc_market_days(markets, stamps) -> pd.DataFrame:
+    # 市場ごと・predicted_at ごとに3銘柄。日ごとの順位相関は 1 と 0.5 を交互に置く
     preds = [0.01, 0.02, 0.03]
+    acts_cycle = ([0.01, 0.02, 0.03], [0.01, 0.03, 0.02])
     rows = []
+    for market in markets:
+        for i, at in enumerate(stamps):
+            for j, (p, a) in enumerate(zip(preds, acts_cycle[i % 2])):
+                rows.append(
+                    {
+                        "market": market,
+                        "symbol": f"{market}{j}",
+                        "model_name": "production",
+                        "predicted_at": at,
+                        "horizon": 1,
+                        "predicted_ratio": p,
+                        "actual_ratio": a,
+                        "direction_match": True,
+                    }
+                )
+    return pd.DataFrame(rows)
+
+
+def test_two_trading_days_two_markets_t_none():
+    # 12-17 の採点（results/accuracy/2026-12-17.json:1561-1579）の形: jp・us に取引日2日。
+    # 値が4つあっても取引日が5日に届かないので、全体も市場ごとも t は出さない（#3510）
+    from src.prediction.accuracy_report import four_week_rank_corr_tstat
+
+    rows = _acc_market_days(("jp", "us"), ("20261208_223000", "20261209_223000"))
+    tstat = four_week_rank_corr_tstat(rows, 1)
+    assert tstat["daily_rank_corr_n_days"] == 4
+    assert tstat["daily_rank_corr_n_trading_days"] == 2
+    assert tstat["daily_rank_corr_t"] is None
     for market in ("jp", "us"):
-        rows += _rows(market, "20261208", preds, [0.01, 0.02, 0.03])  # 1
-        rows += _rows(market, "20261209", preds, [0.01, 0.03, 0.02])  # 0.5
-    result = daily_rank_corr_tstat(pd.DataFrame(rows), horizon=1)
-    assert result["daily_rank_corr_n_days"] == 4
-    assert result["daily_rank_corr_n_trading_days"] == 2
-    # 値 [1, 1, 0.5, 0.5]: 平均 0.75、gamma_0 = 0.0625、t = 0.75 / sqrt(0.0625 / 4) = 6
-    assert result["daily_rank_corr_t"] == pytest.approx(6.0)
+        assert tstat["by_market"][market]["daily_rank_corr_n_trading_days"] == 2
+        assert tstat["by_market"][market]["daily_rank_corr_t"] is None
+
+
+def test_four_trading_days_t_none():
+    from src.prediction.accuracy_report import four_week_rank_corr_tstat
+
+    stamps = ("20261019_223000", "20261020_223000", "20261021_223000", "20261022_223000")
+    tstat = four_week_rank_corr_tstat(_acc_market_days(("jp",), stamps), 1)
+    assert tstat["daily_rank_corr_n_trading_days"] == 4
+    assert tstat["daily_rank_corr_t"] is None
+    assert tstat["by_market"]["jp"]["daily_rank_corr_n_trading_days"] == 4
+    assert tstat["by_market"]["jp"]["daily_rank_corr_t"] is None
+
+
+def test_shadow_fields_t_none_with_four_trading_day_window():
+    # 影の比べの窓が4取引日（results/accuracy/shadow/2026-W50.json の形）なら t は出さない
+    from src.prediction.shadow_evaluation import _rank_corr_t_fields
+
+    rows = _acc_rows()
+    rows = rows[rows["predicted_at"] != "20261023_223000"]
+    fields = _rank_corr_t_fields("challenger", rows, 1)
+    assert fields["challenger_daily_rank_corr_n_trading_days"] == 4
+    assert fields["challenger_daily_rank_corr_t"] is None
+    jp = fields["challenger_daily_rank_corr_by_market"]["jp"]
+    assert jp["daily_rank_corr_n_trading_days"] == 4
+    assert jp["daily_rank_corr_t"] is None
 
 
 def _acc_one_trading_day() -> pd.DataFrame:

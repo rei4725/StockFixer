@@ -260,7 +260,8 @@ def evaluate_hypothesis(
 
     - eval_start: 渡すと、data_by_symbol の表は助走の行を含むとみなし、シグナルを
       助走込みの表で作ってから、表とシグナルを eval_start 以後に切って売買を数える
-      （#3493）。None なら渡された表をそのまま評価期間として使う（サンドボックス）。
+      （#3493）。None なら渡された表をそのまま評価期間として使う（サンドボックスも
+      評価の始まりの無い古い形の窓のファイルではこちら。#3505）。
 
     - 全期間メトリクス: 銘柄あたり最低取引数を満たす銘柄のみで集計する（#625）。
       取引が 2 回だけの銘柄は Sharpe が発散するため、混ぜると平均が壊れる。
@@ -409,9 +410,8 @@ def run_factory_batch(
         pre_champion_sharpe = (
             pre_champion.portfolio_sharpe_ratio if pre_champion is not None else float("nan")
         )
-        # サンドボックスは eval_start を受け取らないため、従来どおり評価期間へ切って渡す
-        eval_data = {s: df[df.index >= eval_start] for s, df in data.items()}
-        shared_data_dir, windows_file = prepare_sandbox_data(eval_data, windows)
+        # 組み込みの仮説と同じ助走の条件で比べるため、助走込みの表と評価の始まりを渡す（#3505）
+        shared_data_dir, windows_file = prepare_sandbox_data(data, windows, eval_start=eval_start)
         try:
             claude_evaluations = generate_claude_hypotheses(
                 market,

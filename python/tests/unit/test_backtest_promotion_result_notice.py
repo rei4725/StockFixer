@@ -75,3 +75,58 @@ def test_failed_without_reason_puts_error_in_reason_field():
     value = _field(fields, "理由")["value"]
     assert value == "\nRuntimeError: 空"
     assert "None" not in value
+
+
+def _vote_evaluation() -> dict:
+    """20日の daily のうち、票に数える日は18日。外した2日はどちらも diff が正。"""
+    days = [f"2026-11-{d:02d}" for d in range(1, 21)]
+    skipped = {"2026-11-03", "2026-11-17"}
+    win_days = {"2026-11-02", "2026-11-05", "2026-11-08", "2026-11-11", "2026-11-14", "2026-11-19"}
+    daily = []
+    for day in days:
+        if day in skipped or day in win_days:
+            diff: float | None = 0.01
+        elif day == "2026-11-07":
+            diff = None
+        else:
+            diff = -0.01
+        daily.append({"date": day, "diff": diff})
+    return {
+        "daily": daily,
+        "vote_dates": [d for d in days if d not in skipped],
+        "vote_skipped": [
+            {"date": d, "reason": "jp_holiday", "n_jp_symbols": 0} for d in sorted(skipped)
+        ],
+    }
+
+
+def test_daily_wins_use_vote_dates_like_judge():
+    from src.prediction.backtest_promotion.judge import judge_win
+
+    evaluation = _vote_evaluation()
+    vote_set = set(evaluation["vote_dates"])
+    daily_diff = [
+        0.0 if d["diff"] is None else d["diff"]
+        for d in evaluation["daily"]
+        if d["date"] in vote_set
+    ]
+    decision = judge_win({}, {}, daily_diff, 0)
+    assert any("（6/18 日）" in r for r in decision.reasons)
+    _, fields = _sent({"outcome": "lost", "version": "v1", "evaluation": evaluation})
+    assert _field(fields, "日ごとの勝ち越し")["value"] == "6/18 日（票に数えない日: 2）"
+
+
+def test_daily_wins_without_skipped_days_has_no_note():
+    evaluation = _vote_evaluation()
+    evaluation["vote_skipped"] = []
+    evaluation["daily"] = [d for d in evaluation["daily"] if d["date"] in evaluation["vote_dates"]]
+    _, fields = _sent({"outcome": "lost", "version": "v1", "evaluation": evaluation})
+    assert _field(fields, "日ごとの勝ち越し")["value"] == "6/18 日"
+
+
+def test_daily_wins_without_vote_dates_count_all_days():
+    evaluation = _vote_evaluation()
+    del evaluation["vote_dates"]
+    del evaluation["vote_skipped"]
+    _, fields = _sent({"outcome": "lost", "version": "v1", "evaluation": evaluation})
+    assert _field(fields, "日ごとの勝ち越し")["value"] == "8/20 日"

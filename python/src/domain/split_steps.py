@@ -6,10 +6,13 @@
 同じ判定を使うため、shared kernel に置く。
 """
 
+from datetime import date
 from typing import List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
+
+from src.domain.business_days import count_business_days_behind, count_us_business_days_behind
 
 # 前日比の終値がこの範囲の外の足を段差とみなす
 PRICE_STEP_MIN_RATIO = 0.55
@@ -67,16 +70,39 @@ def warmup_after_steps(
     return warmup[warm_days >= pd.Timestamp(steps[-1][0])]
 
 
-def is_pending_split(step_day: np.datetime64, ratio: float, latest_day: np.datetime64) -> bool:
+def _business_days_apart(
+    step_day: np.datetime64, latest_day: np.datetime64, market: Optional[str]
+) -> int:
+    """段差の日と最新の足の日の間の営業日の数。jp・us はその市場の休場日も除く（#3511）。"""
+    if market not in ("jp", "us"):
+        return abs(int(np.busday_count(step_day, latest_day)))
+    first, last = sorted(
+        (
+            np.datetime64(step_day, "D").astype(date),
+            np.datetime64(latest_day, "D").astype(date),
+        )
+    )
+    if market == "jp":
+        return count_business_days_behind(first, last, "jp")
+    return count_us_business_days_behind(first, last)
+
+
+def is_pending_split(
+    step_day: np.datetime64,
+    ratio: float,
+    latest_day: np.datetime64,
+    market: Optional[str] = None,
+) -> bool:
     """
     記録がまだ無い分割・併合とみなす段差か（#2031）。
 
     yfinance は分割の記録と過去の足の調整を数日遅れて入れることがある。比が単純な分割・併合の比
     （1/n か n、n=2〜10）に SPLIT_RATIO_TOLERANCE の内で近く、段差の日が最新の足から
     SPLIT_RECORD_NEAR_WEEKDAYS 営業日以内なら、記録待ちの分割とする。それを過ぎても記録が
-    来なければ本当の値動きとする。
+    来なければ本当の値動きとする。market が jp・us なら、営業日は domain/business_days の
+    その市場の数え方で数え、休場日を数えない。ほかと None は土日だけを除く（#3511）。
     """
-    if abs(int(np.busday_count(step_day, latest_day))) > SPLIT_RECORD_NEAR_WEEKDAYS:
+    if _business_days_apart(step_day, latest_day, market) > SPLIT_RECORD_NEAR_WEEKDAYS:
         return False
     return any(
         min(abs(ratio * n - 1.0), abs(ratio / n - 1.0)) <= SPLIT_RATIO_TOLERANCE
@@ -85,12 +111,16 @@ def is_pending_split(step_day: np.datetime64, ratio: float, latest_day: np.datet
 
 
 def pending_split_steps(
-    df: Optional[pd.DataFrame], latest: pd.Timestamp
+    df: Optional[pd.DataFrame], latest: pd.Timestamp, market: Optional[str] = None
 ) -> List[Tuple[str, float]]:
-    """df の足の段差のうち、最新の足の日 latest から見て記録待ちの分割とみなすものを返す（#2035）。"""
+    """
+    df の足の段差のうち、最新の足の日 latest から見て記録待ちの分割とみなすものを返す（#2035）。
+
+    market を渡すと、その市場の営業日で段差の日から latest までを数える（#3511）。
+    """
     latest_day = day_index(pd.DatetimeIndex([latest]))[0].to_datetime64().astype("datetime64[D]")
     return [
         (day, ratio)
         for day, ratio in find_price_steps(df)
-        if is_pending_split(np.datetime64(day, "D"), ratio, latest_day)
+        if is_pending_split(np.datetime64(day, "D"), ratio, latest_day, market)
     ]
