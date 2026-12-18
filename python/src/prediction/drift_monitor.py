@@ -158,15 +158,36 @@ def _load_weekly_up_rates(
         except Exception as e:
             logger.error("週次の上げ率の集計失敗: %s", e, exc_info=True)
             raise
+    return _weekly_up_rates(runs, by_market=by_market)
+
+
+def _weekly_up_rates(runs: pd.DataFrame, by_market: bool = False) -> pd.DataFrame:
+    """予想の回ごとの上げの数を、JST の予想の日と週で束ねる（#3389・#3539）。
+
+    週の上げ率に加え、週の日の数と、予想の上げ率が UP_RATE_LOW〜UP_RATE_HIGH の外の日の数を
+    返す。日は週と同じ JST の予想の日で切る。
+
+    Returns:
+        DataFrame [(market,) week_start, predicted_up_rate, actual_up_rate,
+        skewed_days, n_days]。空なら空 DataFrame。
+    """
     if runs.empty or "predicted_at" not in runs.columns:
         return pd.DataFrame()
+    runs = runs.copy()
     days = pd.to_datetime(runs["predicted_at"].astype(str).map(jst_day), format="%Y%m%d")
+    runs["day"] = days.dt.strftime("%Y-%m-%d")
     runs["week_start"] = (days - pd.to_timedelta(days.dt.weekday, unit="D")).dt.strftime("%Y-%m-%d")
     keys = ["market", "week_start"] if by_market else ["week_start"]
+    daily = runs.groupby(keys + ["day"], as_index=False)[["pred_up", "n"]].sum()
+    day_rate = daily["pred_up"] / daily["n"]
+    daily["skewed_days"] = ((day_rate < UP_RATE_LOW) | (day_rate > UP_RATE_HIGH)).astype(int)
+    daily["n_days"] = 1
+    day_counts = daily.groupby(keys, as_index=False)[["skewed_days", "n_days"]].sum()
     weekly = runs.groupby(keys, as_index=False)[["pred_up", "act_up", "n"]].sum()
     weekly["predicted_up_rate"] = weekly["pred_up"] / weekly["n"]
     weekly["actual_up_rate"] = weekly["act_up"] / weekly["n"]
-    return weekly[keys + ["predicted_up_rate", "actual_up_rate"]]
+    weekly = weekly.merge(day_counts, on=keys, how="left")
+    return weekly[keys + ["predicted_up_rate", "actual_up_rate", "skewed_days", "n_days"]]
 
 
 def _with_up_rates(weekly: pd.DataFrame, horizon: int, by_market: bool = False) -> pd.DataFrame:
@@ -270,12 +291,23 @@ def _rate_or_none(row: pd.Series, column: str) -> Optional[float]:
     return float(value)
 
 
+def _mostly_skewed_days(row: pd.Series) -> bool:
+    """予想の上げ率が線の外の日が、週の日の半分以上か（#3539）。数えられなければ偽。"""
+    skewed_days = _rate_or_none(row, "skewed_days")
+    n_days = _rate_or_none(row, "n_days")
+    if skewed_days is None or n_days is None or n_days <= 0:
+        return False
+    return skewed_days * 2 >= n_days
+
+
 def _one_sided(weekly: pd.DataFrame, weeks: int) -> _OneSided:
     """当週と平均に入った週のうち、予想の上げ率が UP_RATE_LOW〜UP_RATE_HIGH の外の週を拾う。
 
     予想がほぼ一方の向きの週は、向きの的中率がその週の相場の上げの割合（か 1 からそれを
     引いた値）とほぼ同じになり、モデルの腕でなく相場の向きで動く。そうした週を当週か平均に
     含むときは判定しない（#3389。shadow_evaluation と昇格の見張りと同じ見方）。
+    週の値が線の内でも、予想の日ごとの上げ率が線の外の日が週の日の半分以上ある週は
+    片寄りに数える（#3539。向きの違う日が混ざると週の値は線の内に入るため）。
     上げ率を数えられない週（欠け）は片寄りに数えない。
     """
     weekly = weekly.sort_values("week_start", ascending=False).reset_index(drop=True)
@@ -284,6 +316,8 @@ def _one_sided(weekly: pd.DataFrame, weeks: int) -> _OneSided:
     for _, row in used.iterrows():
         rate = _rate_or_none(row, "predicted_up_rate")
         if rate is not None and (rate < UP_RATE_LOW or rate > UP_RATE_HIGH):
+            skewed.append(str(row["week_start"]))
+        elif _mostly_skewed_days(row):
             skewed.append(str(row["week_start"]))
     current = weekly.iloc[0]
     return _OneSided(
