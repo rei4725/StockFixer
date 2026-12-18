@@ -166,7 +166,8 @@ def test_each_scheduled_job_is_judged_by_one_poller_only():
         if config.get("auto_schedule", True)
     ]
     assert sorted(seen) == sorted(expected)
-    assert ["weekly_optimization", "weekly_walk_forward_report"] in judged.values()
+    assert judged["recovery_long_job_poller"] == ["weekly_optimization"]
+    assert judged["recovery_wf_job_poller"] == ["weekly_walk_forward_report"]
     assert "weekly_optimization" not in judged["recovery_poller"]
     assert "weekly_walk_forward_report" not in judged["recovery_poller"]
 
@@ -211,21 +212,28 @@ def _judged_ids(qm, **kwargs) -> list:
     return [c.args[0] for c in qm.should_recover.call_args_list]
 
 
-def test_walk_forward_report_is_judged_by_long_poller_only():
-    """週の Walk-Forward レポートは長い補完の印を持ち、長い補完のポーリングだけが判定すること（#1943）"""
+def test_walk_forward_report_is_judged_by_wf_poller_only():
+    """週の Walk-Forward レポートは長い補完の印と自分のポーリングの印を持ち、週の最適化と別の
+    ポーリングだけが判定すること（#1943, #3557）"""
     import run_scheduler
 
-    assert run_scheduler.SCHEDULE_CONFIG["weekly_walk_forward_report"].get("long_recovery") is True
+    wf_config = run_scheduler.SCHEDULE_CONFIG["weekly_walk_forward_report"]
+    assert wf_config.get("long_recovery") is True
+    assert wf_config.get("own_long_recovery") is True
 
     qm = MagicMock()
     qm.should_recover.return_value = False
     qm.get_missed_past_periods.return_value = []
 
     plain = _judged_ids(qm, with_cutoff=False, long_recovery=False)
-    long_ = _judged_ids(qm, with_cutoff=False, long_recovery=True)
+    long_ = _judged_ids(
+        qm, with_cutoff=False, long_recovery=True, side_recovery=False, own_long_recovery=False
+    )
+    wf = _judged_ids(qm, with_cutoff=False, long_recovery=True, own_long_recovery=True)
 
     assert "weekly_walk_forward_report" not in plain
-    assert long_ == ["weekly_optimization", "weekly_walk_forward_report"]
+    assert long_ == ["weekly_optimization"]
+    assert wf == ["weekly_walk_forward_report"]
 
 
 def test_daily_pipeline_recovered_while_walk_forward_recovery_runs():
@@ -265,3 +273,47 @@ def test_daily_pipeline_recovered_while_walk_forward_recovery_runs():
                 t.join(timeout=_WAIT)
 
     assert ran_while_blocked == ["weekly_walk_forward_report", "daily_pipeline"]
+
+
+def test_walk_forward_recovered_while_weekly_optimization_recovery_runs():
+    """本番の設定で、週の最適化の補完が戻らない間も、WF の消えた回の補完が判定されて始まること（#3557）"""
+    import run_scheduler
+
+    config = {
+        job_id: dict(run_scheduler.SCHEDULE_CONFIG[job_id])
+        for job_id in ("weekly_optimization", "weekly_walk_forward_report")
+    }
+    release = threading.Event()
+    qm, started, ran = _blocking_queue_manager("weekly_optimization", release)
+    original = qm.should_recover.side_effect
+    judged: list = []
+
+    # WF は、週の最適化の補完が走り出した後に消えた回が見つかる（木曜 04:05 のデプロイの起き直し）
+    def _should_recover(job_id, now):
+        judged.append(job_id)
+        if job_id == "weekly_walk_forward_report" and not started.is_set():
+            return False
+        return original(job_id, now)
+
+    qm.should_recover.side_effect = _should_recover
+    jobs = _interval_jobs(config, qm)
+    threads: dict = {}
+
+    with (
+        patch.object(run_scheduler, "SCHEDULE_CONFIG", config),
+        patch.object(run_scheduler, "ping_heartbeat"),
+    ):
+        try:
+            _tick(jobs, threads)
+            assert started.wait(timeout=_WAIT)
+            judged.clear()
+            _tick(jobs, threads)
+            ran_while_blocked = list(ran)
+            judged_while_blocked = list(judged)
+        finally:
+            release.set()
+            for t in threads.values():
+                t.join(timeout=_WAIT)
+
+    assert "weekly_walk_forward_report" in judged_while_blocked
+    assert ran_while_blocked == ["weekly_optimization", "weekly_walk_forward_report"]

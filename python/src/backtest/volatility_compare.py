@@ -31,6 +31,7 @@ from src.backtest.volatility_overlay import lagged_forecast
 from src.domain.types import SymbolTask
 from src.domain.volatility_sizing import DEFAULT_VOLATILITY_SIZING, VolatilitySizingParams
 from src.utils.atomic_json import write_json_atomic
+from src.utils.japan_time import iso_week_name
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -229,8 +230,7 @@ def run_volatility_sizing_compare(
 
 def write_compare_result(result: dict[str, Any], as_of: date, output_dir: str) -> str:
     """結果を output_dir/YYYY-Www.json に書き、そのパスを返す。週は as_of の ISO 週。"""
-    iso = as_of.isocalendar()
-    week = f"{iso.year}-W{iso.week:02d}"
+    week = iso_week_name(as_of)
     path = os.path.join(output_dir, f"{week}.json")
     write_json_atomic(path, {"week": week, "as_of": as_of.isoformat(), **result})
     logger.info("値動きの量と損切りの線の比べを書いた: %s", path)

@@ -10,11 +10,12 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 from typing import Any
-from zoneinfo import ZoneInfo
+
+from src.utils.japan_time import JAPAN_TIMEZONE
 
 logger = logging.getLogger("scheduler")
 
-_JST = ZoneInfo("Asia/Tokyo")
+_JST = JAPAN_TIMEZONE
 
 
 def is_past_recovery_until(config: dict[str, Any], now: datetime) -> bool:
