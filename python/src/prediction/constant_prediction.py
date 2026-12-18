@@ -30,12 +30,19 @@ def is_constant_prediction(std: Optional[float]) -> bool:
 
 
 def _best_iteration(estimator: Any) -> Optional[int]:
-    """XGBoost は best_iteration、LightGBM は best_iteration_。取れない型は None を返す。"""
-    for name in ("best_iteration", "best_iteration_"):
-        value = getattr(estimator, name, None)
-        if value is not None:
-            return int(value)
-    return None
+    """XGBoost は best_iteration、LightGBM は best_iteration_。取れない型は None を返す。
+
+    XGBoost の値は0始まりで、0 は最初の木で止まった意味である。early stopping を使わないと
+    属性が無く None になる。LightGBM の値は1始まりで、early stopping を使わないと 0 を返す。
+    同じ 0 が逆の意味で記録に並ばないよう、LightGBM の 0 は None と書く（#3615）。
+    """
+    value = getattr(estimator, "best_iteration", None)
+    if value is not None:
+        return int(value)
+    value = getattr(estimator, "best_iteration_", None)
+    if value is None or int(value) == 0:
+        return None
+    return int(value)
 
 
 def _tree_count(estimator: Any) -> Optional[int]:
