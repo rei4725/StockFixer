@@ -8,7 +8,7 @@
 from datetime import datetime
 from typing import Any
 
-from src.orchestration.jobs.drift_record import build_not_evaluated
+from src.reporting.drift_thresholds import not_evaluated_line
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -17,17 +17,8 @@ WeeklyDriftMarks = tuple[set[tuple[str, str]] | None, str | None]
 
 
 def _not_evaluated_line(n_symbols: int, min_samples: int, changed_at: datetime | None) -> str:
-    """判定0銘柄の行を、境・最小サンプル数・銘柄数で書く。"""
-    reason = build_not_evaluated(n_symbols, min_samples, changed_at)
-    boundary = (
-        ""
-        if reason.production_changed_at is None
-        else f"版の境 {reason.production_changed_at} の後の"
-    )
-    return (
-        f"要注意の判定: 0銘柄（{boundary}採点が最小サンプル数 {reason.min_samples}"
-        f" に届かない {reason.n_below_min_samples} 銘柄）"
-    )
+    """判定0銘柄の行を、境・最小サンプル数・銘柄数で書く（Claude 講評の要約と同じ言葉、#3593）。"""
+    return not_evaluated_line(n_symbols, min_samples, changed_at)
 
 
 def weekly_drift_marks(summary: Any, changed_at: datetime | None) -> WeeklyDriftMarks:
