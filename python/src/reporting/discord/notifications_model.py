@@ -292,10 +292,12 @@ def _bp_field(name: str, value: str, inline: bool = False) -> dict:
 
 
 def _bp_metrics(m: dict | None) -> str:
+    """物差しの欄の文。順位相関は判定 judge.py と同じ daily_rank_corr を出す（#3555）。"""
     m = m or {}
+    rank = _bp_num(m.get("daily_rank_corr"))
     return (
         f"基準差 {_bp_num(m.get('hit_rate_minus_majority'))} / MAE {_bp_num(m.get('mae'))}"
-        f" / 順位相関 {_bp_num(m.get('rank_corr'))} / 上げ率 {_bp_num(m.get('predicted_up_rate'))}"
+        f" / 順位相関 {rank} / 上げ率 {_bp_num(m.get('predicted_up_rate'))}"
         f" (n={m.get('n_baseline', 0)})"
     )
 

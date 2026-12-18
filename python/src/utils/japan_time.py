@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone, tzinfo
+from datetime import date, datetime, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 JAPAN_TIMEZONE = ZoneInfo("Asia/Tokyo")
@@ -22,6 +22,12 @@ def predicted_at_to_jst(predicted_at: object, local_tz: tzinfo | None) -> dateti
     except ValueError:
         return None
     return naive.replace(tzinfo=local_tz).astimezone(JAPAN_TIMEZONE)
+
+
+def iso_week_name(day: date) -> str:
+    """日付から ISO 週の名前（YYYY-Www）を返す。年は ISO の年、週は0で2桁に埋める。"""
+    iso = day.isocalendar()
+    return f"{iso.year}-W{iso.week:02d}"
 
 
 def now_jst() -> datetime:

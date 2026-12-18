@@ -7,11 +7,11 @@
 from dataclasses import dataclass
 from datetime import date, datetime
 from enum import Enum
-from zoneinfo import ZoneInfo
 
 from src.domain.business_days import previous_jp_business_day
 from src.domain.ports import PredictionResultRepository, TradeDiffSink
 from src.utils.db.symbol_master import symbol_name_suffix
+from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -62,7 +62,7 @@ class PreCloseEvaluation:
 
 def _today_jst() -> date:
     """日本時間の今日（テストで差し替える）。"""
-    return datetime.now(ZoneInfo("Asia/Tokyo")).date()
+    return now_jst().date()
 
 
 def _run_date(predicted_at: str) -> date | None:
