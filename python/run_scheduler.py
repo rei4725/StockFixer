@@ -278,6 +278,9 @@ def _job_listener(event):
 # 週の Walk-Forward レポートも、続きからの補完が数時間かかり、木曜の日次の道と 16:30 のルールの
 # 発注の補完をふさがないため付ける（#1943）。
 # 締め（recovery_until）のあるジョブには付けない。締めのポーリングが判定するので印は効かない。
+# own_long_recovery: True の long_recovery のジョブは、週の最適化と別のポーリング
+# （recovery_wf_job_poller）で判定する。WF の補完が最適化の約29時間の補完の後ろに並び、
+# 定時の曜日（木曜）を過ぎてその週の分が欠けないため（#3557）。
 # side_recovery: True のジョブは、補完を脇のポーリング（recovery_side_job_poller）で判定する。
 # 10〜30分かかる補完で日次の道の補完をふさがず、週の最適化の約29時間の補完の後ろにも並ばないため。
 # 前日分の補完の窓（2日）を、長い補完の待ちで過ぎないようにする（#1957）。締めのあるジョブには付けない。
@@ -460,6 +463,7 @@ SCHEDULE_CONFIG = {
         # 続きから進めるので、起き直しが30分に1回でも6時間に届く数にする（#1931）
         "max_interrupted_reruns_per_period": 15,
         "long_recovery": True,
+        "own_long_recovery": True,
     },
     "daily_drift_check": {
         "func": job_daily_drift_check,
@@ -761,7 +765,11 @@ def _register_jobs(scheduler, queue_manager):
     # 別のスレッドで判定する。締めの無いほかのジョブの補完を止めないため（#1542）
     scheduler.add_job(
         lambda: _poll_recovery_jobs(
-            queue_manager, with_cutoff=False, long_recovery=True, side_recovery=False
+            queue_manager,
+            with_cutoff=False,
+            long_recovery=True,
+            side_recovery=False,
+            own_long_recovery=False,
         ),
         trigger="interval",
         minutes=5,
@@ -771,6 +779,21 @@ def _register_jobs(scheduler, queue_manager):
         max_instances=1,
     )
     logger.info("ジョブ登録: recovery_long_job_poller - 5分間隔で長い補完のジョブを補完")
+
+    # WF のレポートは、週の最適化の補完が戻らない間も判定するよう、さらに別のスレッドで判定する。
+    # 補完は定時の木曜だけなので、最適化の後ろに並ぶと木曜を過ぎてその週の分が欠ける（#3557）
+    scheduler.add_job(
+        lambda: _poll_recovery_jobs(
+            queue_manager, with_cutoff=False, long_recovery=True, own_long_recovery=True
+        ),
+        trigger="interval",
+        minutes=5,
+        id="recovery_wf_job_poller",
+        name="WF のレポートの未実行補完ポーリング",
+        coalesce=True,
+        max_instances=1,
+    )
+    logger.info("ジョブ登録: recovery_wf_job_poller - 5分間隔で WF のレポートを補完")
 
     # side_recovery のジョブ（戦略ファクトリー）は、10〜30分の補完で日次の道の補完を遅らせず、
     # 週の最適化の長い補完の後ろで前日分の窓を過ぎないよう、どちらとも別のスレッドで判定する（#1957）
@@ -796,12 +819,14 @@ def _poll_recovery_jobs(
     with_cutoff: bool | None = None,
     long_recovery: bool | None = None,
     side_recovery: bool | None = None,
+    own_long_recovery: bool | None = None,
 ):
     """所定時刻を過ぎても未実行のジョブを補完実行する（前日分も含む）
 
     with_cutoff が True なら締め（recovery_until）のあるジョブだけ、False なら締めの無いジョブだけ、
-    None なら両方を見る。long_recovery と side_recovery も同じで、True なら印のあるジョブだけ、False
-    なら印の無いジョブだけを見る。同じジョブは1つのポーリングだけが判定する（#1410, #1542, #1957）。
+    None なら両方を見る。long_recovery・side_recovery・own_long_recovery も同じで、True なら印のある
+    ジョブだけ、False なら印の無いジョブだけを見る。同じジョブは1つのポーリングだけが判定する
+    （#1410, #1542, #1957, #3557）。
     """
     # 締め（recovery_until）を持つジョブを先に回す。締めの無い長い補完（日次の道など）の後ろで
     # 自動発注の補完が締めを過ぎて飛ばされないため（#1395）。sorted は安定なので同じ組の中は今の順のまま。
@@ -817,6 +842,11 @@ def _poll_recovery_jobs(
         if long_recovery is not None and config.get("long_recovery", False) != long_recovery:
             continue
         if side_recovery is not None and config.get("side_recovery", False) != side_recovery:
+            continue
+        if (
+            own_long_recovery is not None
+            and config.get("own_long_recovery", False) != own_long_recovery
+        ):
             continue
 
         # 1つのジョブが落ちても後のジョブ（発注・約定）の補完を同じ回で進める（#1186）。

@@ -130,3 +130,56 @@ def test_daily_wins_without_vote_dates_count_all_days():
     del evaluation["vote_skipped"]
     _, fields = _sent({"outcome": "lost", "version": "v1", "evaluation": evaluation})
     assert _field(fields, "日ごとの勝ち越し")["value"] == "8/20 日"
+
+
+# 20261202_220000.json の値。混ぜた rank_corr は正、判定の daily_rank_corr は負（#3555）
+_CAND = {
+    "hit_rate_minus_majority": -0.01,
+    "mae": 0.02,
+    "rank_corr": 0.242,
+    "daily_rank_corr": -0.014,
+    "predicted_up_rate": 0.5,
+    "n_baseline": 100,
+}
+_PROD = {**_CAND, "rank_corr": 0.263, "daily_rank_corr": 0.011}
+
+
+def _rank_value(text: str) -> str:
+    return text.split("順位相関 ", 1)[1].split(" ", 1)[0]
+
+
+def test_result_notice_rank_corr_is_daily_rank_corr():
+    evaluation = {"candidate": _CAND, "production": _PROD, "path_check": {"passed": True}}
+    _, fields = _sent({"outcome": "lost", "version": "v1", "evaluation": evaluation})
+    assert _rank_value(_field(fields, "候補")["value"]) == "-0.0140"
+    assert _rank_value(_field(fields, "Production")["value"]) == "0.0110"
+
+
+def _sent_rollback(result: dict) -> list:
+    send = MagicMock(return_value=True)
+    with patch("src.reporting.discord.notifications_model.send_status_fields", send):
+        assert nm.send_backtest_promotion_rollback(result) is True
+    return send.call_args[0][1]
+
+
+def test_rollback_notice_rank_corr_is_daily_rank_corr():
+    watch = {
+        "version": "v1",
+        "live": _CAND,
+        "old_production": {"old": _PROD},
+        "compared_rows": 10,
+        "triggered": [],
+    }
+    fields = _sent_rollback({"watch": watch})
+    assert _rank_value(_field(fields, "実測")["value"]) == "-0.0140"
+    assert _rank_value(_field(fields, "旧 production")["value"]) == "0.0110"
+
+
+def test_rank_corr_without_daily_key_is_na():
+    old = {k: v for k, v in _CAND.items() if k != "daily_rank_corr"}
+    evaluation = {"candidate": old, "production": old, "path_check": {}}
+    _, fields = _sent({"outcome": "lost", "version": "v1", "evaluation": evaluation})
+    assert _rank_value(_field(fields, "候補")["value"]) == "N/A"
+    fields = _sent_rollback({"watch": {"live": old, "old_production": {"old": old}}})
+    assert _rank_value(_field(fields, "実測")["value"]) == "N/A"
+    assert _rank_value(_field(fields, "旧 production")["value"]) == "N/A"
