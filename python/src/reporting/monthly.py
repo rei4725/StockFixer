@@ -48,6 +48,7 @@ from src.reporting.monthly_regime_leverage import RegimeLeverageRowsLoader, regi
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
 from src.reporting.monthly_settle import settle_lines
 from src.reporting.monthly_shadow_weeks import shadow_weeks_lines
+from src.reporting.monthly_unified_training import unified_training_lines
 from src.reporting.monthly_wf_market import wf_market_lines
 from src.reporting.types import MonthlyReportSummary, WfMarketKPI
 from src.utils.data_path_utils import get_results_dir
@@ -456,6 +457,9 @@ def save_monthly_report_to_file(
             str(Path(get_results_dir()) / "prediction_coverage"), summary.target_month
         ),
         *ops_alerts_lines(str(Path(get_results_dir()) / "ops_alerts"), summary.target_month),
+        *unified_training_lines(
+            str(Path(get_results_dir()) / "unified_training"), summary.target_month
+        ),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")

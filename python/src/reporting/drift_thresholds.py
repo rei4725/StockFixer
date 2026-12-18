@@ -32,6 +32,11 @@ DRIFT_HIT_RATE_MARGIN_REFERENCE_SAMPLES = 20
 # 10-26〜10-29 のふだんの日は 23〜47 / 約700 銘柄（3〜7%）、10-25 より前の傷んだ日は
 # 約694 / 700 銘柄（99%）。ふだんの日の上の端の約2倍にとる
 DRIFT_WARN_SHARE_DEFAULT = "0.15"
+# 週報の前週比の改善・悪化の上位に並べる銘柄の、1週あたりの採点の件数の下限（#3607）。
+# 週の採点は全5回（orchestration/jobs/weekly.py）なので、1銘柄の週の件数はたいてい5以下で、
+# min_samples の10には届かない。5回の過半数の3件にとり、1〜2件の週（休場・採点の欠け）の
+# ±50%〜±100% の差が上位の先頭に来るのを防ぐ
+WEEKLY_DELTA_MIN_SAMPLES = 3
 
 
 @dataclass(frozen=True)

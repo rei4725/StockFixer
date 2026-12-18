@@ -11,10 +11,9 @@ import json
 import logging
 import os
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any, Optional
 
-from src.utils.atomic_json import write_json_atomic
+from src.utils.atomic_json import corrupt_path, write_json_atomic
 
 logger = logging.getLogger("scheduler")
 
@@ -54,8 +53,7 @@ def read_state_file(path: str) -> StateFileRead:
 
 def quarantine_state_file(path: str, detail: str) -> Optional[str]:
     """壊れた状態ファイルを隣へ日時つきで退避する。退避先を返し、失敗なら None。"""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    quarantine_path = f"{path}.corrupt-{stamp}"
+    quarantine_path = corrupt_path(path)
     try:
         os.replace(path, quarantine_path)
     except OSError:
