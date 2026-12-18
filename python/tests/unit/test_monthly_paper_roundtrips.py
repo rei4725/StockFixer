@@ -121,7 +121,43 @@ def test_lines_count_unadjusted_symbols():
 
     lines = paper_roundtrip_lines("2026-11", _mixed_orders, factory)
 
-    assert lines[-2] == "分割の記録が取れず直さなかった銘柄: 2 件"
+    # 取れない銘柄の往復は道別の行から外すので、行が無くなる
+    assert lines[2] == "対象の月に出た紙の往復なし"
+    assert lines[-2] == (
+        "分割の記録が取れず直さなかった銘柄: 2 件（7203, AAPL）。道別の数字から外した往復: 2 件"
+    )
+
+
+def test_lines_drop_trips_of_unadjusted_symbol():
+    # 7203 は分割の記録が取れず、分割の前の 100 株 1,000 円の買いに、分割の後に紙のブローカーが
+    # 直した 200 株 500 円の売りが当たって幻の負けになる。6758 は記録が取れて勝つ
+    orders = _orders(
+        _order("1", "jp", "7203", 1, 100, 1000.0, "2026-11-02 07:00"),
+        _order("2", "jp", "6758", 1, 100, 1000.0, "2026-11-02 07:00"),
+        _order("3", "jp", "7203", 2, 200, 500.0, "2026-11-10 07:00"),
+        _order("4", "jp", "6758", 2, 100, 1100.0, "2026-11-10 07:00"),
+    )
+
+    def factory(failed: list[str]):
+        def load(market: str, symbol: str):
+            if symbol == "7203":
+                failed.append(symbol)
+            return None
+
+        return load
+
+    lines = paper_roundtrip_lines("2026-11", lambda: orders, factory)
+
+    assert lines == [
+        _SECTION,
+        "",
+        _HEADER,
+        _SEPARATOR,
+        "| jp | rule | 1 | 1 | 100.0% | 10,000 | - | +10.00% | - | 1 | 0 |",
+        "",
+        "分割の記録が取れず直さなかった銘柄: 1 件（7203）。道別の数字から外した往復: 1 件",
+        "",
+    ]
 
 
 def test_lines_no_trips_in_month():
