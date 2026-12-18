@@ -26,6 +26,7 @@ from src.reporting.discord.webhook_sender import (
     send_text_file_chunked,
     send_webhook_text_chunked,
 )
+from src.reporting.drift_thresholds import WEEKLY_DELTA_MIN_SAMPLES
 from src.reporting.json_reports import finite_number
 from src.utils.db.symbol_master import symbol_name_suffix
 from src.utils.japan_time import format_jst
@@ -215,41 +216,7 @@ def send_weekly_report(
     if not snapshots_df.empty:
         weeks = sorted(snapshots_df["week_start"].unique(), reverse=True)
         if len(weeks) >= 2:
-            prev_week = weeks[1]
-            cols = ["market", "symbol", "direction_accuracy"]
-            latest_df = snapshots_df[snapshots_df["week_start"] == weeks[0]][cols]
-            prev_df = snapshots_df[snapshots_df["week_start"] == prev_week][cols].rename(
-                columns={"direction_accuracy": "prev_accuracy"}
-            )
-
-            merged = latest_df.merge(prev_df, on=["market", "symbol"], how="inner")
-            if not merged.empty:
-                merged["delta"] = merged["direction_accuracy"] - merged["prev_accuracy"]
-
-                top_improved = merged.nlargest(5, "delta")
-                top_worsened = merged.nsmallest(5, "delta")
-
-                lines.append(f"\n**前週比 Hit Rate 変化（比較週: {prev_week}）**")
-
-                lines.append("改善上位 5 銘柄:")
-                for _, r in top_improved.iterrows():
-                    sign = "+" if r["delta"] >= 0 else ""
-                    lines.append(
-                        f"• `{r['market']}/{r['symbol']}`"
-                        f"{symbol_name_suffix(r['market'], r['symbol'])} "
-                        f"{r['prev_accuracy']:.1%} → {r['direction_accuracy']:.1%} "
-                        f"({sign}{r['delta']:.1%})"
-                    )
-
-                lines.append("悪化上位 5 銘柄:")
-                for _, r in top_worsened.iterrows():
-                    sign = "+" if r["delta"] >= 0 else ""
-                    lines.append(
-                        f"• `{r['market']}/{r['symbol']}`"
-                        f"{symbol_name_suffix(r['market'], r['symbol'])} "
-                        f"{r['prev_accuracy']:.1%} → {r['direction_accuracy']:.1%} "
-                        f"({sign}{r['delta']:.1%})"
-                    )
+            lines.extend(_week_over_week_lines(snapshots_df, weeks[0], weeks[1]))
 
         # 全体 Hit Rate の週次トレンドで連続低下を検出（N=3 週）。
         # 月報のドリフト検知と同じ線（DRIFT_ALERT_THRESHOLD）で、最も古い週から今の週への
@@ -299,6 +266,58 @@ def send_weekly_report(
         lines.append(llm_review)
 
     return send_webhook_text_chunked("\n".join(lines))
+
+
+def _week_over_week_lines(snapshots_df: Any, latest_week: Any, prev_week: Any) -> list[str]:
+    """前週比の改善・悪化の上位5銘柄の行。両週とも件数が下限に届く銘柄だけを並べる（#3607）。
+
+    下限は WEEKLY_DELTA_MIN_SAMPLES。行に両週の N を書き、届かず外した銘柄の数を1行で書く。
+    n_samples の列が無い記録は件数0とみなす。
+    """
+    import pandas as pd
+
+    cols = ["market", "symbol", "direction_accuracy", "n_samples"]
+    snaps = snapshots_df
+    if "n_samples" not in snaps.columns:
+        snaps = snaps.assign(n_samples=0)
+    latest_df = snaps[snaps["week_start"] == latest_week][cols]
+    prev_df = snaps[snaps["week_start"] == prev_week][cols].rename(
+        columns={"direction_accuracy": "prev_accuracy", "n_samples": "prev_n"}
+    )
+    merged = latest_df.merge(prev_df, on=["market", "symbol"], how="inner")
+    if merged.empty:
+        return []
+
+    lines = [f"\n**前週比 Hit Rate 変化（比較週: {prev_week}）**"]
+    min_n = WEEKLY_DELTA_MIN_SAMPLES
+    n_now = pd.to_numeric(merged["n_samples"], errors="coerce").fillna(0)
+    n_prev = pd.to_numeric(merged["prev_n"], errors="coerce").fillna(0)
+    enough = (n_now >= min_n) & (n_prev >= min_n)
+    eligible = merged[enough].copy()
+    n_excluded = int((~enough).sum())
+    if eligible.empty:
+        lines.append(
+            f"両週とも件数が下限 {min_n} 件に届く銘柄が無く、上位を並べない（{len(merged)}銘柄）"
+        )
+        return lines
+
+    eligible["delta"] = eligible["direction_accuracy"] - eligible["prev_accuracy"]
+    for title, top in (
+        ("改善上位 5 銘柄:", eligible.nlargest(5, "delta")),
+        ("悪化上位 5 銘柄:", eligible.nsmallest(5, "delta")),
+    ):
+        lines.append(title)
+        for _, r in top.iterrows():
+            sign = "+" if r["delta"] >= 0 else ""
+            lines.append(
+                f"• `{r['market']}/{r['symbol']}`"
+                f"{symbol_name_suffix(r['market'], r['symbol'])} "
+                f"{r['prev_accuracy']:.1%} → {r['direction_accuracy']:.1%} "
+                f"({sign}{r['delta']:.1%}) N={int(r['prev_n'])}→{int(r['n_samples'])}"
+            )
+    if n_excluded:
+        lines.append(f"下限 {min_n} 件に届かず外した銘柄: {n_excluded}")
+    return lines
 
 
 def _record_value(value: Any) -> str:
