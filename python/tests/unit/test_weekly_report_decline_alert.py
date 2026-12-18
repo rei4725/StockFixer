@@ -108,5 +108,65 @@ class TestWeeklyReportDeclineAlert(unittest.TestCase):
         self.assertIn("線 5.0%", line)
 
 
+def _weighted_snapshots(weeks: dict[str, tuple[float, float]]) -> pd.DataFrame:
+    """週ごとに 5件の銘柄 A と 1件の銘柄 B を置く（値は A・B の正解率）。"""
+    rows = []
+    for week, (acc_a, acc_b) in weeks.items():
+        rows.append(
+            {
+                "week_start": week,
+                "market": "jp",
+                "symbol": "A",
+                "direction_accuracy": acc_a,
+                "n_samples": 5,
+            }
+        )
+        rows.append(
+            {
+                "week_start": week,
+                "market": "jp",
+                "symbol": "B",
+                "direction_accuracy": acc_b,
+                "n_samples": 1,
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def _send_snapshots(snapshots: pd.DataFrame) -> str:
+    from src.reporting.discord.discord_utils import send_weekly_report
+
+    with patch(
+        "src.reporting.discord.webhook_sender.send_webhook_text", return_value=True
+    ) as mock_send:
+        sent = send_weekly_report(
+            accuracy_df=_accuracy_df(),
+            diff_summary={"tracked_count": 0},
+            snapshots_df=snapshots,
+        )
+    assert sent is True
+    return "\n".join(call.args[0] for call in mock_send.call_args_list)
+
+
+class TestWeeklyReportDeclineAlertWeighted(unittest.TestCase):
+    """週の平均を件数で重み付けする（#3623）"""
+
+    def test_no_alert_when_only_simple_mean_declines(self):
+        # 単純平均 0.70 → 0.50 → 0.35、件数の重み 0.567 → 0.567 → 0.583
+        snaps = _weighted_snapshots(
+            {"2026-11-09": (0.5, 0.9), "2026-11-16": (0.6, 0.4), "2026-11-23": (0.7, 0.0)}
+        )
+        self.assertNotIn(_ALERT, _send_snapshots(snaps))
+
+    def test_alert_when_only_weighted_mean_declines(self):
+        # 単純平均 0.35 → 0.50 → 0.70、件数の重み 0.583 → 0.567 → 0.500
+        snaps = _weighted_snapshots(
+            {"2026-11-09": (0.7, 0.0), "2026-11-16": (0.6, 0.4), "2026-11-23": (0.4, 1.0)}
+        )
+        text = _send_snapshots(snaps)
+        line = next(line for line in text.splitlines() if _ALERT in line)
+        self.assertIn("58.3% → 56.7% → 50.0%", line)
+
+
 if __name__ == "__main__":
     unittest.main()
