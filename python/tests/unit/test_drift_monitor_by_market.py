@@ -171,6 +171,17 @@ def _insert(con, market: str, symbol: str, jst_day: date, hit: bool) -> None:
             datetime.now(),
         ],
     )
+    # 逆の向きの予想を1件足し、日ごとの上げ率を 0.5 にする（#3539）。direction_match が
+    # 欠けた行は的中率の集計に入らないので、当たり外れの数は変えない
+    con.execute(
+        """
+        INSERT INTO prediction_accuracy
+            (market, symbol, model_name, predicted_at, horizon,
+             predicted_ratio, actual_ratio, direction_match, checked_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        [market, symbol + "_X", "production", predicted_at, 1, -pred, pred, None, datetime.now()],
+    )
 
 
 @patch("src.prediction.drift_monitor.load_weekly_accuracy_snapshots", return_value=pd.DataFrame())
