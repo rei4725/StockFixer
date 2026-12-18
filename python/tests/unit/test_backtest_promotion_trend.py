@@ -234,7 +234,7 @@ def _table(*records):
 def test_added_columns_are_on_the_right_and_base_columns_are_kept():
     df = _table(_judged("a", "MAE が production を上回らない"), _skipped("b"))
 
-    assert list(df.columns) == list(_BASE_DTYPES) + _JUDGED + _MARKET_METRICS
+    assert list(df.columns) == list(_BASE_DTYPES) + _JUDGED + _MARKET_METRICS + _OVERLAP
     # 文字の列の型は pandas の版で object か str になるので、数と印の列だけを比べる
     for column, dtype in _BASE_DTYPES.items():
         if dtype != "object":
@@ -281,27 +281,88 @@ def test_added_columns_are_missing_when_keys_are_missing():
 
 def test_judged_columns_remain_without_any_market():
     df = _table(_skipped("b"))
-    assert list(df.columns)[-4:] == _JUDGED
+    assert list(df.columns)[-8:-4] == _JUDGED
     assert all(df.iloc[0][c] is pd.NA for c in _JUDGED)
 
 
 def test_added_columns_write_null_for_missing_and_zero_for_zero():
     df = _table(_judged("a"), _skipped("b"))
     n_added = len(_JUDGED + _MARKET_METRICS)
+    end = -len(_OVERLAP)  # 最も右の重なりの列（#3572）の手前までを切り出す
 
     lines = format_backtest_promotion_markdown(df).splitlines()
-    cells = [[c.strip() for c in line.strip("|").split("|")][-n_added:] for line in lines]
+    cells = [
+        [c.strip() for c in line.strip("|").split("|")][-n_added + end : end] for line in lines
+    ]
     assert cells[0] == _JUDGED + _MARKET_METRICS
     assert cells[2][:4] == ["0.011", "0.012", "-0.037", "0"]
     assert cells[2][-2:] == ["null", "1"]
     assert cells[3] == ["null"] * n_added
 
     csv_lines = format_backtest_promotion_csv(df).splitlines()
-    csv_cells = [line.split(",")[-n_added:] for line in csv_lines]
+    csv_cells = [line.split(",")[-n_added + end : end] for line in csv_lines]
     assert csv_cells[0] == _JUDGED + _MARKET_METRICS
     assert csv_cells[1][:4] == ["0.011", "0.012", "-0.037", "0.0"]
     assert csv_cells[1][-2:] == ["null", "1.0"]
     assert csv_cells[2] == ["null"] * n_added
+
+
+_OVERLAP = [
+    "production_overlap_days",
+    "production_trained_at",
+    "production_train_end_date",
+    "stale_features_nights",
+]
+
+
+def _not_comparable(started_at, overlap, stale):
+    """production の学習と取っておく日が重なり、比べずに終えた回（#2957）。"""
+    record = _skipped(started_at)
+    record.update(
+        outcome="not_comparable",
+        reason="重なり",
+        production_trained_at="2026-12-07T01:23:45+00:00",
+        production_train_end_date="2026-12-05",
+        production_overlap_days=overlap,
+        stale_features_nights=stale,
+    )
+    return record
+
+
+def test_overlap_columns_are_on_the_far_right():
+    df = _table(_judged("a"), _skipped("b"))
+    assert list(df.columns) == list(_BASE_DTYPES) + _JUDGED + _MARKET_METRICS + _OVERLAP
+    assert str(df["production_overlap_days"].dtype) == "Int64"
+    assert str(df["stale_features_nights"].dtype) == "Int64"
+
+
+def test_overlap_days_keep_zero_apart_from_missing():
+    df = _table(_not_comparable("a", 8, None), _not_comparable("b", 0, 0), _skipped("c"))
+
+    assert df.iloc[0]["production_overlap_days"] == 8
+    assert df.iloc[0]["production_trained_at"] == "2026-12-07T01:23:45+00:00"
+    assert df.iloc[0]["production_train_end_date"] == "2026-12-05"
+    assert df.iloc[0]["stale_features_nights"] is pd.NA
+    assert df.iloc[1]["production_overlap_days"] == 0
+    assert df.iloc[1]["stale_features_nights"] == 0
+    # 文字の列の欠けは pandas の版で NA か nan になるので pd.isna で見る
+    for column in _OVERLAP:
+        assert pd.isna(df.iloc[2][column]), column
+    assert df.iloc[2]["production_overlap_days"] is pd.NA
+    assert df.iloc[2]["stale_features_nights"] is pd.NA
+
+    lines = format_backtest_promotion_markdown(df).splitlines()
+    cells = [[c.strip() for c in line.strip("|").split("|")][-4:] for line in lines]
+    assert cells[0] == _OVERLAP
+    assert cells[2] == ["8", "2026-12-07T01:23:45+00:00", "2026-12-05", "null"]
+    assert cells[3] == ["0", "2026-12-07T01:23:45+00:00", "2026-12-05", "0"]
+    assert cells[4] == ["null"] * 4
+
+    csv_cells = [line.split(",")[-4:] for line in format_backtest_promotion_csv(df).splitlines()]
+    assert csv_cells[0] == _OVERLAP
+    assert csv_cells[1] == ["8", "2026-12-07T01:23:45+00:00", "2026-12-05", "null"]
+    assert csv_cells[2] == ["0", "2026-12-07T01:23:45+00:00", "2026-12-05", "0"]
+    assert csv_cells[3] == ["null"] * 4
 
 
 def test_markdown_writes_null_for_missing():
