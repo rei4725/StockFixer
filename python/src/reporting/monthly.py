@@ -43,6 +43,7 @@ from src.reporting.monthly_paper_roundtrips import (
 )
 from src.reporting.monthly_paper_weeks import paper_weeks_lines
 from src.reporting.monthly_pre_close import pre_close_lines
+from src.reporting.monthly_prediction_coverage import prediction_coverage_lines
 from src.reporting.monthly_regime_leverage import RegimeLeverageRowsLoader, regime_leverage_lines
 from src.reporting.monthly_rule_accuracy import rule_accuracy_lines
 from src.reporting.monthly_settle import settle_lines
@@ -450,6 +451,9 @@ def save_monthly_report_to_file(
         *data_fetch_lines(str(Path(get_results_dir()) / "data_fetch"), summary.target_month),
         *backtest_promotion_lines(
             str(Path(get_results_dir()) / "backtest_promotion"), summary.target_month
+        ),
+        *prediction_coverage_lines(
+            str(Path(get_results_dir()) / "prediction_coverage"), summary.target_month
         ),
         *ops_alerts_lines(str(Path(get_results_dir()) / "ops_alerts"), summary.target_month),
     ]
