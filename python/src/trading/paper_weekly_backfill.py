@@ -14,7 +14,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, Optional, Sequence
 
 from src.utils.atomic_json import write_json_atomic
-from src.utils.japan_time import iso_week_name
+from src.utils.japan_time import iso_week_day, iso_week_name
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -190,8 +190,7 @@ def _is_old_deposit_basis(
 
 def _week_end_of(week: str) -> date:
     """ISO 週の名前（YYYY-Www）からその週の金曜を返す。"""
-    year, number = week.split("-W")
-    return date.fromisocalendar(int(year), int(number), 5)
+    return iso_week_day(week, 5)
 
 
 def _review_week(

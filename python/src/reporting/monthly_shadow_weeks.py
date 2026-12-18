@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 from src.reporting.monthly_format import _pct, _pt, _value
 from src.reporting.shadow_trend import is_short_window, is_unmeasured, load_shadow_trend
+from src.utils.japan_time import iso_week_day
 
 SHADOW_WEEKS_SECTION = "## 影の比べの週"
 _NO_DATA = "影の比べの週データなし"
@@ -29,8 +30,7 @@ _HEADER = (
 def _week_monday(week: str) -> Optional[date]:
     """'YYYY-Www' を、その週の月曜に直す（読めなければ None）。"""
     try:
-        year, number = week.split("-W")
-        return date.fromisocalendar(int(year), int(number), 1)
+        return iso_week_day(week, 1)
     except ValueError:
         return None
 
