@@ -26,6 +26,7 @@ from src.reporting.kpi import (
     predicted_jst_date,
     window_start_jst,
 )
+from src.reporting.monthly_backtest_promotion import backtest_promotion_lines
 from src.reporting.monthly_data_fetch import data_fetch_lines
 from src.reporting.monthly_direction import direction_lines
 from src.reporting.monthly_drift import drift_section_lines
@@ -447,6 +448,9 @@ def save_monthly_report_to_file(
         *index_strategies_lines(index_strategies_dir, summary.target_month),
         *settle_lines(str(Path(get_results_dir()) / "settle"), summary.target_month),
         *data_fetch_lines(str(Path(get_results_dir()) / "data_fetch"), summary.target_month),
+        *backtest_promotion_lines(
+            str(Path(get_results_dir()) / "backtest_promotion"), summary.target_month
+        ),
         *ops_alerts_lines(str(Path(get_results_dir()) / "ops_alerts"), summary.target_month),
     ]
 
