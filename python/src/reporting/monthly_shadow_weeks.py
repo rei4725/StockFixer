@@ -4,6 +4,7 @@
 月に何週勝てず、ゲートを何の理由で飛ばしたかを月の単位で読めなかった。週の月曜が対象の月に
 入る週を1行ずつ書き、表の下に月の週数・challenger が勝った週の数・昇格した週の数を書く。
 比べていない週（shadow_trend.is_unmeasured）があれば、月の週数の後ろに括弧で別に書く（#3500）。
+窓が短く判定を据え置いた週の勝ちは、勝った週に数えず比べていない週に入れる（#3540）。
 読むのは reporting/shadow_trend.py の load_shadow_trend で、値は変えない。
 monthly_report_trend.py は知らない節を読み飛ばすので、月報の読み返しの値は変わらない。
 """
@@ -15,7 +16,7 @@ from datetime import date
 from typing import Any, Optional
 
 from src.reporting.monthly_format import _pct, _pt, _value
-from src.reporting.shadow_trend import is_unmeasured, load_shadow_trend
+from src.reporting.shadow_trend import is_short_window, is_unmeasured, load_shadow_trend
 
 SHADOW_WEEKS_SECTION = "## 影の比べの週"
 _NO_DATA = "影の比べの週データなし"
@@ -75,10 +76,12 @@ def shadow_weeks_lines(shadow_dir: str, target_month: str) -> list[str]:
         f"| {_flag(r.promoted)} |"
         for r in df.itertuples(index=False)
     ]
-    wins = sum(1 for value in df["challenger_wins"] if value is True)
+    records = df.to_dict("records")
+    # 窓が短く判定を据え置いた週の勝ちは偶然でありうるので、勝った週に数えない（#3540）
+    wins = sum(1 for row in records if row["challenger_wins"] is True and not is_short_window(row))
     promoted = sum(1 for value in df["promoted"] if value is True)
     # 比べていない週は勝てなかった週と見分けがつかないので、月の週数と別に出す（#3500）
-    unmeasured = sum(1 for row in df.to_dict("records") if is_unmeasured(row))
+    unmeasured = sum(1 for row in records if is_unmeasured(row))
     weeks = f"{len(df)}（比べていない週: {unmeasured}）" if unmeasured else f"{len(df)}"
     count_line = f"月の週数: {weeks}、challenger が勝った週: {wins}、昇格した週: {promoted}"
     return lines + [

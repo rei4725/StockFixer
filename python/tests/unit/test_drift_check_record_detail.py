@@ -148,6 +148,25 @@ def test_flags_include_equality_like_selection(job):
     assert flags == {"MAE": (True, False), "HIT": (False, True)}
 
 
+def test_hit_rate_flag_uses_per_symbol_line_like_selection(job):
+    """20件より少ない銘柄は、選び出しと同じ広げた線で Hit Rate の印を付ける（#3538）。
+
+    基の線は 0.35。10件の銘柄の線は 0.35 - 0.20 × (sqrt(2) - 1) ≒ 0.267 で、
+    Hit Rate 0.30 は広げた線より上・基の線以下。MAE で当たったが Hit Rate では当たらない。
+    """
+    few = {**_row("jp", "FEW", 0.20, 0.30), "n_samples": 10}
+    mocks = job(_HEALTHY + [few, _row("us", "FULL", 0.20, 0.30)])
+
+    flags = {
+        s["symbol"]: (s["mae_over"], s["hit_rate_over"])
+        for s in _read_record()["triggered_symbols"]
+    }
+    assert flags == {"FEW": (True, False), "FULL": (True, True)}
+    _, mae_threshold, hit_rate_threshold = mocks["notify"].call_args.args
+    assert (mae_threshold, hit_rate_threshold) == (pytest.approx(0.03), pytest.approx(0.35))
+    assert [c.args[0].symbol for c in mocks["train"].call_args_list] == ["FEW", "FULL"]
+
+
 def test_nan_is_written_as_null(job):
     """値の欠けた側は超えておらず、JSON には null で書く。"""
     job(_HEALTHY + [_row("us", "NAN", float("nan"), 0.20)])

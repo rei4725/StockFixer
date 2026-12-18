@@ -6,6 +6,8 @@ step4、および手動実行（run_scheduler.py --run-now drift）の両方か�
 
 from datetime import datetime, timedelta, timezone
 
+import pandas as pd
+
 from src.orchestration.jobs.alert_streaks import record_drift_warn_streak
 from src.orchestration.jobs.common import _drift_check_lock, skip_if_running
 from src.orchestration.jobs.drift_record import (
@@ -22,6 +24,7 @@ from src.orchestration.jobs.drift_record import (
 )
 from src.reporting.drift_thresholds import (
     DriftThresholds,
+    hit_rate_lines,
     load_drift_thresholds,
     select_drifted_symbols,
 )
@@ -73,6 +76,19 @@ def _record_skipped_day(
             thresholds.hit_rate_threshold,
         )
     )
+
+
+def _symbol_hit_rate_lines(
+    triggered: pd.DataFrame, thresholds: DriftThresholds, base_line: float
+) -> dict[tuple[str, str], float] | None:
+    """超えた銘柄ごとの、判定と同じ Hit Rate の線（#3538）。組めなければ None（記録だけに使う）。"""
+    try:
+        lines = hit_rate_lines(triggered, thresholds, base_line)
+        keys = zip(triggered["market"], triggered["symbol"])
+        return {(str(m), str(s)): float(line) for (m, s), line in zip(keys, lines)}
+    except Exception as e:
+        logger.error("ドリフトチェックの銘柄ごとの Hit Rate の線を組めず: %s", e, exc_info=True)
+        return None
 
 
 @skip_if_running(_drift_check_lock, "日次ドリフトチェック")
@@ -295,6 +311,7 @@ def run_daily_drift_check():
         retrained_symbols,
         mae_threshold,
         hit_rate_threshold,
+        _symbol_hit_rate_lines(triggered, thresholds, hit_rate_threshold),
     )
     write_drift_check_record(day_record)
 

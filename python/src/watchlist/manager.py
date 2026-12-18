@@ -142,18 +142,20 @@ def fetch_index_symbols(market: str) -> list[str]:
 # ── 銘柄有効確認 ──────────────────────────────────────────
 
 
-def verify_symbol_active(symbol: str, market: str) -> bool:
+def verify_symbol_active(symbol: str, market: str) -> Optional[bool]:
     """
     yfinanceで銘柄が現在も取引可能かを確認する。
 
     直近5日間のデータが1件以上取得できれば「有効」と判定する。
+    取得そのものが例外で失敗したとき（レート制限・ネットワーク）は、取引不可とは
+    分けて「確かめられなかった」として None を返す。
 
     Args:
         symbol: 銘柄コード
         market: "us" または "jp"
 
     Returns:
-        取引可能ならTrue、廃止・取得不可ならFalse
+        取引可能ならTrue、履歴が取れて空ならFalse、取得に失敗したらNone
     """
     import yfinance as yf
 
@@ -169,7 +171,7 @@ def verify_symbol_active(symbol: str, market: str) -> bool:
         return active
     except Exception as e:
         logger.warning(f"銘柄確認失敗: {ticker_str}: {e}", exc_info=True)
-        return False
+        return None
 
 
 # ── 差分計算 ──────────────────────────────────────────────
@@ -211,7 +213,12 @@ def diff_watchlist(
     confirmed_removed = []
     unverified = []
     for symbol in removal_candidates:
-        if verify_symbol_active(symbol, market):
+        active = verify_symbol_active(symbol, market)
+        if active is None:
+            # 取得に失敗 → 取引不可とは確かめられないので保留
+            unverified.append(symbol)
+            logger.warning(f"[{market}] {symbol}: 取引の有無を確かめられず削除保留")
+        elif active:
             # まだ取引可能 → 指数から除外されただけの可能性があるので保留
             unverified.append(symbol)
             logger.info(f"[{market}] {symbol}: 取引可能のため削除保留（指数リムーブ候補）")

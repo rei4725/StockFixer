@@ -169,6 +169,30 @@ def test_unmeasured_weeks_are_counted_apart_from_month_weeks(tmp_path):
     assert _week_names(lines) == ["2026-W45", "2026-W46", "2026-W47", "2026-W48", "2026-W49"]
 
 
+def test_short_window_win_is_not_counted_as_win(tmp_path):
+    """窓が短く判定を据え置いた週の勝ちは、勝った週に数えず比べていない週に数える（#3540）。"""
+    shadow_dir = tmp_path / "shadow"
+    _write_week(shadow_dir, "2026-W50", challenger_wins=True, window_days=5, promoted=True)
+    _write_week(
+        shadow_dir,
+        "2026-W51",
+        challenger_wins=True,
+        window_days=2,
+        gate_skipped_reason="window_too_short: window_days_jp=2 < min_window_days=3 window_days=2",
+        promoted=False,
+    )
+
+    lines = shadow_weeks_lines(str(shadow_dir), "2026-12")
+
+    assert lines[-3:] == [
+        "",
+        "月の週数: 2（比べていない週: 1）、challenger が勝った週: 1、昇格した週: 1",
+        "",
+    ]
+    # 表の行は変えない
+    assert _week_names(lines) == ["2026-W50", "2026-W51"]
+
+
 def test_no_shadow_dir_shows_no_data(tmp_path):
     lines = shadow_weeks_lines(str(tmp_path / "shadow"), "2026-11")
 

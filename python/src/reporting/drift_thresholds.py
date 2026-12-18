@@ -88,10 +88,13 @@ def load_drift_thresholds() -> DriftThresholds:
     )
 
 
-def _hit_rate_lines(
+def hit_rate_lines(
     eligible: pd.DataFrame, thresholds: DriftThresholds, base_line: float
 ) -> pd.Series:
-    """銘柄ごとの Hit Rate の線。件数が基準より少ない銘柄だけ、幅を標本のぶれに合わせて広げる。"""
+    """銘柄ごとの Hit Rate の線。件数が基準より少ない銘柄だけ、幅を標本のぶれに合わせて広げる。
+
+    日次のドリフトの記録の hit_rate_over の印も、この線で付ける（#3538）。
+    """
     if eligible.empty:
         return pd.Series(base_line, index=eligible.index, dtype=float)
     n = eligible["n_samples"].astype(float).clip(lower=1.0)
@@ -116,10 +119,9 @@ def select_drifted_symbols(summary: pd.DataFrame, thresholds: DriftThresholds) -
             hit_rate_threshold,
             float(eligible["direction_accuracy"].median()) - thresholds.hit_rate_relative_margin,
         )
-    hit_rate_lines = _hit_rate_lines(eligible, thresholds, hit_rate_threshold)
+    lines = hit_rate_lines(eligible, thresholds, hit_rate_threshold)
     triggered = eligible[
-        (eligible["mean_abs_error"] >= mae_threshold)
-        | (eligible["direction_accuracy"] <= hit_rate_lines)
+        (eligible["mean_abs_error"] >= mae_threshold) | (eligible["direction_accuracy"] <= lines)
     ]
     return DriftSelection(
         triggered=triggered,
