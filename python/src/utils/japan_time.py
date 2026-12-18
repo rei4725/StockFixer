@@ -24,6 +24,18 @@ def predicted_at_to_jst(predicted_at: object, local_tz: tzinfo | None) -> dateti
     return naive.replace(tzinfo=local_tz).astimezone(JAPAN_TIMEZONE)
 
 
+def predicted_at_run_date(predicted_at: str) -> date | None:
+    """予想の回の時刻（20261021_073000 か ISO 形式）から日付を読む。読めなければ None。"""
+    try:
+        return datetime.strptime(predicted_at[:15], PREDICTED_AT_FORMAT).date()
+    except ValueError:
+        pass
+    try:
+        return datetime.fromisoformat(predicted_at).date()
+    except (ValueError, TypeError):
+        return None
+
+
 def iso_week_name(day: date) -> str:
     """日付から ISO 週の名前（YYYY-Www）を返す。年は ISO の年、週は0で2桁に埋める。"""
     iso = day.isocalendar()

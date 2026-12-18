@@ -60,17 +60,38 @@ def _row(market: str, g: RoundTripGroup) -> str:
 
 
 def _rows(
-    orders: pd.DataFrame, target_month: str, split_loader: Optional[SplitLoader]
-) -> list[str]:
-    """市場ごとに往復を組み、出た月が target_month の往復を入った道ごとの行にする。"""
+    orders: pd.DataFrame,
+    target_month: str,
+    split_loader: Optional[SplitLoader],
+    unadjusted: list[str],
+) -> tuple[list[str], int]:
+    """市場ごとに往復を組み、出た月が target_month の往復を入った道ごとの行にする。
+
+    分割の記録が取れず unadjusted に入った銘柄の往復は、生の株数と値段で当てた幻の損益を
+    持ちうるので、道別の行の数字から外す（#3600）。外した往復の数も返す。
+    """
     rows: list[str] = []
+    dropped = 0
     if orders.empty or "market" not in orders.columns:
-        return rows
+        return rows, dropped
     for market, group in orders.groupby(orders["market"].astype(str), sort=True):
+        start = len(unadjusted)
         trips, _, _ = build_roundtrips(group, split_loader=split_loader)
+        skipped = set(unadjusted[start:])
         in_month = [t for t in trips if t.exit_month == target_month]
-        rows += [_row(str(market), g) for g in summarize_roundtrips(in_month).by_route]
-    return rows
+        kept = [t for t in in_month if t.symbol not in skipped]
+        dropped += len(in_month) - len(kept)
+        rows += [_row(str(market), g) for g in summarize_roundtrips(kept).by_route]
+    return rows, dropped
+
+
+def _unadjusted_line(unadjusted: list[str], dropped: int) -> str:
+    """末尾の行。取れない銘柄が無い回は今までと同じ行にする。"""
+    names = sorted(set(unadjusted))
+    line = f"分割の記録が取れず直さなかった銘柄: {len(names)} 件"
+    if not names:
+        return line
+    return f"{line}（{', '.join(names)}）。道別の数字から外した往復: {dropped} 件"
 
 
 def paper_roundtrip_lines(
@@ -90,9 +111,9 @@ def paper_roundtrip_lines(
     unadjusted: list[str] = []
     try:
         split_loader = split_loader_factory(unadjusted) if split_loader_factory else None
-        rows = _rows(orders_loader(), target_month, split_loader)
+        rows, dropped = _rows(orders_loader(), target_month, split_loader, unadjusted)
     except Exception as e:
         logger.error("月報の紙の往復の読み込み失敗: %s", e, exc_info=True)
         return lines + [_FAILED, ""]
     body = [_HEADER, _SEPARATOR, *rows] if rows else [_NO_TRIPS]
-    return lines + body + ["", f"分割の記録が取れず直さなかった銘柄: {len(set(unadjusted))} 件", ""]
+    return lines + body + ["", _unadjusted_line(unadjusted, dropped), ""]
