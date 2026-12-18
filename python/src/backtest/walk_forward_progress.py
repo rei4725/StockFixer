@@ -14,14 +14,14 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
-from zoneinfo import ZoneInfo
 
+from src.utils.japan_time import JAPAN_TIMEZONE
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 # スケジューラの週の鍵（scheduler_queue の _build_period_key）と同じ暦で数える
-_JST = ZoneInfo("Asia/Tokyo")
+_JST = JAPAN_TIMEZONE
 _PARAMS_KEY = "_params"
 _WRITING_KEY = "_writing"
 _DONE_KEY = "_done"

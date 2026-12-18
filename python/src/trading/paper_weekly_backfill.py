@@ -14,6 +14,7 @@ from datetime import date, timedelta
 from typing import Any, Callable, Optional, Sequence
 
 from src.utils.atomic_json import write_json_atomic
+from src.utils.japan_time import iso_week_name
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -45,8 +46,7 @@ _NOTICE_FILE = ".backfill_notices.txt"
 
 def week_name(week_end: date) -> str:
     """週の終わりの金曜から ISO 週の名前（YYYY-Www）を返す。"""
-    iso = week_end.isocalendar()
-    return f"{iso[0]}-W{iso[1]:02d}"
+    return iso_week_name(week_end)
 
 
 def write_week_file(output_dir: str, result: dict[str, Any]) -> str:
