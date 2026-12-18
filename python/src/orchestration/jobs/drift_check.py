@@ -23,6 +23,7 @@ from src.orchestration.jobs.drift_record import (
     write_drift_check_record,
 )
 from src.reporting.drift_thresholds import (
+    DRIFT_STALE_DAYS,
     DriftThresholds,
     hit_rate_lines,
     load_drift_thresholds,
@@ -36,11 +37,6 @@ logger = get_logger(__name__)
 # 銘柄別のモデルをこの日数以内に学び直した銘柄は、ドリフトの再学習から外す（#1331）
 _RECENT_RETRAIN_DAYS = 7
 _SYMBOL_MODEL_NAMES = ("StockXGBoostModel", "StockLightGBMModel")
-# 最後の予想がこの日数より古い銘柄は、もう予想していない銘柄として判定から外す（#1359）。
-# 予想は毎営業日なので、月次（#1335）の30日では外れた銘柄が1か月近く枠を取り続ける。
-# 年末年始・大型連休の休場（暦で最長6日ほど）と採点の1日の遅れで今の銘柄を外さず、
-# 外れた銘柄は2週ほどで外れる長さとして10日にする
-_STALE_DAYS = 10
 
 
 def _is_recently_retrained(market: str, symbol: str) -> bool:
@@ -149,11 +145,11 @@ def run_daily_drift_check():
     # ウォッチリストから外れて予想が止まった銘柄の凍った採点を、線の中央値・連続回数・
     # 知らせ・再学習の候補から外す。物差しは週次・月次と共通（#1335・#1350・#1359）
     before = len(summary)
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=_STALE_DAYS)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=DRIFT_STALE_DAYS)
     summary = drop_stale_symbols(summary, cutoff)
     logger.info(
         "ドリフトチェック: 最後の予想が%s日より古い %s 銘柄を対象から除外",
-        _STALE_DAYS,
+        DRIFT_STALE_DAYS,
         before - len(summary),
     )
     if summary.empty:
