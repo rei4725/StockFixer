@@ -222,11 +222,7 @@ def send_weekly_report(
         # 月報のドリフト検知と同じ線（DRIFT_ALERT_THRESHOLD）で、最も古い週から今の週への
         # 下げの割合が線以上のときだけ出す（#3405）
         _ALERT_CONSECUTIVE_DECLINE_WEEKS = 3
-        weekly_mean = (
-            snapshots_df.groupby("week_start")["direction_accuracy"]
-            .mean()
-            .sort_index(ascending=False)
-        )
+        weekly_mean = _weekly_weighted_mean(snapshots_df).sort_index(ascending=False)
         if len(weekly_mean) >= _ALERT_CONSECUTIVE_DECLINE_WEEKS:
             recent = weekly_mean.iloc[:_ALERT_CONSECUTIVE_DECLINE_WEEKS].tolist()
             is_declining = all(recent[i] < recent[i + 1] for i in range(len(recent) - 1))
@@ -266,6 +262,27 @@ def send_weekly_report(
         lines.append(llm_review)
 
     return send_webhook_text_chunked("\n".join(lines))
+
+
+def _weekly_weighted_mean(snapshots_df: Any) -> Any:
+    """週ごとの direction_accuracy を n_samples で重み付けした平均（#3623）。
+
+    月報のドリフト判定と同じ物差しにする。n_samples の列が無いか、週の n_samples が
+    全部欠け（または合計0）のときは銘柄ごとの単純平均に倒す。
+    """
+    import pandas as pd
+
+    simple = snapshots_df.groupby("week_start")["direction_accuracy"].mean()
+    if "n_samples" not in snapshots_df.columns:
+        return simple
+    acc = pd.to_numeric(snapshots_df["direction_accuracy"], errors="coerce")
+    n = pd.to_numeric(snapshots_df["n_samples"], errors="coerce")
+    valid = acc.notna() & n.notna() & (n > 0)
+    grouped = snapshots_df.assign(_w=n.where(valid), _wa=(acc * n).where(valid)).groupby(
+        "week_start"
+    )
+    total = grouped["_w"].sum(min_count=1)
+    return (grouped["_wa"].sum(min_count=1) / total).where(total > 0, simple)
 
 
 def _week_over_week_lines(snapshots_df: Any, latest_week: Any, prev_week: Any) -> list[str]:
