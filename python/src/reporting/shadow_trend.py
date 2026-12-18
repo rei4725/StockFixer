@@ -10,7 +10,10 @@
   勝ちの決め方（daily_rank_corr と win_rule）の列を足す（#2061）
 - その後ろに、challenger の学習の時刻・production の替わった時刻・ゲートの判定（eligible）と
   理由（記録の reason の頭）の列を足す（#2335）
-- その後ろに、production と challenger の順位相関の t と日数の列を足す（#2704）
+- その後ろに、production と challenger の順位相関の t と日数の列を足す（#2704）。
+  取引日（記録の <role>_daily_rank_corr_n_trading_days、無ければ window_days）が5日より少ない週の
+  t は空にする。市場ごとの表も、市場の取引日の数（無ければ市場の日数と window_days の小さい方）で
+  同じように空にする（#3510 の前に書かれた t、#3622）
 - 欄の無い古い週はその列を空にする。続いた数は、その欄の値が条件に合う週だけを数え、
   合わない週で 0 に戻る
 - 比べていない週（challenger_wins が欠け・shadow_failed が真・window_days が 0・
@@ -22,10 +25,11 @@
 
 import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Optional
 
 import pandas as pd
 
+from src.domain.rank_corr_t_window import readable_rank_corr_t
 from src.reporting.json_reports import (
     bool_or_none,
     finite_number,
@@ -149,6 +153,13 @@ def _row(record: dict) -> dict:
     row[GATE_REASON] = None if reason is None else reason[:SHADOW_ERROR_HEAD]
     for column in RANK_T_COLUMNS:
         row[column] = finite_number(record.get(column))
+    window_days = row["window_days"]
+    for role in RANK_CORR_ROLES:
+        # 取引日が線に届かない週の t（#3510 の前に書かれた値）は空にする（#3622）
+        n_trading = finite_number(record.get(f"{role}_daily_rank_corr_n_trading_days"))
+        days = n_trading if n_trading is not None else window_days
+        column = f"{role}_daily_rank_corr_t"
+        row[column] = readable_rank_corr_t(row[column], days)
     return row
 
 
@@ -248,8 +259,23 @@ RANK_CORR_BY_MARKET_METRICS: tuple[str, ...] = (
 RANK_CORR_BY_MARKET_COLUMNS: list[str] = ["week", "role", "market", *RANK_CORR_BY_MARKET_METRICS]
 
 
+def _market_trading_days(values: dict, window_days: Optional[float]) -> Optional[float]:
+    """市場の欄の取引日の数（#3622）。
+
+    鍵の無い古い欄は、その市場の daily_rank_corr_n_days（1市場では取引日の数）と
+    週の window_days のうち、分かるものの小さい方とみなす。どちらも無ければ None。
+    """
+    n_trading = finite_number(values.get("daily_rank_corr_n_trading_days"))
+    if n_trading is not None:
+        return n_trading
+    candidates = (finite_number(values.get("daily_rank_corr_n_days")), window_days)
+    known = [days for days in candidates if days is not None]
+    return min(known) if known else None
+
+
 def _rank_corr_by_market_rows(record: dict) -> list[dict]:
     week = str(record.get("week", ""))
+    window_days = finite_number(record.get("window_days"))
     rows: list[dict] = []
     for role in RANK_CORR_ROLES:
         by_market = record.get(f"{role}_daily_rank_corr_by_market")
@@ -262,6 +288,8 @@ def _rank_corr_by_market_rows(record: dict) -> list[dict]:
             row: dict[str, Any] = {"week": week, "role": role, "market": str(market)}
             for metric in RANK_CORR_BY_MARKET_METRICS:
                 row[metric] = finite_number(values.get(metric))
+            days = _market_trading_days(values, window_days)
+            row["daily_rank_corr_t"] = readable_rank_corr_t(row["daily_rank_corr_t"], days)
             rows.append(row)
     return rows
 
