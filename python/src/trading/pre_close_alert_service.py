@@ -5,13 +5,14 @@
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date
 from enum import Enum
 
 from src.domain.business_days import previous_jp_business_day
 from src.domain.ports import PredictionResultRepository, TradeDiffSink
 from src.utils.db.symbol_master import symbol_name_suffix
 from src.utils.japan_time import now_jst
+from src.utils.japan_time import predicted_at_run_date as _run_date
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -63,18 +64,6 @@ class PreCloseEvaluation:
 def _today_jst() -> date:
     """日本時間の今日（テストで差し替える）。"""
     return now_jst().date()
-
-
-def _run_date(predicted_at: str) -> date | None:
-    """予想の回の時刻（20261021_073000 か ISO 形式）から日付を読む。読めなければ None。"""
-    try:
-        return datetime.strptime(predicted_at[:15], "%Y%m%d_%H%M%S").date()
-    except ValueError:
-        pass
-    try:
-        return datetime.fromisoformat(predicted_at).date()
-    except (ValueError, TypeError):
-        return None
 
 
 def evaluate_positions(
