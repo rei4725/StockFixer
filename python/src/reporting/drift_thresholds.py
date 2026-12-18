@@ -8,8 +8,11 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from datetime import datetime
 
 import pandas as pd
+
+from src.utils.japan_time import isoformat_utc
 
 # MAE の実効の線 = max(DRIFT_MAE_THRESHOLD, 全銘柄の MAE の中央値 × この倍率)
 DRIFT_MAE_RELATIVE_RATIO_DEFAULT = "1.5"
@@ -101,6 +104,18 @@ def hit_rate_lines(
     widen = (DRIFT_HIT_RATE_MARGIN_REFERENCE_SAMPLES / n).clip(lower=1.0) ** 0.5
     extra = thresholds.hit_rate_relative_margin * (widen - 1.0)
     return base_line - extra
+
+
+def not_evaluated_line(n_symbols: int, min_samples: int, changed_at: datetime | None) -> str:
+    """判定0銘柄の行を、境・最小サンプル数・銘柄数で書く（週報の印と Claude 講評の要約、#3404・#3593）。
+
+    言葉は日次の検査の not_evaluated（版の境・最小サンプル数・届かない銘柄数）にそろえる。
+    """
+    boundary = "" if changed_at is None else f"版の境 {isoformat_utc(changed_at)} の後の"
+    return (
+        f"要注意の判定: 0銘柄（{boundary}採点が最小サンプル数 {int(min_samples)}"
+        f" に届かない {int(n_symbols)} 銘柄）"
+    )
 
 
 def select_drifted_symbols(summary: pd.DataFrame, thresholds: DriftThresholds) -> DriftSelection:
