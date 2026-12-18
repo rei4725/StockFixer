@@ -119,7 +119,8 @@ def get_paper_equity_curve(days: int = 180) -> pd.Series:
     Returns:
         日次評価額 Series（約定が1件もない場合は空 Series）。
         系列の期間に持った銘柄の生の終値に記録待ちの分割の比の段差があれば、偽の下げを
-        図と CSV に残さないよう空 Series を返す（#3318、判定は週の成績と同じ #3302）
+        図と CSV に残さないよう空 Series を返す（#3318、判定は週の成績と同じ #3302）。
+        系列の期間に持ち終値を読めた銘柄の分割の記録が取れないときも、空 Series を返す（#3587）
     """
     orders = _load_filled_orders()
     if orders.empty:
@@ -132,12 +133,13 @@ def get_paper_equity_curve(days: int = 180) -> pd.Series:
     index = pd.bdate_range(start=start, end=end)
 
     loaded: dict[tuple[str, str], Optional[pd.Series]] = {}
+    failed: list[str] = []
     equity = build_equity_series(
         orders,
         _caching_price_loader(_default_price_loader, loaded),
         float(PAPER_INITIAL_BALANCE),
         index,
-        split_loader=_default_split_loader,
+        split_loader=recording_split_loader(_default_split_loader, failed),
         # 読めない回は投げ、元手100万円の曲線を出さない（#2416）
         deposits=load_cash_events(raise_on_error=True),
     )
@@ -145,6 +147,15 @@ def get_paper_equity_curve(days: int = 180) -> pd.Series:
         return equity
     work = orders.copy()
     work["filled_at"] = pd.to_datetime(work["filled_at"]).dt.tz_localize(None).dt.normalize()
+    split_failed = _with_closes(
+        work, loaded, _held_in_week(work, failed, equity.index[0], equity.index[-1])
+    )
+    if split_failed:
+        # 直さない株数 × 調整済みの終値で偽の下げが入るため描かない（#3587）
+        logger.warning(
+            "分割の記録が取れない保有があるためエクイティ系列を空にする: %s", split_failed
+        )
+        return pd.Series(dtype=float)
     pending = _pending_split_held(work, loaded, (), equity.index[0], equity.index[-1])
     if pending:
         logger.warning(
@@ -389,6 +400,26 @@ def _held_in_week(
         if net != 0 or rows["filled_at"].between(base_day, week_end).any():
             held.append(symbol)
     return held
+
+
+def _with_closes(
+    orders: pd.DataFrame,
+    loaded: dict[tuple[str, str], Optional[pd.Series]],
+    symbols: Sequence[str],
+) -> list[str]:
+    """symbols のうち、終値を読めた銘柄を返す（#3587）。
+
+    終値の無い銘柄は約定の値段で評価し、分割の比が要らないので外す。
+    """
+    out: list[str] = []
+    for symbol in symbols:
+        markets = orders.loc[orders["symbol"].astype(str) == symbol, "market"]
+        if any(
+            (prices := loaded.get((str(market), symbol))) is not None and not prices.empty
+            for market in set(markets)
+        ):
+            out.append(symbol)
+    return out
 
 
 def _caching_price_loader(
