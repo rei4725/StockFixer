@@ -6,14 +6,14 @@
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Dict, NoReturn, Optional
 
 import pandas as pd
 from filelock import FileLock
 
 from src.utils import optimal_params_loader
-from src.utils.atomic_json import write_json_atomic
+from src.utils.atomic_json import corrupt_path, write_json_atomic
 from src.utils.data_path_utils import ensure_dir
 from src.utils.logger import get_logger
 from src.utils.results_io import save_result_csvs
@@ -304,8 +304,7 @@ def _load_seed_params(seed_path: str) -> Dict[str, Any]:
 
 def _quarantine_params_file(json_path: str, detail: str) -> NoReturn:
     """壊れた JSON を隣へ日時つきで退避し、保存を止める。"""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    quarantine_path = f"{json_path}.corrupt-{stamp}"
+    quarantine_path = corrupt_path(json_path)
     try:
         os.replace(json_path, quarantine_path)
     except OSError:

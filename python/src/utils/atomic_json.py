@@ -10,8 +10,21 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional, Union
+
+CORRUPT_SUFFIX = ".corrupt-"
+_CORRUPT_STAMP_FORMAT = "%Y%m%dT%H%M%S%fZ"
+
+
+def corrupt_path(path: str) -> str:
+    """壊れたファイルの退避先の名前（<path>.corrupt-<UTC の時刻>）を返す。
+
+    時刻は文字の順に並ぶ形なので、読む側は名前の最大で最新を選べる。
+    """
+    stamp = datetime.now(timezone.utc).strftime(_CORRUPT_STAMP_FORMAT)
+    return f"{path}{CORRUPT_SUFFIX}{stamp}"
 
 
 def write_json_atomic(
