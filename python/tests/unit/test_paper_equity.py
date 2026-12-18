@@ -414,6 +414,61 @@ class TestGetPaperEquityCurvePendingSplit(unittest.TestCase):
         self.assertAlmostEqual(result.iloc[-1], _INITIAL - 50_000.0)
 
 
+def _failing_split_loader(market, symbol):
+    raise paper_equity_loaders.SplitFetchError("network")
+
+
+class TestGetPaperEquityCurveSplitFetchFailure(unittest.TestCase):
+    """分割の記録を取れない銘柄を期間に持つ回は、偽の下げを図と CSV に入れない（#3587）"""
+
+    def _curve(self, orders, price_loader):
+        with patch("src.trading.paper_equity._load_filled_orders", return_value=orders), patch(
+            "src.trading.paper_equity._default_price_loader", price_loader
+        ), patch("src.trading.paper_equity._default_split_loader", _failing_split_loader), patch(
+            "src.trading.paper_equity.load_cash_events", return_value=[]
+        ):
+            return get_paper_equity_curve(days=180)
+
+    def test_held_with_closes_returns_empty_and_warns(self):
+        """期間内に持ち終値がある銘柄の分割の記録が取れなければ、空を返し WARNING を出す"""
+        loader, idx = _stepped_loader(None)
+        orders = _orders([("jp", "7203", 1, 100, 1000.0, idx[10])])
+        with patch("src.trading.paper_equity.logger.warning") as warning:
+            result = self._curve(orders, loader)
+
+        self.assertTrue(result.empty)
+        messages = [call.args[0] for call in warning.call_args_list]
+        self.assertTrue(any("分割の記録が取れない" in message for message in messages))
+
+    def test_sold_out_before_period_returns_curve(self):
+        """期間より前に売り切った銘柄なら、今までどおりの曲線を返す"""
+        today = pd.Timestamp.now().normalize()
+        idx = pd.bdate_range(end=today, periods=400)
+
+        def loader(market, symbol):
+            return pd.Series(1000.0, index=idx)
+
+        orders = _orders(
+            [
+                ("jp", "7203", 1, 100, 1000.0, idx[0]),
+                ("jp", "7203", 2, 100, 1000.0, idx[5]),
+            ]
+        )
+        result = self._curve(orders, loader)
+
+        self.assertFalse(result.empty)
+        self.assertTrue(np.allclose(result.to_numpy(), _INITIAL))
+
+    def test_no_closes_returns_curve(self):
+        """終値が空の銘柄は約定の値段で評価し、今までどおりの曲線を返す"""
+        _, idx = _stepped_loader(None)
+        orders = _orders([("jp", "7203", 1, 100, 1000.0, idx[10])])
+        result = self._curve(orders, lambda market, symbol: None)
+
+        self.assertFalse(result.empty)
+        self.assertTrue(np.allclose(result.to_numpy(), _INITIAL))
+
+
 class TestBuildEquitySeriesDeposits(unittest.TestCase):
     """build_equity_series に入金を渡したときのテスト（#2036）"""
 
