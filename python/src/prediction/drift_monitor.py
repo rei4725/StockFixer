@@ -34,8 +34,9 @@ def _load_weekly_hit_rates_from_snapshots(n_weeks: int) -> pd.DataFrame:
 
     読み込みの失敗はデータ不足に倒さず投げる（月報の検査失敗に届ける。#2427）。
 
-    hit_rate は銘柄ごとの direction_accuracy の平均。n_symbols は週の行数、
-    n_samples は週の n_samples の合計（列が無ければ欠け）で、見える化だけに使う（#2506）。
+    hit_rate は銘柄ごとの direction_accuracy を n_samples で重み付けした平均（#3623。
+    n_samples が無ければ単純平均）。n_symbols は週の行数、
+    n_samples は週の n_samples の合計（列が無ければ欠け。#2506）。
 
     Returns:
         DataFrame [week_start, hit_rate, n_symbols, n_samples] (week_start 降順)。
@@ -43,6 +44,24 @@ def _load_weekly_hit_rates_from_snapshots(n_weeks: int) -> pd.DataFrame:
     """
     snap = load_weekly_accuracy_snapshots(n_weeks=n_weeks, raise_on_error=True)
     return _weekly_from_snapshots(snap)
+
+
+def _weighted_hit_rate(snap: pd.DataFrame, keys) -> pd.Series:
+    """束ねた行の direction_accuracy を n_samples で重み付けした平均（#3623）。
+
+    直接集計の道（hits / n）と同じ物差しにする。n_samples の列が無いか、
+    束の n_samples が全部欠け（または合計0）のときは銘柄ごとの単純平均に倒す。
+    """
+    simple = snap.groupby(keys)["direction_accuracy"].mean()
+    if "n_samples" not in snap.columns:
+        return simple
+    acc = pd.to_numeric(snap["direction_accuracy"], errors="coerce")
+    n = pd.to_numeric(snap["n_samples"], errors="coerce")
+    valid = acc.notna() & n.notna() & (n > 0)
+    weights = snap.assign(_w=n.where(valid), _wa=(acc * n).where(valid)).groupby(keys)
+    total = weights["_w"].sum(min_count=1)
+    weighted = weights["_wa"].sum(min_count=1) / total
+    return weighted.where(total > 0, simple)
 
 
 def _weekly_from_snapshots(snap: pd.DataFrame, by_market: bool = False) -> pd.DataFrame:
@@ -57,7 +76,7 @@ def _weekly_from_snapshots(snap: pd.DataFrame, by_market: bool = False) -> pd.Da
 
     keys = ["market", "week_start"] if by_market else "week_start"
     grouped = snap.groupby(keys)
-    weekly = grouped["direction_accuracy"].mean().rename("hit_rate").to_frame()
+    weekly = _weighted_hit_rate(snap, keys).rename("hit_rate").to_frame()
     weekly["n_symbols"] = grouped.size()
     if "n_samples" in snap.columns:
         weekly["n_samples"] = grouped["n_samples"].sum(min_count=1)

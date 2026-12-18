@@ -43,8 +43,8 @@ def test_snapshot_path_fills_current_counts(mock_load):
     assert result.current_week == "2026-11-16"
     assert result.current_symbols == 2
     assert result.current_samples == 8
-    # hit_rate は今までどおり銘柄ごとの平均
-    assert abs(result.current_hit_rate - 0.3) < 1e-9
+    # hit_rate は件数で重み付けした値 (0.2*3 + 0.4*5) / 8（#3623）
+    assert abs(result.current_hit_rate - 0.325) < 1e-9
     assert abs(result.avg_hit_rate - 0.6) < 1e-9
     assert result.is_drifted
 
