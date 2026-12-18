@@ -130,21 +130,40 @@ class TestHoldingSplitFactor(unittest.TestCase):
         self.assertTrue(any(_STEP_DAY in line for line in logs.output))
         port.get_ohlcv.assert_called_once_with("TQQQ", _PENDING_SPLIT_PERIOD)
 
-    def test_ohlcv_error_returns_factor_and_warns(self):
-        """足が取れなければ段差なしとして、記録の比を返す（今の動き）"""
+    def test_ohlcv_error_returns_none_and_warns(self):
+        """足が取れなければ段差なしと分け、記録の比があっても None を返す（#3577）"""
         port = self._port(_splits("2025-06-02", 2.0), ohlcv_error=RuntimeError("boom"))
 
         with self.assertLogs(_SPLIT, level="WARNING") as logs:
             factor = holding_split_factor(port, "TQQQ", "2025-01-01")
 
-        self.assertEqual(factor, 2.0)
+        self.assertIsNone(factor)
         self.assertTrue(any("足の取得失敗" in line for line in logs.output))
 
-    def test_ohlcv_error_with_no_split_returns_one(self):
+    def test_ohlcv_error_with_no_split_returns_none(self):
         port = self._port(_empty_splits(), ohlcv_error=RuntimeError("boom"))
 
         with self.assertLogs(_SPLIT, level="WARNING"):
-            self.assertEqual(holding_split_factor(port, "TQQQ", "2025-01-01"), 1.0)
+            self.assertIsNone(holding_split_factor(port, "TQQQ", "2025-01-01"))
+
+    def test_unreadable_bars_return_none_and_warn(self):
+        """足が None・空・DataFrame でない・終値の列が無いときも None を返す（#3577）"""
+        unreadable = {
+            "none": None,
+            "empty": pd.DataFrame(),
+            "not_frame": [120.0, 60.0],
+            "no_close": _flat_bars(120.0).rename(columns={"Close": "Open"}),
+        }
+        for name, bars in unreadable.items():
+            for splits in (_empty_splits(), _splits("2025-06-02", 2.0)):
+                with self.subTest(bars=name, splits=len(splits)):
+                    port = self._port(splits, bars)
+
+                    with self.assertLogs(_SPLIT, level="WARNING") as logs:
+                        factor = holding_split_factor(port, "TQQQ", "2025-01-01")
+
+                    self.assertIsNone(factor)
+                    self.assertTrue(any("足が読めない" in line for line in logs.output))
 
     def test_factor_one_returns_without_warning(self):
         port = self._port(_empty_splits(), _flat_bars(120.0))

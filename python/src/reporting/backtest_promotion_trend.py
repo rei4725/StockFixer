@@ -17,6 +17,9 @@
   - daily_rank_corr の鍵の無い古い回・markets の無い回・evaluation の無い回は欠け
   - 全体の daily_rank_corr は 2.88.0 までの回では日ごと、その後の回では市場と取引日ごとに
     束ねた値である（#2157）。JSON の値をそのまま出し、計算し直さない
+- 最も右（市場ごとの物差しの後ろ）に、production_overlap_days・production_trained_at・
+  production_train_end_date・stale_features_nights を足す（#3572）。not_comparable の夜の
+  重なりの日数の減り方を読むため。鍵の無い古い回と null は欠けにし、0 と分ける
 """
 
 import os
@@ -25,7 +28,12 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import bool_or_na, number_or_na, read_listed_json_files
+from src.reporting.json_reports import (
+    bool_or_na,
+    number_or_na,
+    read_listed_json_files,
+    text_or_na,
+)
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -76,6 +84,15 @@ REASON_COLUMNS: tuple[str, ...] = tuple(REASON_PREFIX + name for name, _ in REAS
     REASON_PREFIX + "other",
 )
 _FLAG_COLUMNS = ("force", "dry_run", "swapped", "lock_timeout") + REASON_COLUMNS
+# production の学習と取っておく日の重なり（#2957）と、続けて飛んだ夜の数。表の最も右に足す
+OVERLAP_COUNT_COLUMNS: tuple[str, ...] = ("production_overlap_days", "stale_features_nights")
+OVERLAP_TEXT_COLUMNS: tuple[str, ...] = ("production_trained_at", "production_train_end_date")
+OVERLAP_COLUMNS: tuple[str, ...] = (
+    "production_overlap_days",
+    "production_trained_at",
+    "production_train_end_date",
+    "stale_features_nights",
+)
 
 
 def _sort_key(name: str) -> tuple[str, int]:
@@ -177,6 +194,21 @@ def _judged_metrics(record: dict, markets: list[str]) -> dict[str, Any]:
     return values
 
 
+def _overlap_values(record: dict) -> dict[str, Any]:
+    """最も右の列の値（重なりの日数・production の学習の時刻と終わりの日・飛んだ夜の数）。
+
+    鍵の無い古い回と null は欠けにし、0 と分ける。数は整数だけを読む。
+    """
+    values: dict[str, Any] = {}
+    for key in OVERLAP_COUNT_COLUMNS:
+        value = record.get(key)
+        is_int = isinstance(value, int) and not isinstance(value, bool)
+        values[key] = value if is_int else pd.NA
+    for key in OVERLAP_TEXT_COLUMNS:
+        values[key] = text_or_na(record.get(key))
+    return values
+
+
 def build_backtest_promotion_trend(records: list[dict]) -> pd.DataFrame:
     """回ごとに1行の表を返す。
 
@@ -196,13 +228,16 @@ def build_backtest_promotion_trend(records: list[dict]) -> pd.DataFrame:
                 pd.NA if compared is None else compared.get(market, pd.NA)
             )
         row.update(_judged_metrics(record, markets))
+        row.update(_overlap_values(record))
     added_columns = list(JUDGED_COLUMNS) + [
         f"{market}_{side}_{key}"
         for market in markets
         for side in SIDES
         for key in MARKET_METRIC_KEYS
     ]
-    count_columns = list(VOTE_COLUMNS) + [N_COMPARED_PREFIX + m for m in markets]
+    count_columns = (
+        list(VOTE_COLUMNS) + [N_COMPARED_PREFIX + m for m in markets] + list(OVERLAP_COUNT_COLUMNS)
+    )
     columns = (
         ["file"]
         + list(RUN_COLUMNS)
@@ -211,6 +246,7 @@ def build_backtest_promotion_trend(records: list[dict]) -> pd.DataFrame:
         + [N_COMPARED_PREFIX + m for m in markets]
         + list(REASON_COLUMNS)
         + added_columns
+        + list(OVERLAP_COLUMNS)
     )
     df = pd.DataFrame(rows, columns=columns)
     for column in count_columns:
