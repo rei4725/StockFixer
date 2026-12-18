@@ -6,6 +6,7 @@
 
 from datetime import datetime
 
+from src.domain.jp_market_holidays import is_jp_business_day
 from src.orchestration.jobs.daily import run_daily_settle_orders
 from src.orchestration.jobs.settle_notify import (
     raise_if_settle_errors,
@@ -55,6 +56,7 @@ def run_daily_settle_retry(now: datetime | None = None) -> None:
     約定し直すので失敗にせず、当日の行が無いだけの据え置きも失敗にしない（#1565）。
     引けた足を待つ紙の指値だけが残った回は、WARNING と知らせを出さず INFO にする（#2287）。
     引けた足を待つのは、場中の足で指値未達のため据え置いた指値だけと数える（#2307）。
+    東証の休場日の締めの回は、残りを当日の行が無いに数えず休場日の据え置きとする（#3601）。
     """
     now_jst = (now or datetime.now(_JST)).astimezone(_JST)
     is_final = (now_jst.hour, now_jst.minute) >= SETTLE_RETRY_CUTOFF_JST
@@ -90,6 +92,11 @@ def run_daily_settle_retry(now: datetime | None = None) -> None:
     missing = remaining - errors - held_limit
     cutoff = f"{SETTLE_RETRY_CUTOFF_JST[0]}:{SETTLE_RETRY_CUTOFF_JST[1]:02d}"
     held_note = f"指値の引け待ち {held_limit} 件（翌営業日の 9:05 に引けた足で判定）"
+    # 東証の休場日は当日の行が来ないので、残りは欠けではなく休場日の据え置きと数える（#3601）
+    if not is_jp_business_day(now_jst.date()):
+        holiday_held = missing
+        missing = 0
+        held_note += f"、休場日の据え置き {holiday_held} 件"
     if missing == 0 and errors == 0:
         logger.info(
             "[paper] 締め %s の約定待ちの残りは%sだけ。翌営業日まで据え置く", cutoff, held_note
