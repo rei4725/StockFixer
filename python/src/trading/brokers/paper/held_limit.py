@@ -15,6 +15,9 @@ from src.domain.ports import MarketDataPort
 from src.trading.brokers.paper import split_adjust as sa
 from src.trading.brokers.paper.bar_timing import held_limit_bar_position, parse_predicted_date
 from src.trading.brokers.paper.fill import limit_fill_price
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 class HeldLimitBarUnreadableError(ValueError):
@@ -69,22 +72,30 @@ def split_adjusted_limit(
 ) -> float:
     """判定に渡す指値を、9:05 の約定と同じく注文の後に権利落ちした分割の比で直す（#3361）。
 
-    split_adjust の adjust_order_for_splits と同じ順で見る。分割の記録が取れず、指値と
+    split_adjust の adjust_order_for_splits と同じ順で見る。分割の記録か段差を見る足が取れず、指値と
     足の最後の終値の比が分割の比ほど違うとき、または注文の後に記録待ちの分割の段差があるときは
     HeldLimitBarUnreadableError を投げ、呼び手の「判定できない」（取り消さない）の枝に寄せる。
     """
     sym = symbol.replace(".T", "")
     splits = sa.fetch_splits(market_data, sym)
     factor = sa.split_factor_since(splits, created_at)
-    if factor is None:
-        ref = _last_close(hist)
-        if ref is not None and sa.looks_like_split_gap(float(limit_price), ref):
-            raise HeldLimitBarUnreadableError("分割の記録が取れず、指値と足の比が分割の比ほど違う")
-        return float(limit_price)
     if factor == 1.0:
         steps = sa.pending_split_after(market_data, sym, created_at, splits)
         if steps:
             raise HeldLimitBarUnreadableError(f"注文の後に記録待ちの分割の段差がある: {steps}")
+        if steps is not None:
+            return float(limit_price)
+    if factor is None or factor == 1.0:
+        # 分割の記録が取れないか、段差を見る足を読めない（#3565）
+        ref = _last_close(hist)
+        if ref is not None and sa.looks_like_split_gap(float(limit_price), ref):
+            logger.warning(
+                f"[paper] {sym}: 分割の記録か段差を見る足が取れず、指値と足の最後の終値の比が"
+                "分割の比ほど違うため判定しない"
+            )
+            raise HeldLimitBarUnreadableError(
+                "分割の記録か段差を見る足が取れず、指値と足の比が分割の比ほど違う"
+            )
         return float(limit_price)
     return float(limit_price) / factor
 
