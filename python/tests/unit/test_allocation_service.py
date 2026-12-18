@@ -5,6 +5,7 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
+from tests.unit.split_step_bars import no_split_step_bars
 
 from src.trading.allocation_strategy.types import AllocationSnapshot
 
@@ -133,6 +134,7 @@ class TestRunAllocationRebalance(unittest.TestCase):
         }[symbol]
         # 分割の無い銘柄（#3346）
         mock_adapter.get_splits.return_value = pd.Series(dtype=float)
+        mock_adapter.get_ohlcv.return_value = no_split_step_bars()
         self._start_settings_patchers()
 
         from src.trading.allocation_strategy.service import run_allocation_rebalance

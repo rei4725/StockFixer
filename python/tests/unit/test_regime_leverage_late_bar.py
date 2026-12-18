@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 import pytest
+from tests.unit.split_step_bars import no_split_step_bars
 
 from src.trading.regime_leverage_strategy.service import (
     _missing_business_days,
@@ -92,6 +93,7 @@ def _port(
         low.loc[pd.Timestamp(day)] = value
     port = MagicMock()
     port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+    port.get_ohlcv.return_value = no_split_step_bars()
     port.get_stock_data.return_value = pd.DataFrame(
         {"Open": prices, "High": prices + 2, "Low": low, "Close": prices, "Volume": 1_000_000},
         index=idx,

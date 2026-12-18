@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np  # noqa: F401  # Task 5/6のテストで使用予定
 import pandas as pd  # noqa: F401  # Task 5/6のテストで使用予定
+from tests.unit.split_step_bars import no_split_step_bars
 
 from config.settings import REGIME_LEVERAGE_INTEREST_ANNUAL
 from src.trading.regime_leverage_strategy.service import (
@@ -291,6 +292,7 @@ class TestRunRegimeLeverageWeeklyCheck(unittest.TestCase):
         mock_latest.return_value = None
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         idx = pd.bdate_range("2025-01-01", periods=260)
         prices = pd.Series(np.linspace(400.0, 500.0, 260), index=idx)
         df = pd.DataFrame(
@@ -328,6 +330,7 @@ class TestRunRegimeLeverageWeeklyCheck(unittest.TestCase):
         mock_latest.return_value = _holding_snapshot(shares=0.0, equity_now_jpy=1_200_000.0)
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         idx = pd.bdate_range("2025-01-01", periods=260)
         prices = pd.Series(np.linspace(400.0, 500.0, 260), index=idx)
         df = pd.DataFrame(
@@ -364,6 +367,7 @@ class TestRunRegimeLeverageWeeklyCheck(unittest.TestCase):
         mock_latest.return_value = snap
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         # 200日線を大きく上回る右肩上がりの価格系列(レジーム上昇継続)
         idx = pd.bdate_range("2025-01-01", periods=260)
         prices = pd.Series(np.linspace(400.0, 600.0, 260), index=idx)
@@ -403,6 +407,7 @@ class TestRunRegimeLeverageWeeklyCheck(unittest.TestCase):
         mock_latest.return_value = snap
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         # 200日線を大きく下回る右肩下がりの価格系列(レジーム下降転換)
         idx = pd.bdate_range("2025-01-01", periods=260)
         prices = pd.Series(np.linspace(600.0, 400.0, 260), index=idx)
@@ -439,6 +444,7 @@ class TestRunRegimeLeverageDailyMarginCheck(unittest.TestCase):
         mock_latest.return_value = None
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         result = run_regime_leverage_daily_margin_check(mock_port)
         self.assertIsNone(result)
         mock_port.get_stock_data.assert_not_called()
@@ -464,6 +470,7 @@ class TestRunRegimeLeverageDailyMarginCheck(unittest.TestCase):
         mock_latest.return_value = snap
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         idx = pd.bdate_range("2025-01-01", periods=260)
         prices = pd.Series(np.linspace(400.0, 500.0, 260), index=idx)
         # 最終行(当日安値)を510.0ドルにする: day_low_jpy = 510.0*146.0 = 74,460.0
@@ -515,6 +522,7 @@ class TestRunRegimeLeverageDailyMarginCheck(unittest.TestCase):
         mock_latest.return_value = _holding_snapshot()
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         idx = pd.bdate_range("2025-01-01", periods=260)
         prices = pd.Series(np.linspace(400.0, 500.0, 260), index=idx)
         df = pd.DataFrame(
@@ -554,6 +562,7 @@ class TestRegimeLeverageNaNGuard(unittest.TestCase):
         prices = pd.Series(np.linspace(start, end, periods), index=idx)
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         mock_port.get_stock_data.return_value = pd.DataFrame(
             {
                 "Open": prices,
@@ -646,6 +655,7 @@ class TestRegimeLeverageNaNGuard(unittest.TestCase):
         mock_latest.return_value = _holding_snapshot()
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         idx = pd.bdate_range("2025-01-01", periods=150)
         prices = pd.Series(np.linspace(400.0, 500.0, 150), index=idx)
         df = pd.DataFrame(
@@ -676,6 +686,7 @@ class TestRegimeLeverageNaNGuard(unittest.TestCase):
         mock_latest.return_value = _holding_snapshot()
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         idx = pd.bdate_range("2025-01-01", periods=260)
         prices = pd.Series(np.linspace(400.0, 500.0, 260), index=idx)
         df = pd.DataFrame(
@@ -718,6 +729,7 @@ class TestRegimeLeverageUsdJpyGuard(unittest.TestCase):
         )
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         mock_port.get_stock_data.return_value = df
         mock_port.get_forex_data.return_value = pd.DataFrame(
             {"Close": [145.0, fx_close]}, index=[idx[-2], idx[-1]]
@@ -789,6 +801,7 @@ def _daily_port(last_bar: str, lows: dict) -> MagicMock:
     )
     mock_port = MagicMock()
     mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+    mock_port.get_ohlcv.return_value = no_split_step_bars()
     mock_port.get_stock_data.return_value = df
     mock_port.get_forex_data.return_value = pd.DataFrame({"Close": [146.0]}, index=[idx[-1]])
     return mock_port
@@ -976,6 +989,7 @@ class TestDbExecutedAtIsUtc(unittest.TestCase):
         )
         mock_port = MagicMock()
         mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+        mock_port.get_ohlcv.return_value = no_split_step_bars()
         mock_port.get_stock_data.return_value = df
         mock_port.get_forex_data.return_value = pd.DataFrame({"Close": [145.0]}, index=[idx[-1]])
         # 週次の回は土曜 7/18 06:30 JST(= UTC 金曜 7/17 21:30)
@@ -1138,6 +1152,7 @@ def _weekly_port(prices: pd.Series, missing_day: str, columns: list) -> MagicMoc
     df.loc[pd.Timestamp(missing_day), columns] = np.nan
     mock_port = MagicMock()
     mock_port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+    mock_port.get_ohlcv.return_value = no_split_step_bars()
     mock_port.get_stock_data.return_value = df
     mock_port.get_forex_data.return_value = pd.DataFrame(
         {"Close": [145.0]}, index=[prices.index[-1]]
