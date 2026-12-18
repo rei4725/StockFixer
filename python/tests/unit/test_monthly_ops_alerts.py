@@ -160,7 +160,9 @@ def test_report_appends_section_at_end(tmp_path):
 
     assert text.index(_REGIME_SECTION) < text.index(_SECTION)
     start = lines.index(_SECTION)
-    section = [line for line in lines[start:] if line.strip()]
+    # 運用アラートの節は、次の「## 」の節の手前まで
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    section = [line for line in lines[start:end] if line.strip()]
     assert section[0] == _SECTION
     assert section[-1] == "| NF-303-5 | 3 | 3 | 1 |"
 
