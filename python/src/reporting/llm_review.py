@@ -10,12 +10,14 @@ LLM_REVIEW_ENABLED=False（既定）または生成失敗時は None を返し�
 実弾の発注判断には一切関与しない（読み取り専用の講評のみ）。
 """
 
+from datetime import datetime
 from typing import Optional
 
 import pandas as pd
 
 from config.settings import LLM_REVIEW_ENABLED, LLM_REVIEW_MAX_TOKENS, LLM_REVIEW_MODEL
 from src.domain.ports import TextReviewPort
+from src.reporting import drift_thresholds
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -34,19 +36,34 @@ _SYSTEM_PROMPT = (
 _MAX_SYMBOLS = 10
 
 
-def _build_metrics_digest(
-    accuracy_df: pd.DataFrame,
-    diff_summary: Optional[dict],
-    horizon: int,
-) -> str:
-    """指標を Claude 用のコンパクトなテキストに整形する。"""
-    lines = [f"対象ホライズン: {horizon}日"]
+def _drift_lines(accuracy_df: pd.DataFrame, changed_at: Optional[datetime]) -> list[str]:
+    """要注意の銘柄の行を、日次のドリフト検査・週報の印と同じ物差しで書く（#3593）。
 
-    mean_acc = float(accuracy_df["direction_accuracy"].mean())
-    lines.append(f"全体平均方向正解率: {mean_acc:.1%}（{len(accuracy_df)}銘柄）")
-
-    worst = accuracy_df.sort_values("direction_accuracy", ascending=True).head(_MAX_SYMBOLS)
-    lines.append("方向正解率の低い銘柄（要注意・低い順）:")
+    最小サンプル数に届かない銘柄を外し、線を全銘柄の中央値に合わせる（select_drifted_symbols）。
+    判定した銘柄が0なら並びの代わりに判定0銘柄の1行を書く。選べなければ要注意の行を省く。
+    """
+    try:
+        thresholds = drift_thresholds.load_drift_thresholds()
+    except Exception:
+        logger.error("[llm_review] ドリフトの線を読めず既定の線で要注意を選ぶ", exc_info=True)
+        thresholds = drift_thresholds.DriftThresholds()
+    try:
+        selection = drift_thresholds.select_drifted_symbols(accuracy_df, thresholds)
+    except Exception:
+        logger.error("[llm_review] 要注意の銘柄を選べず要約から省く", exc_info=True)
+        return []
+    if selection.n_evaluated == 0:
+        return [
+            drift_thresholds.not_evaluated_line(
+                len(accuracy_df), thresholds.min_samples, changed_at
+            )
+        ]
+    if selection.triggered.empty:
+        return [
+            f"要注意の銘柄: なし（判定した {selection.n_evaluated} 銘柄のうち線を超えた銘柄なし）"
+        ]
+    worst = selection.triggered.sort_values("direction_accuracy", ascending=True).head(_MAX_SYMBOLS)
+    lines = ["方向正解率の低い銘柄（要注意・低い順）:"]
     for _, row in worst.iterrows():
         acc = float(row.get("direction_accuracy", 0.0))
         err = float(row.get("mean_abs_error", 0.0))
@@ -54,6 +71,26 @@ def _build_metrics_digest(
         lines.append(
             f"- {row['market']}/{row['symbol']}: 正解率{acc:.1%}, 平均誤差{err:.4f}, N={n}"
         )
+    return lines
+
+
+def _build_metrics_digest(
+    accuracy_df: pd.DataFrame,
+    diff_summary: Optional[dict],
+    horizon: int,
+    *,
+    changed_at: Optional[datetime] = None,
+) -> str:
+    """指標を Claude 用のコンパクトなテキストに整形する。
+
+    changed_at は production の版の境。判定0銘柄の行に書く（#3593）。
+    """
+    lines = [f"対象ホライズン: {horizon}日"]
+
+    mean_acc = float(accuracy_df["direction_accuracy"].mean())
+    lines.append(f"全体平均方向正解率: {mean_acc:.1%}（{len(accuracy_df)}銘柄）")
+
+    lines.extend(_drift_lines(accuracy_df, changed_at))
 
     tracked = diff_summary.get("tracked_count", 0) if diff_summary else 0
     if diff_summary and tracked > 0:
@@ -88,6 +125,7 @@ def generate_weekly_review(
     horizon: int = 1,
     *,
     review_port: TextReviewPort,
+    changed_at: Optional[datetime] = None,
 ) -> Optional[str]:
     """週次指標から Claude の講評を生成する。
 
@@ -96,6 +134,7 @@ def generate_weekly_review(
         diff_summary: paper/real 乖離サマリー dict（AnalyticsQuery.paper_real_diff_summary() の戻り値・任意）
         horizon: 対象ホライズン
         review_port: 講評を生成する LLM ポート（合成ルートが注入する）
+        changed_at: production の版の境。判定0銘柄の行に書く（任意）
 
     Returns:
         講評テキスト。無効・データなし・API 失敗時は None。
@@ -106,7 +145,7 @@ def generate_weekly_review(
         logger.info("[llm_review] 精度データなしのため講評をスキップ")
         return None
 
-    digest = _build_metrics_digest(accuracy_df, diff_summary, horizon)
+    digest = _build_metrics_digest(accuracy_df, diff_summary, horizon, changed_at=changed_at)
 
     try:
         review = review_port.complete(
