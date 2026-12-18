@@ -21,9 +21,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from src.domain.split_steps import (  # noqa: F401  段差の判定は domain から再輸出する
-    PRICE_STEP_MAX_RATIO,
-    PRICE_STEP_MIN_RATIO,
+from src.domain.split_steps import (
     SPLIT_RATIO_TOLERANCE,
     SPLIT_RECORD_NEAR_WEEKDAYS,
     day_index,
@@ -34,9 +32,6 @@ from src.market_data.base import DataSourceBase
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-_day_index = day_index
-_pending_split = is_pending_split
 
 # 差分を取るときに重ねる DB の直近の足の本数
 OVERLAP_BARS = 5
@@ -65,7 +60,7 @@ def stock_split_ratios(fresh_data: Optional[pd.DataFrame]) -> list:
 
 def overlap_fetch_start(db_bars: pd.DataFrame, n_bars: int = OVERLAP_BARS) -> str:
     """DB の直近 n_bars 本の最初の日（差分の取得の始まり）を YYYY-MM-DD で返す。"""
-    days = _day_index(db_bars.index).sort_values()
+    days = day_index(db_bars.index).sort_values()
     return days[max(len(days) - n_bars, 0)].strftime("%Y-%m-%d")
 
 
@@ -73,8 +68,8 @@ def bars_after(fresh_data: Optional[pd.DataFrame], latest: pd.Timestamp) -> Opti
     """latest の日より後の足だけを返す（重ねて取った足を差分に戻す）。"""
     if fresh_data is None or fresh_data.empty:
         return fresh_data
-    latest_day = _day_index(pd.DatetimeIndex([latest]))[0]
-    return fresh_data[_day_index(fresh_data.index) > latest_day]
+    latest_day = day_index(pd.DatetimeIndex([latest]))[0]
+    return fresh_data[day_index(fresh_data.index) > latest_day]
 
 
 def overlap_close_mismatch(
@@ -90,8 +85,8 @@ def overlap_close_mismatch(
         return None
     if "Close" not in db_bars.columns or "Close" not in fresh_data.columns:
         return None
-    db_close = pd.Series(db_bars["Close"].to_numpy(), index=_day_index(db_bars.index))
-    yf_close = pd.Series(fresh_data["Close"].to_numpy(), index=_day_index(fresh_data.index))
+    db_close = pd.Series(db_bars["Close"].to_numpy(), index=day_index(db_bars.index))
+    yf_close = pd.Series(fresh_data["Close"].to_numpy(), index=day_index(fresh_data.index))
     db_close = db_close[~db_close.index.duplicated(keep="last")]
     yf_close = yf_close[~yf_close.index.duplicated(keep="last")]
     common = db_close.index.intersection(yf_close.index)
@@ -120,7 +115,7 @@ def partial_bar_repairs(
         return pd.DataFrame()
     if any(c not in db_bars.columns or c not in fresh_data.columns for c in needed):
         return fresh_data.iloc[:0]
-    db_days, fresh_days = _day_index(db_bars.index), _day_index(fresh_data.index)
+    db_days, fresh_days = day_index(db_bars.index), day_index(fresh_data.index)
     db_volume = pd.Series(
         pd.to_numeric(db_bars["Volume"], errors="coerce").to_numpy(dtype=float), index=db_days
     )
@@ -138,9 +133,9 @@ def replace_bars(db_bars: pd.DataFrame, repairs: pd.DataFrame) -> pd.DataFrame:
 
     merge_market_data は重なる日で DB の行を残すため、その後に置き換える。
     """
-    kept = db_bars[~_day_index(db_bars.index).isin(_day_index(repairs.index))]
+    kept = db_bars[~day_index(db_bars.index).isin(day_index(repairs.index))]
     rows = repairs.reindex(columns=db_bars.columns)
-    rows.index = _day_index(repairs.index).tz_localize(pd.DatetimeIndex(db_bars.index).tz)
+    rows.index = day_index(repairs.index).tz_localize(pd.DatetimeIndex(db_bars.index).tz)
     merged = pd.concat([kept, rows]) if not kept.empty else rows
     merged.index.name = db_bars.index.name
     return merged.sort_index()
@@ -148,7 +143,7 @@ def replace_bars(db_bars: pd.DataFrame, repairs: pd.DataFrame) -> pd.DataFrame:
 
 def record_bar_repairs(market: str, symbol: str, repairs: pd.DataFrame) -> None:
     """直した足の日を、回のまとめのログのために控える（銘柄ごとのログは出さない）。"""
-    days = [str(d) for d in _day_index(repairs.index).strftime("%Y-%m-%d")]
+    days = [str(d) for d in day_index(repairs.index).strftime("%Y-%m-%d")]
     with _repairs_lock:
         _repaired_days[(market, symbol)] = days
 
@@ -189,9 +184,9 @@ def steps_near_split_records(
         return list(steps)
     splits = pd.to_numeric(full_data["Stock Splits"], errors="coerce").fillna(0.0)
     splits = splits[splits > 0]
-    split_days = _day_index(splits.index).values.astype("datetime64[D]")
+    split_days = day_index(splits.index).values.astype("datetime64[D]")
     split_ratios = [float(v) for v in splits]
-    latest_day = _day_index(full_data.index).max().to_datetime64().astype("datetime64[D]")
+    latest_day = day_index(full_data.index).max().to_datetime64().astype("datetime64[D]")
     kept = []
     for day, ratio in steps:
         step_day = np.datetime64(day, "D")
@@ -204,7 +199,7 @@ def steps_near_split_records(
             min(abs(ratio * s - 1.0), abs(ratio / s - 1.0)) <= SPLIT_RATIO_TOLERANCE
             for s in split_ratios
         )
-        if near_day or near_ratio or _pending_split(step_day, ratio, latest_day):
+        if near_day or near_ratio or is_pending_split(step_day, ratio, latest_day):
             kept.append((day, ratio))
     return kept
 
@@ -264,7 +259,7 @@ def refetch_full_history(
             "（段差のある足で特徴量を作らない）"
         )
         return None
-    first_day = _day_index(full_data.index).min().strftime("%Y-%m-%d")
+    first_day = day_index(full_data.index).min().strftime("%Y-%m-%d")
     if db_oldest and first_day > db_oldest:
         logger.warning(
             f"取り直した足が DB の最古の足より新しく、{db_oldest}～{first_day} の DB の足は"
@@ -285,9 +280,9 @@ def _db_oldest_day(
     older = load_db_bars(market, symbol, None, start_date)
     if older is None or older.empty:
         return None
-    return str(_day_index(older.index).min().strftime("%Y-%m-%d"))
+    return str(day_index(older.index).min().strftime("%Y-%m-%d"))
 
 
 def bars_from(df: pd.DataFrame, start_date: str) -> pd.DataFrame:
     """start_date の日以後の足だけを返す（広げて取り直した足を特徴量の窓に戻す）。"""
-    return df[_day_index(df.index) >= pd.Timestamp(start_date)]
+    return df[day_index(df.index) >= pd.Timestamp(start_date)]

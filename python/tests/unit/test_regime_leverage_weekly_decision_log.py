@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pytest
+from tests.unit.split_step_bars import no_split_step_bars
 
 from src.trading.regime_leverage_strategy.indicators import build_weekly_frame
 from src.trading.regime_leverage_strategy.service import (
@@ -76,6 +77,7 @@ def _run(df: pd.DataFrame, snapshot, rows: list) -> RegimeLeverageDecision:
 
     port = MagicMock()
     port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+    port.get_ohlcv.return_value = no_split_step_bars()
     port.get_stock_data.return_value = df
     port.get_forex_data.return_value = pd.DataFrame(
         {"Close": [_USDJPY]}, index=[pd.Timestamp(_FRIDAY)]

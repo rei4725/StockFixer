@@ -34,6 +34,11 @@ def _adapter(tqqq: float, shy: float) -> MagicMock:
     adapter.get_latest_price.side_effect = lambda symbol: {"TQQQ": tqqq, "SHY": shy}[symbol]
     # 分割の無い銘柄（#3346）
     adapter.get_splits.return_value = pd.Series(dtype=float)
+    # 段差の無い足（読めない足は建て直しを止めるため、#3577）
+    adapter.get_ohlcv.side_effect = lambda symbol, _period: pd.DataFrame(
+        {"Close": [{"TQQQ": tqqq, "SHY": shy}[symbol]] * 10},
+        index=pd.bdate_range(end="2026-08-31", periods=10),
+    )
     return adapter
 
 

@@ -17,7 +17,7 @@ from config.data import MAX_DATA_WORKERS
 from config.settings import SENTIMENT_LOOKBACK_DAYS, STALE_BARS_MAX_WEEKDAYS
 from src.domain.market_codes import MARKET_CODES
 from src.domain.ports import NotificationPort
-from src.domain.split_steps import warmup_after_steps
+from src.domain.split_steps import find_price_steps, warmup_after_steps
 from src.market_data.adapters.wikipedia_pageviews import resolve_article
 from src.market_data.bar_close import drop_nan_ohlc_bars, drop_unclosed_bars
 from src.market_data.base import DataSourceBase
@@ -51,7 +51,6 @@ from src.market_data.sentiment_features import add_sentiment_features, fetch_new
 from src.market_data.split_refetch import (
     bars_after,
     bars_from,
-    find_price_steps,
     log_bar_repairs,
     overlap_close_mismatch,
     overlap_fetch_start,

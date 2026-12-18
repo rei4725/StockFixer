@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
+from tests.unit.split_step_bars import no_split_step_bars
 
 from src.trading.regime_leverage_strategy.service import run_regime_leverage_daily_margin_check
 from src.trading.regime_leverage_strategy.types import RegimeLeverageSnapshot
@@ -32,6 +33,7 @@ def _port(last_bar: str, lows=None, volumes=None) -> MagicMock:
         df.loc[pd.Timestamp(day), "Volume"] = value
     port = MagicMock()
     port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+    port.get_ohlcv.return_value = no_split_step_bars()
     port.get_stock_data.return_value = df
     port.get_forex_data.return_value = pd.DataFrame({"Close": [146.0]}, index=[idx[-1]])
     return port
