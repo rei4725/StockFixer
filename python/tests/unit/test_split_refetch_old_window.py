@@ -7,8 +7,8 @@ import numpy as np
 import pandas as pd
 from tests.unit.macro_frames_stub import additional_macro_frame, cross_asset_frame
 
+from src.domain.split_steps import find_price_steps
 from src.market_data.pipeline import fetch_stock_data_with_features
-from src.market_data.split_refetch import find_price_steps
 
 _P = "src.market_data.pipeline"
 _PRICE_COLS = ("Open", "High", "Low", "Close")
