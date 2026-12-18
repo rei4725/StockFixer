@@ -139,9 +139,15 @@ def test_check_watch_reads_old_state_and_ranks_inside_each_market(env):
     assert watch["live"]["rank_corr"] > 0
     assert watch["live"]["daily_rank_corr"] == pytest.approx(-1.0)
     assert watch["old_production"]["old"]["daily_rank_corr"] == pytest.approx(1.0)
-    # 的中率と上げ率は当たらず、市場の中の並べだけで見張りに当たる
-    assert len(watch["triggered"]) == 1
+    # 的中率とまとめた上げ率（0.5）は当たらず、市場の中の並べで見張りに当たる。
+    # jp は全部上げ・us は全部下げなので、市場と取引日ごとの上げ率の片寄りにも当たる（#3556）
+    assert len(watch["triggered"]) == 2
     assert "順位相関" in watch["triggered"][0] and "0以下" in watch["triggered"][0]
+    assert "市場と取引日ごと" in watch["triggered"][1] and "10/10" in watch["triggered"][1]
+    assert watch["daily_up_rates"] == {
+        **{f"jp:2026-10-{d:02d}": 1.0 for d in range(2, 7)},
+        **{f"us:2026-10-{d:02d}": 0.0 for d in range(2, 7)},
+    }
     # 的中率は旧が下なので戻さない。見張りは1回で終わる
     assert watch["old_is_better"] is False and watch["rolled_back"] is False
     pw.restore_backups.assert_not_called()

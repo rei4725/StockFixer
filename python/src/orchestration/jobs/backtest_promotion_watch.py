@@ -78,6 +78,21 @@ def _split_watch_days(rows: pd.DataFrame, need_symbols: float) -> tuple[list[str
     return counted, skipped
 
 
+def _daily_up_rates(rows: pd.DataFrame) -> dict[str, float]:
+    """日の鍵（date、「市場:取引日」）ごとの、上がる予想（predicted_ratio >= 0）の割合（#3556）。
+
+    数える行は baseline_metrics と同じく、予想と実際の変化率がどちらもそろった行だけである。
+    """
+    if rows.empty or not {"date", "predicted_ratio", "actual_ratio"} <= set(rows.columns):
+        return {}
+    pred = pd.to_numeric(rows["predicted_ratio"], errors="coerce")
+    actual = pd.to_numeric(rows["actual_ratio"], errors="coerce")
+    valid = pred.notna() & actual.notna()
+    up = (pred[valid] >= 0).astype(float)
+    rates = up.groupby(rows["date"][valid].astype(str).to_numpy()).mean()
+    return {str(day): float(rate) for day, rate in rates.items()}
+
+
 def _production_replaced(watch: dict) -> bool:
     """本番が、入れ替えた夜に置いた候補の中身（印）から別の中身に替わったなら True（#3226）。
 
@@ -150,13 +165,17 @@ def _check_watch(state: BacktestPromotionState, result: dict) -> None:
     if not isinstance(candidate, dict) or candidate.get("majority_basis") != MAJORITY_BASIS_MARKET:
         live_rows = live_rows.drop(columns=["market"])
     live = baseline_metrics(live_rows)
+    daily_up_rates = _daily_up_rates(live_rows)
     # 旧 production は取っておいた20日でなく、同じ5日・同じ行で予想させて比べる（#1729）
     old = measure_old_production(watch.get("backups", []), first_rows)
-    decision = judge_rollback(live, watch["backtest_candidate"], old["old"], old["new"])
+    decision = judge_rollback(
+        live, watch["backtest_candidate"], old["old"], old["new"], daily_up_rates
+    )
     verdict.update(
         judged=True,
         days=sorted(first_days),
         live=live,
+        daily_up_rates=daily_up_rates,
         old_production=old,
         compared_rows=old["n_compared"],
         triggered=decision.triggered,
