@@ -5,7 +5,6 @@
 """
 
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 from src.orchestration.jobs.daily import run_daily_settle_orders
 from src.orchestration.jobs.settle_notify import (
@@ -13,11 +12,12 @@ from src.orchestration.jobs.settle_notify import (
     record_held_limit_count,
     take_held_limit_count,
 )
+from src.utils.japan_time import JAPAN_TIMEZONE
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_JST = ZoneInfo("Asia/Tokyo")
+_JST = JAPAN_TIMEZONE
 
 # 約定のやり直しの締め（JST）。この時刻以降の回で残った注文は、翌営業日まで据え置く
 SETTLE_RETRY_CUTOFF_JST = (9, 55)
