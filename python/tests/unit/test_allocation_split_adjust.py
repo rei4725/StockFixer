@@ -129,6 +129,38 @@ class TestRebalanceSplitAdjust(unittest.TestCase):
         self.assertIsNone(outcome)
         self.mock_insert.assert_not_called()
 
+    def test_unreadable_bars_skip_and_warn(self):
+        """記録の比が取れても段差を見る足が読めなければ、行を書かず None を返す（#3577）"""
+        from src.trading.allocation_strategy.service import run_allocation_rebalance
+
+        splits = {"TQQQ": pd.Series(dtype=float), "SHY": pd.Series(dtype=float)}
+        for name, tqqq_bars in (("none", None), ("empty", pd.DataFrame())):
+            with self.subTest(bars=name):
+                self.mock_insert.reset_mock()
+                bars = {"TQQQ": tqqq_bars, "SHY": _flat_bars(50.0)}
+
+                with self.assertLogs(_SPLIT, level="WARNING"):
+                    outcome = run_allocation_rebalance(self._port(60.0, splits, bars))
+
+                self.assertIsNone(outcome)
+                self.mock_insert.assert_not_called()
+
+    def test_bars_error_skips_and_warns(self):
+        from src.trading.allocation_strategy.service import run_allocation_rebalance
+
+        port = self._port(
+            60.0,
+            {"TQQQ": pd.Series(dtype=float), "SHY": pd.Series(dtype=float)},
+            {"SHY": _flat_bars(50.0)},
+        )
+        port.get_ohlcv.side_effect = RuntimeError("boom")
+
+        with self.assertLogs(_SPLIT, level="WARNING"):
+            outcome = run_allocation_rebalance(port)
+
+        self.assertIsNone(outcome)
+        self.mock_insert.assert_not_called()
+
     def test_initial_does_not_read_splits(self):
         from src.trading.allocation_strategy.service import run_allocation_rebalance
 
