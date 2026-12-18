@@ -191,21 +191,24 @@ def fetch_splits(market_data: MarketDataPort, sym: str) -> Any:
 
 def pending_split_after(
     market_data: MarketDataPort, sym: str, since: Any, splits: Any = None
-) -> list[tuple[str, float]]:
+) -> list[tuple[str, float]] | None:
     """since の日より後の、分割の記録にまだ載っていない記録待ちの分割の段差（#3316）
 
     yfinance は分割の記録を数日遅れて入れるので、記録が取れて新しい分割が載っていない間も、
     直近の足は分割の後の値段で来る。直近の足を domain/split_steps の pending_split_steps で見て、
-    段差の日が分割の記録に無いものを (日付, 比) で返す。段差が無い・足を読めないときは空。
+    段差の日が分割の記録に無いものを (日付, 比) で返す。段差が無いときは空。
+    足を読めない（例外・空・DataFrame でない）ときは None を返し、呼び手は段差なしと分けて
+    分割の記録が取れないときと同じ値段の比の確かめに寄せる（#3565）。
     splits を渡さなければ、段差があるときだけ分割の記録を取る。記録が取れなければ段差を全部返す。
     """
     try:
         bars = market_data.get_ohlcv(f"{sym}.T", _PENDING_SPLIT_PERIOD)
     except Exception:
         logger.warning("[paper] %s: 分割の段差を見る足の取得失敗", sym, exc_info=True)
-        return []
+        return None
     if not isinstance(bars, pd.DataFrame) or bars.empty:
-        return []
+        logger.warning("[paper] %s: 分割の段差を見る足が空", sym)
+        return None
     since_date = _to_jst_date(since)
     steps = [
         (day, ratio)
@@ -255,21 +258,23 @@ def adjust_order_for_splits(
             since = pos_updated_at
     splits = fetch_splits(market_data, sym)
     factor = split_factor_since(splits, created_at)
-    if factor is None:
-        refs = [signal_price, limit_price, pos_avg]
-        if any(ref and looks_like_split_gap(float(ref), open_price) for ref in refs):
-            logger.warning(
-                f"[paper] {sym}: 分割の記録が取れず、注文か保有の値段と始値の比が"
-                "分割の比ほど違うため約定スキップ（pending 据え置き）"
-            )
-            return None
-        return qty, limit_price, signal_price
     if factor == 1.0:
         steps = pending_split_after(market_data, sym, since, splits)
         if steps:
             logger.warning(
                 f"[paper] {sym}: 分割の記録に無い記録待ちの分割の段差（日付と比={steps}）が"
                 "注文か保有の後にあるため約定スキップ（pending 据え置き）"
+            )
+            return None
+        if steps is not None:
+            return qty, limit_price, signal_price
+    if factor is None or factor == 1.0:
+        # 分割の記録が取れないか、段差を見る足を読めない（#3565）
+        refs = [signal_price, limit_price, pos_avg]
+        if any(ref and looks_like_split_gap(float(ref), open_price) for ref in refs):
+            logger.warning(
+                f"[paper] {sym}: 分割の記録か段差を見る足が取れず、注文か保有の値段と始値の比が"
+                "分割の比ほど違うため約定スキップ（pending 据え置き）"
             )
             return None
         return qty, limit_price, signal_price
