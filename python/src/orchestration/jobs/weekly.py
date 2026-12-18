@@ -30,12 +30,10 @@ def _load_accuracy_reports_for_weekly() -> list[dict] | None:
     読めないときは None を返し、週報は基準の行なしで送る。
     """
     try:
-        import os
-
         from src.reporting.accuracy_trend import load_accuracy_reports
-        from src.utils.data_path_utils import get_results_dir
+        from src.utils.data_path_utils import get_accuracy_results_dir
 
-        return load_accuracy_reports(os.path.join(get_results_dir(), "accuracy"))
+        return load_accuracy_reports(get_accuracy_results_dir())
     except Exception as e:
         logger.error("週報: 採点の JSON を読めず基準の行を省く: %s", e, exc_info=True)
         return None
