@@ -6,9 +6,15 @@ LightGBM の形は実学習のテストでしか見ておらず、そのテス�
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
+from unittest.mock import patch
 
-from src.prediction.constant_prediction import _best_iteration, _tree_count
+from src.prediction.constant_prediction import (
+    _best_iteration,
+    _tree_count,
+    check_unified_training,
+)
 
 
 def _lightgbm_like(best_iteration_: int, n_trees: int) -> SimpleNamespace:
@@ -46,6 +52,31 @@ def test_xgboost_shape_counts_boosted_rounds() -> None:
 def test_best_iteration_wins_over_underscore_when_both_present() -> None:
     estimator = SimpleNamespace(best_iteration=5, best_iteration_=12)
     assert _best_iteration(estimator) == 5
+
+
+def test_lightgbm_shape_zero_best_iteration_is_none() -> None:
+    """LightGBM の best_iteration_ 0 は early stopping 無しの意味で、None と書く（#3615）。"""
+    assert _best_iteration(_lightgbm_like(0, 500)) is None
+
+
+def test_lightgbm_without_eval_set_logs_null_best_iteration(caplog) -> None:
+    """eval_set 無しで木を全部学んだ LightGBM の形は、ログと記録で best_iteration が None。"""
+
+    class _FakeLightGBM:
+        model_name = "UnifiedStockLightGBM_challenger"
+
+        def __init__(self) -> None:
+            self.model = _lightgbm_like(0, 500)
+
+    with (
+        caplog.at_level(logging.INFO),
+        patch("src.prediction.constant_prediction.write_training_record") as write,
+        patch("src.prediction.ports._notification_port", None),
+    ):
+        check_unified_training(_FakeLightGBM(), None)
+
+    assert "best_iteration=None trees=500" in caplog.text
+    assert write.call_args.args[0].best_iteration is None
 
 
 def test_no_tree_attributes_give_none() -> None:
