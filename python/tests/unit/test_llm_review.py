@@ -19,7 +19,8 @@ def _make_accuracy_df():
                 "market": "jp",
                 "symbol": "7203",
                 "direction_accuracy": 0.42,
-                "mean_abs_error": 0.012,
+                # 日次のドリフト検査と同じ線（MAE 中央値の1.5倍）を超えて要注意に入る値（#3593）
+                "mean_abs_error": 0.05,
                 "n_samples": 30,
             },
             {

@@ -7,7 +7,6 @@ import json
 import os
 import re
 from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -21,6 +20,8 @@ from src.reporting.types import (
     WatchlistPredictionView,
 )
 from src.utils.data_path_utils import get_monitor_list_path, get_results_dir
+from src.utils.japan_time import now_jst
+from src.utils.japan_time import predicted_at_run_date as _run_date
 from src.utils.logger import get_logger
 from src.utils.scheduler_types import SchedulerJobStatus
 
@@ -62,18 +63,6 @@ def get_ranked_prediction_results(
     return _to_prediction_results(df)
 
 
-def _run_date(predicted_at: str) -> date | None:
-    """予想の回の時刻（20261021_073000 か ISO 形式）から日付を読む。読めなければ None。"""
-    try:
-        return datetime.strptime(predicted_at[:15], "%Y%m%d_%H%M%S").date()
-    except ValueError:
-        pass
-    try:
-        return pd.Timestamp(predicted_at).date()
-    except (ValueError, TypeError):
-        return None
-
-
 def _previous_weekday(today: date) -> date:
     """today の前の営業日（土日だけを飛ばす。祝日は数え分けない）。"""
     previous = today - timedelta(days=1)
@@ -94,7 +83,7 @@ def get_latest_market_prediction_snapshots(
 
     run_date = _run_date(latest_ts)
     if today is None:
-        today = datetime.now(ZoneInfo("Asia/Tokyo")).date()
+        today = now_jst().date()
     if run_date is not None and run_date < _previous_weekday(today):
         logger.warning(
             "通知に使う production の予想の回 %s が前の営業日 %s より古い",
