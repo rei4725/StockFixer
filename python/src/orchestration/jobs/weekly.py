@@ -42,7 +42,11 @@ def _load_accuracy_reports_for_weekly() -> list[dict] | None:
 
 
 def _record_weekly_review(
-    week_start: str, summary: Any, diff_summary: Any, llm_review: str | None
+    week_start: str,
+    summary: Any,
+    diff_summary: Any,
+    llm_review: str | None,
+    changed_at: datetime | None = None,
 ) -> None:
     """講評と Claude に渡した要約の文を results/weekly_review に残す（#2936、非致命的）。
 
@@ -51,7 +55,9 @@ def _record_weekly_review(
     try:
         from src.reporting.weekly_review_record import write_weekly_review_record
 
-        write_weekly_review_record(week_start, summary, diff_summary, 1, llm_review)
+        write_weekly_review_record(
+            week_start, summary, diff_summary, 1, llm_review, changed_at=changed_at
+        )
     except Exception as e:
         logger.error("週報: 講評の記録を書けず: %s", e, exc_info=True)
 
@@ -126,8 +132,9 @@ def run_weekly_report():
             diff_summary=diff_summary,
             horizon=1,
             review_port=get_text_review_port(),
+            changed_at=changed_at,
         )
-        _record_weekly_review(week_start, summary, diff_summary, llm_review)
+        _record_weekly_review(week_start, summary, diff_summary, llm_review, changed_at)
         drift_flagged, not_evaluated_line = weekly_drift_marks(summary, changed_at)
         # 判定0銘柄の週だけ行を渡し、判定した週の呼び方と文は今のまま（#3404）
         send = (
