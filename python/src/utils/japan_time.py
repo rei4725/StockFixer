@@ -30,6 +30,15 @@ def iso_week_name(day: date) -> str:
     return f"{iso.year}-W{iso.week:02d}"
 
 
+def iso_week_day(name: str, weekday: int) -> date:
+    """ISO 週の名前（YYYY-Www）から、その週の weekday（月曜=1）の日付を返す。
+
+    読めない名前は ValueError を投げる。
+    """
+    year, number = name.split("-W")
+    return date.fromisocalendar(int(year), int(number), weekday)
+
+
 def now_jst() -> datetime:
     """現在の日本時間を返す。"""
     return datetime.now(JAPAN_TIMEZONE)

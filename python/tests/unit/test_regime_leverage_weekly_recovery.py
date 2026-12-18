@@ -14,6 +14,8 @@ import pytest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "../..")))
 
+from tests.unit.split_step_bars import no_split_step_bars  # noqa: E402
+
 from src.orchestration.scheduler_queue import SchedulerQueueManager  # noqa: E402
 from src.orchestration.scheduler_state_file import StateFileRead  # noqa: E402
 from src.trading.regime_leverage_strategy.service import (  # noqa: E402
@@ -262,6 +264,7 @@ def _market_port(start_price: float, end_price: float) -> MagicMock:
     prices = pd.Series(np.linspace(start_price, end_price, 260), index=idx)
     port = MagicMock()
     port.get_splits.return_value = pd.Series(dtype=float)  # 分割の無い銘柄(#3367)
+    port.get_ohlcv.return_value = no_split_step_bars()
     port.get_stock_data.return_value = pd.DataFrame(
         {
             "Open": prices,
