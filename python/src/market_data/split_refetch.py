@@ -24,6 +24,7 @@ import pandas as pd
 from src.domain.split_steps import (
     SPLIT_RATIO_TOLERANCE,
     SPLIT_RECORD_NEAR_WEEKDAYS,
+    business_days_apart,
     day_index,
     find_price_steps,
     is_pending_split,
@@ -167,7 +168,9 @@ def log_bar_repairs() -> None:
 
 
 def steps_near_split_records(
-    steps: List[Tuple[str, float]], full_data: Optional[pd.DataFrame]
+    steps: List[Tuple[str, float]],
+    full_data: Optional[pd.DataFrame],
+    market: Optional[str] = None,
 ) -> List[Tuple[str, float]]:
     """
     取り直した足の Stock Splits の列に照らし、分割の残りとみなす段差だけを返す（#1492）。
@@ -177,6 +180,7 @@ def steps_near_split_records(
     記録があるか、比が記録された分割の比に近い段差だけを分割の残りとする。
     記録が無くても、最新の足に近く比が単純な分割の比に近い段差は記録待ちの分割とする（#2031）。
     Stock Splits の列が無ければ見分けられないため、段差をすべて返す（今までどおり外す）。
+    market が jp・us なら、営業日はその市場の休場日を除いて数える。None は土日だけを除く（#3614）。
     """
     if not steps:
         return []
@@ -191,15 +195,14 @@ def steps_near_split_records(
     for day, ratio in steps:
         step_day = np.datetime64(day, "D")
         near_day = any(
-            abs(int(np.busday_count(min(step_day, d), max(step_day, d))))
-            <= SPLIT_RECORD_NEAR_WEEKDAYS
+            business_days_apart(step_day, d, market) <= SPLIT_RECORD_NEAR_WEEKDAYS
             for d in split_days
         )
         near_ratio = any(
             min(abs(ratio * s - 1.0), abs(ratio / s - 1.0)) <= SPLIT_RATIO_TOLERANCE
             for s in split_ratios
         )
-        if near_day or near_ratio or is_pending_split(step_day, ratio, latest_day):
+        if near_day or near_ratio or is_pending_split(step_day, ratio, latest_day, market):
             kept.append((day, ratio))
     return kept
 
@@ -209,7 +212,7 @@ def split_residual_steps(
 ) -> List[Tuple[str, float]]:
     """取り直した後の窓の足 df に残る段差のうち、分割の残りとみなすものを返す（#1492）。"""
     left_steps = find_price_steps(df)
-    steps = steps_near_split_records(left_steps, full_data)
+    steps = steps_near_split_records(left_steps, full_data, market)
     if len(steps) < len(left_steps):
         logger.info(
             f"分割の記録が無い段差は本当の値動きとして特徴量を作る: {market}/{symbol} "
