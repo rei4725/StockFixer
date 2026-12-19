@@ -237,6 +237,7 @@ def run_weekly_paper_results() -> bool:
         import os
 
         from src.backtest.metrics import fetch_benchmark_returns
+        from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
         from src.reporting.discord.discord_utils import send_webhook_text
         from src.trading.paper_drawdown import default_benchmark_close_loader
         from src.trading.paper_equity import write_paper_weekly_results
@@ -250,6 +251,8 @@ def run_weekly_paper_results() -> bool:
             os.path.join(get_results_dir(), "paper"),
             notify=send_webhook_text,
             benchmark_close_loader=default_benchmark_close_loader,
+            # 核の allocation の評価額の終値の取得（#3660）
+            market_data_port=YFinanceMarketDataAdapter(),
         )
         if path:
             _send_paper_weekly_summary(path, send_webhook_text)
