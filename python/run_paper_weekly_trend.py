@@ -5,6 +5,8 @@ results/paper の週ごとの JSON を読み、週・市場ごとの週の騰落
 投資比率・計算の印と、週の騰落率と超過の騰落率（印ごと）の複利の累計を CSV か Markdown で出す。
 --with-regime を渡したときだけ、右端に紙のレジームレバレッジの週の騰落（regime_weekly_return）を
 週で突き合わせて足す（#3177。日次の回の評価額は安値で測った値なので、終値で測るより低めに出ることがある）。
+--with-cores を渡したときだけ、核の allocation の週の行（cores.allocation）を market が allocation の
+行として足す（#3681）。
 読むだけで、DB にもファイルにも書かない（--output を渡したときだけそのファイルに書く）。
 """
 
@@ -50,6 +52,14 @@ def parse_args():
             "終値で測るより低めに出ることがある）"
         ),
     )
+    parser.add_argument(
+        "--with-cores",
+        action="store_true",
+        help=(
+            "週のファイルの cores.allocation（核の allocation）の行を market が allocation の行として"
+            "足す（累計は allocation の行だけで取る）"
+        ),
+    )
     return parser.parse_args()
 
 
@@ -66,7 +76,7 @@ def _with_regime_weekly_return(df: pd.DataFrame) -> pd.DataFrame:
 def main():
     args = parse_args()
     paper_dir = args.dir or os.path.join(get_results_dir(), "paper")
-    df = load_paper_weekly_trend(paper_dir)
+    df = load_paper_weekly_trend(paper_dir, include_cores=args.with_cores)
     if args.with_regime:
         df = _with_regime_weekly_return(df)
     if args.market:
