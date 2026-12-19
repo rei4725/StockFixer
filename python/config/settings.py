@@ -84,7 +84,8 @@ class Settings(BaseSettings):
 
     # ---------- レジームレバレッジ戦略ペーパートレード（trading/regime_leverage_strategy） ----------
     REGIME_LEVERAGE_SYMBOL: str = Field(default="SPY")
-    REGIME_LEVERAGE_RATIO: float = Field(default=2.0)
+    # 週の判定・固定 1.0 で最大の落ち込みを -35% 前後の線の内に入れる（#3631）
+    REGIME_LEVERAGE_RATIO: float = Field(default=1.0)
     REGIME_LEVERAGE_INITIAL_CAPITAL_JPY: float = Field(default=1_000_000.0)
     REGIME_LEVERAGE_MARGIN_MAINTENANCE: float = Field(default=0.20)
     REGIME_LEVERAGE_INITIAL_STOP_ATR_MULT: float = Field(default=3.0)
