@@ -16,6 +16,9 @@
   同じ名前の列で出す（#2736）。今の列の後ろ、累計の列の前に置き、累計と銘柄の数の4列は
   右端のままにする。鍵の無い古い週と null の週は空にし、累計の計算には使わない
 - exposure の次に、日ごとの投資比率の週の最大 max_exposure を置く（#3176）。鍵の無い古い週は空
+- 選び（include_cores。既定は偽）が真のときだけ、cores.allocation の行を market が allocation の
+  行として今の列のまま足す（#3681）。鍵の無い週・null の週は行を作らない。累計は市場ごとなので
+  allocation は別の群になる
 """
 
 import math
@@ -63,6 +66,9 @@ COUNT_COLUMNS: dict[str, str] = {
     "valued_at_fill_price_count": "valued_at_fill_price",
     "missing_week_end_close_count": "missing_week_end_close",
 }
+# 週のファイルの markets と並ぶ核の戦略の置き場と、その中の allocation の鍵（#3660・#3681）
+CORES_KEY = "cores"
+ALLOCATION_KEY = "allocation"
 
 
 def load_paper_weekly_reports(paper_dir: str) -> list[dict]:
@@ -105,15 +111,27 @@ def _report_rows(report: dict) -> list[dict]:
     ]
 
 
+def _core_rows(report: dict) -> list[dict]:
+    """cores.allocation の行を market が allocation の行にする（鍵の無い週・null の週は無し）。"""
+    cores = report.get(CORES_KEY)
+    section = cores.get(ALLOCATION_KEY) if isinstance(cores, dict) else None
+    return [_row(report, ALLOCATION_KEY, section)] if isinstance(section, dict) else []
+
+
 def _compound(values: pd.Series) -> pd.Series:
     """値のある行だけを掛け合わせた複利の累計（値の無い行は NaN）。"""
     running = (1.0 + values.fillna(0.0)).cumprod() - 1.0
     return running.where(values.notna())
 
 
-def build_paper_weekly_trend(reports: list[dict]) -> pd.DataFrame:
-    """週・市場ごとの成績の表に、週の騰落率と超過の騰落率の複利の累計の列を足して返す。"""
+def build_paper_weekly_trend(reports: list[dict], include_cores: bool = False) -> pd.DataFrame:
+    """週・市場ごとの成績の表に、週の騰落率と超過の騰落率の複利の累計の列を足して返す。
+
+    include_cores が真のときだけ、核の allocation の行を market が allocation の行として足す（#3681）。
+    """
     rows = [row for report in reports for row in _report_rows(report)]
+    if include_cores:
+        rows += [row for report in reports for row in _core_rows(report)]
     counts = pd.DataFrame(rows, columns=list(COUNT_COLUMNS))
     df = pd.DataFrame(rows, columns=_BASE_COLUMNS)
     for column in list(RETURN_METRICS) + ["fills"] + list(DRAWDOWN_METRICS):
@@ -134,9 +152,9 @@ def build_paper_weekly_trend(reports: list[dict]) -> pd.DataFrame:
     return df
 
 
-def load_paper_weekly_trend(paper_dir: str) -> pd.DataFrame:
-    """paper_dir の JSON を読み、累計つきの表を返す。"""
-    return build_paper_weekly_trend(load_paper_weekly_reports(paper_dir))
+def load_paper_weekly_trend(paper_dir: str, include_cores: bool = False) -> pd.DataFrame:
+    """paper_dir の JSON を読み、累計つきの表を返す（include_cores は build_paper_weekly_trend）。"""
+    return build_paper_weekly_trend(load_paper_weekly_reports(paper_dir), include_cores)
 
 
 def _cell(value: Any) -> str:

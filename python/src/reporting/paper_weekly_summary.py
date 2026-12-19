@@ -7,11 +7,17 @@ null の値は「-」と書き、0 と分ける。週のファイルの中身と
 同じ3つを書く（#3239）。落ち込みと年率は百分率、Calmar は小数2桁。
 2行目の末に、記録待ちの分割の段差で欠けにした銘柄（pending_split_step）の数を書く。
 欄の無い古い週は「-」と書く（#3317）。
+週のファイルに cores.allocation の鍵があるときだけ、市場の行の後ろに核の allocation の
+2行（週の騰落・投資比率・約定の数と、落ち込み・年率・Calmar）を足す。鍵が null の週は
+記録の前と分かる1行にする。cores の無い週の文は変えない（#3680）。
 """
 
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 _MISSING = "-"
+# 週のファイルの markets と並ぶ核の戦略の置き場と、その中の allocation の鍵（#3660）
+_CORES_KEY = "cores"
+_ALLOCATION_KEY = "allocation"
 
 
 def _pct(value: Any, signed: bool = True) -> str:
@@ -69,6 +75,20 @@ def _market_lines(market: str, row: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _allocation_lines(row: Optional[Mapping[str, Any]]) -> list[str]:
+    """核の allocation の行（#3680）。記録の前の週（null）は1行で返す"""
+    if row is None:
+        return [f"【{_ALLOCATION_KEY}】記録の前の週（行なし）"]
+    ticker = row.get("benchmark_ticker") or _MISSING
+    return [
+        f"【{_ALLOCATION_KEY}】週 {_pct(row.get('weekly_return'))}"
+        f"｜投資比率 {_pct(row.get('exposure'), signed=False)}"
+        f"｜最大の投資比率 {_pct(row.get('max_exposure'), signed=False)}"
+        f"｜約定 {_fills(row.get('fills'))}",
+        f"　{_drawdown_part(row, '')}｜ベンチマーク {ticker} {_drawdown_part(row, 'benchmark_')}",
+    ]
+
+
 def format_paper_weekly_summary(data: Mapping[str, Any]) -> str:
     """週のファイルの dict から、Discord へ送る1通の文を返す。
 
@@ -87,4 +107,7 @@ def format_paper_weekly_summary(data: Mapping[str, Any]) -> str:
         lines.append("市場の行なし")
     for market in sorted(markets):
         lines.extend(_market_lines(market, markets[market] or {}))
+    cores = data.get(_CORES_KEY)
+    if isinstance(cores, Mapping) and _ALLOCATION_KEY in cores:
+        lines.extend(_allocation_lines(cores[_ALLOCATION_KEY]))
     return "\n".join(lines)

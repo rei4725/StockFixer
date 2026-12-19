@@ -252,6 +252,95 @@ class TestDrawdownLine(unittest.TestCase):
         self.assertTrue(lines[6].startswith("　最大の落ち込み"))
 
 
+_ALLOCATION_ROW = {
+    "source": "allocation_rebalance_log",
+    "initial_capital": 10000.0,
+    "weekly_return": 0.0123,
+    "exposure": 0.95,
+    "max_exposure": 0.97,
+    "fills": 1,
+    "benchmark_ticker": "^GSPC",
+    "max_drawdown": 0.25,
+    "annualized_return": 0.18,
+    "calmar": 0.72,
+    "benchmark_max_drawdown": 0.12,
+    "benchmark_annualized_return": 0.1,
+    "benchmark_calmar": 0.8333,
+}
+
+# cores の無い _WEEK の、足す前の文（#3680。1文字も変えないことを比べる）
+_WEEK_TEXT = "\n".join(
+    [
+        "📊 紙の売買の週の成績 2026-W49（2026-11-30〜2026-12-04）",
+        "【jp】週 +0.01%｜ベンチマーク 1306.T +2.44%｜超過 -0.01%｜投資比率 0.85%｜約定 2件",
+        "　部分の週 いいえ｜分割の取れない銘柄 0｜週末の終値の無い銘柄 0｜記録待ちの分割の銘柄 -",
+        "　最大の落ち込み -｜年率 -｜Calmar -｜ベンチマーク 最大の落ち込み -｜年率 -｜Calmar -",
+        "【us】週 +1.23%｜ベンチマーク SPY +1.00%｜超過 +0.45%｜投資比率 78.00%｜約定 5件",
+        "　部分の週 はい｜分割の取れない銘柄 2｜週末の終値の無い銘柄 1｜記録待ちの分割の銘柄 -",
+        "　最大の落ち込み -｜年率 -｜Calmar -｜ベンチマーク 最大の落ち込み -｜年率 -｜Calmar -",
+    ]
+)
+
+
+class TestAllocationRows(unittest.TestCase):
+    """cores.allocation があるときだけ、市場の行の後ろに allocation の行を足すこと（#3680）"""
+
+    def test_two_rows_after_markets(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        data = {**_WEEK, "cores": {"allocation": _ALLOCATION_ROW}}
+        lines = format_paper_weekly_summary(data).split("\n")
+        self.assertEqual(len(lines), 9)
+        self.assertEqual("\n".join(lines[:7]), _WEEK_TEXT)
+        self.assertEqual(
+            lines[7],
+            "【allocation】週 +1.23%｜投資比率 95.00%｜最大の投資比率 97.00%｜約定 1件",
+        )
+        self.assertEqual(
+            lines[8],
+            "　最大の落ち込み 25.00%｜年率 +18.00%｜Calmar 0.72"
+            "｜ベンチマーク ^GSPC 最大の落ち込み 12.00%｜年率 +10.00%｜Calmar 0.83",
+        )
+
+    def test_null_values_are_dash(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        row = {key: None for key in _ALLOCATION_ROW}
+        data = {**_WEEK, "markets": {}, "cores": {"allocation": row}}
+        lines = format_paper_weekly_summary(data).split("\n")
+        self.assertEqual(lines[1], "市場の行なし")
+        self.assertEqual(lines[2], "【allocation】週 -｜投資比率 -｜最大の投資比率 -｜約定 -")
+        self.assertEqual(
+            lines[3],
+            "　最大の落ち込み -｜年率 -｜Calmar -"
+            "｜ベンチマーク - 最大の落ち込み -｜年率 -｜Calmar -",
+        )
+        allocation_text = "\n".join(lines[2:])
+        self.assertNotIn("0.00%", allocation_text)
+        self.assertNotIn("0件", allocation_text)
+
+    def test_null_allocation_is_one_line_before_record(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        data = {**_WEEK, "cores": {"allocation": None}}
+        lines = format_paper_weekly_summary(data).split("\n")
+        self.assertEqual(len(lines), 8)
+        self.assertEqual("\n".join(lines[:7]), _WEEK_TEXT)
+        self.assertEqual(lines[7], "【allocation】記録の前の週（行なし）")
+
+    def test_without_cores_or_allocation_key_unchanged(self):
+        from src.reporting.paper_weekly_summary import format_paper_weekly_summary
+
+        cases = (
+            ("no_cores", _WEEK),
+            ("cores_null", {**_WEEK, "cores": None}),
+            ("no_allocation_key", {**_WEEK, "cores": {}}),
+        )
+        for name, data in cases:
+            with self.subTest(case=name):
+                self.assertEqual(format_paper_weekly_summary(data), _WEEK_TEXT)
+
+
 class TestJobSendsWeeklySummary(unittest.TestCase):
     """週の道が、書けた回だけ成績の知らせを1通送ること"""
 
