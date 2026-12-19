@@ -10,6 +10,7 @@ import argparse
 import os
 import sys
 
+from src.reporting.cli_output import write_cli_text
 from src.reporting.volatility_compare_trend import format_compare_markdown, load_compare_trend
 from src.utils.data_path_utils import get_results_dir
 from src.utils.logger import get_logger
@@ -41,11 +42,7 @@ def main():
         df = df[df["market"] == args.market]
 
     text = df.to_csv(index=False) if args.format == "csv" else format_compare_markdown(df) + "\n"
-    if args.output:
-        with open(args.output, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-    else:
-        sys.stdout.write(text)
+    write_cli_text(text, args.output)
 
 
 if __name__ == "__main__":
