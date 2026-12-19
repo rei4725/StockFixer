@@ -10,7 +10,7 @@ from src.trading.allocation_strategy.split_check import (
     holding_split_factor,
     unrecorded_steps,
 )
-from src.trading.brokers.paper.split_adjust import _PENDING_SPLIT_PERIOD
+from src.trading.brokers.paper.split_adjust import PENDING_SPLIT_PERIOD
 
 _SPLIT = "src.trading.allocation_strategy.split_check"
 _STEP_DAY = "2026-08-31"
@@ -128,7 +128,7 @@ class TestHoldingSplitFactor(unittest.TestCase):
             self.assertIsNone(holding_split_factor(port, "TQQQ", "2025-01-01"))
 
         self.assertTrue(any(_STEP_DAY in line for line in logs.output))
-        port.get_ohlcv.assert_called_once_with("TQQQ", _PENDING_SPLIT_PERIOD)
+        port.get_ohlcv.assert_called_once_with("TQQQ", PENDING_SPLIT_PERIOD)
 
     def test_ohlcv_error_returns_none_and_warns(self):
         """足が取れなければ段差なしと分け、記録の比があっても None を返す（#3577）"""
