@@ -55,6 +55,14 @@ from src.trading.paper_weekly_backfill import (
     week_name,
     write_week_file_unless_worse,
 )
+from src.trading.paper_weekly_regime import (
+    CORE_SOURCE,
+    CORE_SOURCE_KEY,
+    RegimeCoreSeries,
+    fill_us_core_weeks,
+    load_regime_core,
+    regime_core_week,
+)
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -212,8 +220,12 @@ def compute_weekly_results(
     split_loader: Optional[SplitLoader] = None,
     deposits: Sequence[Deposit] = (),
     benchmark_close_loader: Optional[BenchmarkCloseLoader] = None,
+    regime_core: Optional[RegimeCoreSeries] = None,
 ) -> dict[str, Any]:
     """as_of より前に終わった直近の ISO 週（月〜金）の、市場ごとの紙の売買の成績を返す（純粋ロジック）。
+
+    us に約定が無く regime_core があれば、us は核の regime の紙の評価額で書き、
+    us の行の core_source に印を書く（#3648）。
 
     始まりからの最大の落ち込みと Calmar の欄は paper_drawdown.drawdown_fields（#2209）。
     評価額は入金の段差を外し、ベンチマークは benchmark_close_loader の終値で同じ日に並べる。
@@ -319,6 +331,17 @@ def compute_weekly_results(
                 )
                 weekly_return = exposure = max_exposure = curve = None
 
+        core_source: Optional[str] = None
+        if market == "us" and market_orders.empty and regime_core is not None:
+            core = regime_core_week(regime_core, base_day, week_start, week_end)
+            if core is not None:
+                weekly_return, exposure, max_exposure = (
+                    core.weekly_return,
+                    core.exposure,
+                    core.max_exposure,
+                )
+                fills, curve, core_source = core.fills, core.curve, CORE_SOURCE
+
         benchmark_return = _fetch_benchmark_return(
             benchmark_fetcher,
             ticker,
@@ -362,6 +385,8 @@ def compute_weekly_results(
                 ),
             ),
         }
+        if market == "us":
+            markets[market][CORE_SOURCE_KEY] = core_source
 
     result: dict[str, Any] = {
         "week": week_name(week_end),
@@ -517,6 +542,7 @@ def write_paper_weekly_results(
         )
         return None
     switch_day = first_deposit_day(deposits)
+    regime_core = load_regime_core()
 
     def compute_week(day: date) -> dict[str, Any]:
         return compute_weekly_results(
@@ -528,6 +554,7 @@ def write_paper_weekly_results(
             split_loader=_default_split_loader,
             deposits=deposits,
             benchmark_close_loader=benchmark_close_loader,
+            regime_core=regime_core,
         )
 
     result = compute_week(as_of)
@@ -541,4 +568,7 @@ def write_paper_weekly_results(
         deposit_days=_deposit_days(deposits),
         base_balance=float(PAPER_INITIAL_BALANCE),
     )
+    if regime_core is not None:
+        # 印の無い過去の週の us を核の評価額で埋める（#3648）
+        fill_us_core_weeks(output_dir, compute_week)
     return path

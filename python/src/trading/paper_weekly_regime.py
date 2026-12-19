@@ -1,0 +1,161 @@
+"""週の成績の us に、核の regime の紙の評価額を載せる（#3648）。
+
+核（trading/regime_leverage_strategy）は paper_orders に約定を書かず、regime_leverage_log に
+評価額と株数を書く。週の成績の us は paper_orders から作るため、us の投資比率は 0、落ち込みと
+年率は null のままだった。ここでは regime_leverage_log の行から、米国の日付ごとの評価額（円）と
+持ち高の時価（株数 × SPY の値 × ドル円）を作り、us に約定の無い週の us の行に使う。
+
+- 行の日は executed_at の UTC の日付（米国の足の日）。同じ日に複数の行があれば id の大きい行
+- 日次の回の行（daily_noop）の値はその日の安値で測った値なので、落ち込みは終値より深めに出る
+- 週の騰落は前週の最終営業日の評価額から週の金曜の評価額まで。投資比率は週の各営業日の
+  前日の引けの持ち高の時価 ÷ 評価額（paper_equity の _daily_exposure と同じ数え方）
+- 核の記録の始まりより前の週は載せない（None を返し、us は今までの行のまま）
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Callable, Iterable, Optional
+
+import pandas as pd
+
+from src.trading.paper_weekly_backfill import write_week_file
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+# us の行に、核の評価額で書いたかの印を書く欄。値は CORE_SOURCE か None（#3648）
+CORE_SOURCE_KEY = "core_source"
+CORE_SOURCE = "regime_leverage_log"
+_WEEK_FILE = re.compile(r"^\d{4}-W\d{2}\.json$")
+
+
+@dataclass(frozen=True)
+class RegimeCoreSeries:
+    """核の紙の評価額と持ち高の時価（円）の日次の系列。index は米国の日付。"""
+
+    equity: pd.Series
+    gross: pd.Series
+    trade_days: tuple[pd.Timestamp, ...]
+
+
+@dataclass(frozen=True)
+class RegimeCoreWeek:
+    """1週の us の行に使う核の値。"""
+
+    weekly_return: Optional[float]
+    exposure: Optional[float]
+    max_exposure: Optional[float]
+    fills: int
+    curve: pd.Series
+
+
+def _utc_day(executed_at: datetime) -> pd.Timestamp:
+    if executed_at.tzinfo is not None:
+        executed_at = executed_at.astimezone(timezone.utc)
+    return pd.Timestamp(executed_at.date())
+
+
+def _gross(row: Any) -> float:
+    shares = float(row.shares or 0)
+    if shares == 0:
+        return 0.0
+    spy = getattr(row, "spy_price_usd", None)
+    fx = getattr(row, "usdjpy_rate", None)
+    if spy is None or fx is None:
+        return float("nan")
+    return abs(shares) * float(spy) * float(fx)
+
+
+def build_regime_core_series(rows: Iterable[Any]) -> Optional[RegimeCoreSeries]:
+    """regime_leverage_log の行から日次の系列を作る。行が無ければ None。"""
+    by_day: dict[pd.Timestamp, Any] = {}
+    trades: list[pd.Timestamp] = []
+    for row in sorted(rows, key=lambda r: r.id):
+        day = _utc_day(row.executed_at)
+        by_day[day] = row
+        if row.action in ("entry", "exit"):
+            trades.append(day)
+    if not by_day:
+        return None
+    days = sorted(by_day)
+    index = pd.DatetimeIndex(days)
+    equity = pd.Series([float(by_day[d].equity_now_jpy) for d in days], index=index)
+    gross = pd.Series([_gross(by_day[d]) for d in days], index=index)
+    return RegimeCoreSeries(equity=equity, gross=gross, trade_days=tuple(trades))
+
+
+def _on_days(series: pd.Series, days: pd.DatetimeIndex) -> pd.Series:
+    """各日の、その日以前の最後の値を返す。"""
+    return series.reindex(series.index.union(days)).ffill().reindex(days)
+
+
+def regime_core_week(
+    core: RegimeCoreSeries,
+    base_day: pd.Timestamp,
+    week_start: pd.Timestamp,
+    week_end: pd.Timestamp,
+) -> Optional[RegimeCoreWeek]:
+    """1週の核の騰落・投資比率・約定の数・落ち込みの線を返す。記録の始まりより前の週は None。"""
+    first = core.equity.index.min()
+    if base_day < first:
+        return None
+    days = pd.bdate_range(start=first, end=week_end)
+    equity = _on_days(core.equity, days)
+    gross = _on_days(core.gross, days)
+    in_week = (days >= base_day) & (days < week_end)
+    value = equity[in_week]
+    valid = value > 0
+    ratio = (gross[in_week][valid] / value[valid]).dropna()
+    base_value = float(equity.loc[base_day])
+    end_value = float(equity.loc[week_end])
+    return RegimeCoreWeek(
+        weekly_return=end_value / base_value - 1 if base_value > 0 else None,
+        exposure=float(ratio.mean()) if not ratio.empty else None,
+        max_exposure=float(ratio.max()) if not ratio.empty else None,
+        fills=sum(1 for day in core.trade_days if week_start <= day <= week_end),
+        curve=equity.dropna(),
+    )
+
+
+def load_regime_core() -> Optional[RegimeCoreSeries]:
+    """本番の regime_leverage_log を読む。読めなければ None（us は今までの行のまま）。"""
+    try:
+        from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
+
+        return build_regime_core_series(load_regime_leverage_log())
+    except Exception:
+        logger.error("核の regime の紙の記録が読めないため us に載せない", exc_info=True)
+        return None
+
+
+def fill_us_core_weeks(output_dir: str, compute_week: Callable[[date], dict[str, Any]]) -> None:
+    """us の行に印の欄の無い週のファイルを、計算し直した us の行で埋める（#3648）。
+
+    us 以外の市場の行と週の元手は書き換えない（元手の切り替えの前の週の jp を動かさない）。
+    計算し直しても核の値が無い週は、us の行に印の欄を null で足すだけにする。
+    """
+    if not os.path.isdir(output_dir):
+        return
+    for name in sorted(os.listdir(output_dir)):
+        if not _WEEK_FILE.match(name):
+            continue
+        path = os.path.join(output_dir, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            us = (data.get("markets") or {}).get("us")
+            if not isinstance(us, dict) or CORE_SOURCE_KEY in us:
+                continue
+            week_end = date.fromisoformat(data["end"])
+            new_us = compute_week(week_end + timedelta(days=1))["markets"]["us"]
+            if new_us.get(CORE_SOURCE_KEY) is None:
+                new_us = {**us, CORE_SOURCE_KEY: None}
+            data["markets"]["us"] = new_us
+            write_week_file(output_dir, data)
+        except Exception:
+            logger.error("週の成績の us の核の埋め直し失敗: %s", name, exc_info=True)
