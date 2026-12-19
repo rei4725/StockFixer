@@ -130,3 +130,42 @@ def test_csv_without_output_prints_csv(tmp_path, monkeypatch, capsys):
     assert lines[0].startswith("week,start,end,market,")
     assert len(lines) == 3
     assert all(",jp," in ln for ln in lines[1:])
+
+
+def _write_with_allocation(directory):
+    """2週分の紙の週の JSON に、核の allocation の行を足して書く（#3681）。"""
+    _write_two_weeks(directory)
+    for week, weekly in [("2026-W46", 0.04), ("2026-W47", -0.02)]:
+        path = directory / f"{week}.json"
+        report = json.loads(path.read_text(encoding="utf-8"))
+        report["cores"] = {"allocation": {"weekly_return": weekly, "exposure": 0.9}}
+        path.write_text(json.dumps(report), encoding="utf-8")
+
+
+def test_with_cores_adds_allocation_rows(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "paper"
+    data.mkdir()
+    _write_with_allocation(data)
+    _run(monkeypatch, "--dir", str(data), "--with-cores", "--market", "allocation")
+    rows = _table_rows(capsys.readouterr().out.splitlines())
+
+    assert [(r["week"], r["market"]) for r in rows] == [
+        ("2026-W46", "allocation"),
+        ("2026-W47", "allocation"),
+    ]
+    assert [float(r["cum_weekly_return"]) for r in rows] == pytest.approx([0.04, 1.04 * 0.98 - 1.0])
+
+
+def test_without_with_cores_ignores_allocation(tmp_path, monkeypatch, capsys):
+    data = tmp_path / "paper"
+    data.mkdir()
+    _write_with_allocation(data)
+    _run(monkeypatch, "--dir", str(data))
+    rows = _table_rows(capsys.readouterr().out.splitlines())
+
+    assert [(r["week"], r["market"]) for r in rows] == [
+        ("2026-W46", "jp"),
+        ("2026-W46", "us"),
+        ("2026-W47", "jp"),
+        ("2026-W47", "us"),
+    ]
