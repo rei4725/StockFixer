@@ -18,6 +18,19 @@ logger = get_logger(__name__)
 
 
 _MIN_EQUITY_POINTS = 5
+# 月報の紙の配分戦略の節は最初の記録から今日までで測る。系列の始まりは最初の記録の日と
+# 今日 - days の遅いほうなので、記録のどれよりも長い日数を渡す（#3658）
+_ALLOCATION_FULL_HISTORY_DAYS = 36500
+
+
+def _allocation_equity_full_history() -> pd.Series:
+    """紙の配分戦略の、最初の記録から今日までの日次の評価額（月報の節の読み手）。"""
+    from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
+    from src.trading.allocation_strategy.equity import get_allocation_equity_curve
+
+    return get_allocation_equity_curve(
+        YFinanceMarketDataAdapter(), days=_ALLOCATION_FULL_HISTORY_DAYS
+    )
 
 
 def _label_with_start_date(label: str, series: pd.Series) -> str:
@@ -126,6 +139,8 @@ def run_monthly_report_job() -> None:
             # 指数の流れの戦略のバックテストの節。reporting は backtest を import しないので、
             # 結果の置き場を渡す（#3347）
             index_strategies_dir=os.path.join(get_results_dir(), RESULTS_SUBDIR),
+            # 紙の配分戦略の節。reporting は trading を import できないので読み手を渡す（#3658）
+            allocation_equity_loader=_allocation_equity_full_history,
         )
         logger.info("=== 月次レポート保存完了: %s ===", report_path)
     except Exception as e:

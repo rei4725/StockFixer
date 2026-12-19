@@ -8,6 +8,8 @@ TQQQ・短期債・現金の評価額、評価額、TQQQ の比率、目安（AL
 --summary を渡すと、期間を通した騰落・最大の落ち込み・年率・Calmar・最高値の日・今の落ち込み・
 記録の行の数・最後の実行日時・次の建て直しの期日（最後の行 + 365 × ALLOCATION_STRATEGY_REBALANCE_YEARS
 日）の1行の表を出す（#3391）。
+--summary と一緒に --benchmark QQQ を渡すと、同じ期間の指数の買い持ちの騰落・最大の落ち込み・年率を
+1行の表の末尾に並べる（#3659）。渡さないときは指数の終値を読まず、その欄は空。
 """
 
 import argparse
@@ -27,6 +29,7 @@ from config.settings import (
 from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
 from src.reporting.allocation_trend import (
     SplitFactor,
+    align_benchmark_closes,
     allocation_trend_window,
     build_allocation_summary,
     build_allocation_trend,
@@ -54,6 +57,13 @@ def parse_args():
         help="日ごとの表の代わりに、期間を通した騰落・最大の落ち込み・年率・Calmar と"
         "次の建て直しの期日の1行の表を出す",
     )
+    parser.add_argument(
+        "--benchmark",
+        type=str,
+        default=None,
+        help="--summary と一緒に使う。同じ期間の指数の買い持ちの騰落・最大の落ち込み・年率を"
+        "並べる銘柄（例 QQQ、既定は無し）",
+    )
     parser.add_argument("--format", choices=["csv", "markdown"], default="markdown")
     parser.add_argument("--output", type=str, default=None, help="書き出す先（省略時は標準出力）")
     return parser.parse_args()
@@ -69,6 +79,7 @@ def _build_table(args) -> pd.DataFrame:
     if not args.summary:
         return trend
     equity = trend["equity"].astype(float)
+    benchmark = _benchmark_closes(args.benchmark, trend)
     return build_allocation_summary(
         trend,
         snapshots,
@@ -76,7 +87,31 @@ def _build_table(args) -> pd.DataFrame:
         max_drawdown=max_drawdown(equity),
         annualized_return=annualized_return(equity),
         calmar=calmar(equity),
+        benchmark_symbol=args.benchmark,
+        benchmark_total_return=_total_return(benchmark),
+        benchmark_max_drawdown=max_drawdown(benchmark),
+        benchmark_annualized_return=annualized_return(benchmark),
     )
+
+
+def _benchmark_closes(symbol: Optional[str], trend: pd.DataFrame) -> pd.Series:
+    """表の日付にそろえた指数の終値を返す（#3659）。symbol が無いか表が空なら終値を読まずに空。
+    終値が取れなければ WARNING を出して空"""
+    if symbol is None or trend.empty:
+        return pd.Series(dtype=float)
+    start = pd.Timestamp(trend["date"].iloc[0])
+    end = pd.Timestamp(trend["date"].iloc[-1])
+    closes = _load_price_series(YFinanceMarketDataAdapter(), symbol, start, end)
+    aligned = align_benchmark_closes(closes, trend)
+    if aligned.empty:
+        logger.warning("配分戦略: %s の終値を取れないため指数の欄は空", symbol)
+    return aligned
+
+
+def _total_return(values: pd.Series) -> Optional[float]:
+    if values.empty or float(values.iloc[0]) <= 0:
+        return None
+    return float(values.iloc[-1]) / float(values.iloc[0]) - 1.0
 
 
 def _build_trend(snapshots, args) -> pd.DataFrame:
