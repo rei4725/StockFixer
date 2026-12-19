@@ -100,4 +100,6 @@ def test_required_report_keys_unchanged():
         "regime_variant_sweep",
         "yearly_returns",
         "max_drawdown_period",
+        # 割合の組の表（#3645）が無い前の結果は流し直す
+        "allocation_ratio_sweep",
     )

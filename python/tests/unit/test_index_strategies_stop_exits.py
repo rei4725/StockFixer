@@ -148,7 +148,9 @@ def test_report_writes_counts_at_params_atr_mult(report):
     ohlc = _fetch(_PARAMS.regime_symbol, _START, _END).sort_index()
     counts = regime_stop_exit_counts(ohlc, _PARAMS.atr_mult)
 
-    assert list(report)[-1] == "regime_atr_stop_exits"
+    # 後から足した鍵（#3645 の allocation_ratio_sweep）はこの後ろに並ぶ
+    keys = list(report)
+    assert keys[keys.index("regime_tail_returns") + 1] == "regime_atr_stop_exits"
     assert report["regime_atr_stop_exits"] == {
         "atr_mult": _PARAMS.atr_mult,
         "entries": counts.entries,
