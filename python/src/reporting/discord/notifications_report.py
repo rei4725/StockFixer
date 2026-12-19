@@ -149,6 +149,7 @@ def send_weekly_report(
     accuracy_reports: Optional[list[dict]] = None,
     drift_flagged: Optional[set[tuple[str, str]]] = None,
     drift_not_evaluated: Optional[str] = None,
+    skewed_weeks: Optional[list[str]] = None,
 ) -> bool:
     """
     週次パフォーマンスレポートを Discord Webhook に送信する。
@@ -172,6 +173,8 @@ def send_weekly_report(
             select_drifted_symbols の判定を入口が渡す（#3373）。None なら正解率 0.45 以下に付ける
         drift_not_evaluated: 判定した銘柄が0の週に、印の代わりに銘柄別の節の下へ出す行（#3404）。
             None なら行を出さない
+        skewed_weeks: 予想の向きの片寄りの週の week_start（月報のドリフト検知と同じ判定を入口が
+            渡す、#3647）。連続低下の3週のどれかが入れば警告の代わりに判定しない行を出す
 
     Returns:
         成功時 True、失敗時 False
@@ -232,7 +235,12 @@ def send_weekly_report(
             is_declining = all(recent[i] < recent[i + 1] for i in range(len(recent) - 1))
             oldest = recent[-1]
             drop_ratio = (oldest - recent[0]) / oldest if oldest > 0 else 0.0
-            if is_declining and drop_ratio >= DRIFT_ALERT_THRESHOLD:
+            alert_weeks = [str(w) for w in weekly_mean.index[:_ALERT_CONSECUTIVE_DECLINE_WEEKS]]
+            # 月報と同じく、予想の向きの片寄りの週を含むときは判定しない（#3647）
+            skewed = [w for w in alert_weeks if w in set(map(str, skewed_weeks or []))]
+            if is_declining and drop_ratio >= DRIFT_ALERT_THRESHOLD and skewed:
+                lines.append(f"\n判定しない（予想の向きの片寄り: {', '.join(skewed)}）")
+            elif is_declining and drop_ratio >= DRIFT_ALERT_THRESHOLD:
                 weeks_str = ", ".join(weekly_mean.index[:_ALERT_CONSECUTIVE_DECLINE_WEEKS].tolist())
                 values_str = " → ".join(f"{v:.1%}" for v in reversed(recent))
                 lines.append(

@@ -36,6 +36,7 @@ from src.reporting.monthly_horizon_exit import horizon_exit_lines
 from src.reporting.monthly_index_strategies import index_strategies_lines
 from src.reporting.monthly_market_baseline import BaselineFn, market_baseline_lines
 from src.reporting.monthly_ops_alerts import ops_alerts_lines
+from src.reporting.monthly_optimize_runs import optimize_run_lines
 from src.reporting.monthly_order_gate import order_gate_lines
 from src.reporting.monthly_paper_roundtrips import (
     OrdersLoader,
@@ -462,6 +463,7 @@ def save_monthly_report_to_file(
             str(Path(get_results_dir()) / "unified_training"), summary.target_month
         ),
         *accuracy_skip_lines(str(Path(get_results_dir()) / "accuracy_skips"), summary.target_month),
+        *optimize_run_lines(str(Path(get_results_dir()) / "optimize_runs"), summary.target_month),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")
