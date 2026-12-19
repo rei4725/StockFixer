@@ -347,6 +347,18 @@ def _one_sided(weekly: pd.DataFrame, weeks: int) -> _OneSided:
     )
 
 
+def one_sided_week_starts(horizon: int = 1, model_name: str = "production") -> list[str]:
+    """予想の向きの片寄りの週の week_start を返す（#3647。週報の連続低下の警告に使う）。
+
+    月報のドリフト検知と同じ物差し（_load_weekly_up_rates の上げ率と _one_sided の判定）で
+    数える。読み込みの失敗は投げる。
+    """
+    up_rates = _load_weekly_up_rates(horizon, model_name=model_name)
+    if up_rates.empty:
+        return []
+    return _one_sided(up_rates, len(up_rates)).skewed_weeks
+
+
 def _market_drifts(
     by_market: pd.DataFrame, weeks: int, threshold: float
 ) -> list[MarketDriftResult]:

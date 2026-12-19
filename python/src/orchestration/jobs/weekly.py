@@ -12,7 +12,7 @@ from src.orchestration.jobs.common import _is_first_week_of_month
 from src.orchestration.jobs.index_strategies_stage import run_index_strategies_backtest_stage
 from src.orchestration.jobs.scoring_stage import weekly_rule_scoring_stage
 from src.orchestration.jobs.symbol_master_job import run_symbol_master_refresh
-from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
+from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks, weekly_skewed_weeks
 from src.orchestration.jobs.weekly_optimization import (  # noqa: F401  re-export（#2584）
     run_weekly_optimization,
 )
@@ -140,6 +140,10 @@ def run_weekly_report():
             if not_evaluated_line is None
             else partial(send_weekly_report, drift_not_evaluated=not_evaluated_line)
         )
+        # 月報と同じ物差しの片寄りの週を渡し、連続低下の警告を判定しない行に替える（#3647）
+        skewed_weeks = weekly_skewed_weeks(horizon=1)
+        if skewed_weeks:
+            send = partial(send, skewed_weeks=skewed_weeks)
         send(
             accuracy_df=summary,
             horizon=1,
