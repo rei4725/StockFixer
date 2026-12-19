@@ -11,6 +11,7 @@ import argparse
 import os
 import sys
 
+from src.reporting.cli_output import write_cli_text
 from src.reporting.monthly_report_trend import (
     format_monthly_trend_markdown,
     load_monthly_market_trend,
@@ -52,11 +53,7 @@ def main():
     text = (
         df.to_csv(index=False) if args.format == "csv" else format_monthly_trend_markdown(df) + "\n"
     )
-    if args.output:
-        with open(args.output, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-    else:
-        sys.stdout.write(text)
+    write_cli_text(text, args.output)
 
 
 if __name__ == "__main__":

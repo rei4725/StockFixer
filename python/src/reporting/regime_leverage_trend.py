@@ -17,6 +17,8 @@
   直してから stop_cushion を出し、比が取れない行の stop_cushion は空にする（#3378）
 
 build_regime_leverage_round_trips は、建てた行と次の決済の行を組にした1往復ごとの表を作る（#2222）。
+往復の組み方は iter_regime_round_trips の1か所に置き、含み損の表（regime_leverage_trip_excursions）も
+それを使う（#3664）。
 build_regime_leverage_summary は、期間を通した騰落・落ち込み・年率・Calmar・往復の数を1行にする（#3095）。
 build_regime_weekly_returns は、日次の評価額の系列から紙の週ごとの騰落の表を作る（#3177）。
 build_regime_weeks_table は、SPY の日足から週の最後の足ごとの終値・200日線・離れの表を作る（#3159）。
@@ -24,8 +26,9 @@ build_regime_weeks_table は、SPY の日足から週の最後の足ごとの終
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
 
+import logging
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Callable, Iterable, Optional, Protocol
+from typing import Any, Callable, Iterable, Iterator, Optional, Protocol
 
 import pandas as pd
 
@@ -288,15 +291,60 @@ def build_regime_weekly_returns(
     return df
 
 
-def _open_trade_record(entry: RegimeLeverageLogRow) -> dict[str, Any]:
-    equity_at_entry = (
+def entry_equity_jpy(entry: RegimeLeverageLogRow) -> float:
+    """建てたときの評価額。建てた行の equity_at_entry_jpy、無ければ equity_now_jpy（#3664）。"""
+    return (
         entry.equity_at_entry_jpy if entry.equity_at_entry_jpy is not None else entry.equity_now_jpy
     )
+
+
+RoundTrip = tuple[RegimeLeverageLogRow, list[RegimeLeverageLogRow], Optional[RegimeLeverageLogRow]]
+
+
+def iter_regime_round_trips(
+    rows: Iterable[RegimeLeverageLogRow], log: logging.Logger
+) -> Iterator[RoundTrip]:
+    """行を id の順に並べ、(建てた行, 往復の行の並び, 決済の行か None) を1往復ずつ返す（#3664）。
+
+    - reason == "regime_entry" の行から次の action == "exit" の行までを1往復にする。往復の行の
+      並びは、建てた行・その間の行・決済の行（決済した往復のみ）を含む
+    - 決済の行の無いまま次の regime_entry が来たら、前の建玉を決済の行 None で返し、log に WARNING
+    - 建てる行の無い決済の行は飛ばし、log に WARNING。建玉の無い間の行も飛ばす
+    - 最後に開いたままの建玉は決済の行 None で返す
+    - 警告は呼び手のモジュールの logger（log）で出す
+    """
+    open_entry: Optional[RegimeLeverageLogRow] = None
+    trip_rows: list[RegimeLeverageLogRow] = []
+    for row in sorted(rows, key=lambda r: r.id):
+        if row.reason == "regime_entry":
+            if open_entry is not None:
+                log.warning(
+                    "決済の行の無いまま次の regime_entry が来た: id=%s の建玉を未決済として扱う",
+                    open_entry.id,
+                )
+                yield open_entry, trip_rows, None
+            open_entry = row
+            trip_rows = [row]
+        elif open_entry is None:
+            if row.action == "exit":
+                log.warning("建てる行の無い決済の行を飛ばす: id=%s reason=%s", row.id, row.reason)
+        elif row.action == "exit":
+            trip_rows.append(row)
+            yield open_entry, trip_rows, row
+            open_entry = None
+            trip_rows = []
+        else:
+            trip_rows.append(row)
+    if open_entry is not None:
+        yield open_entry, trip_rows, None
+
+
+def _open_trade_record(entry: RegimeLeverageLogRow) -> dict[str, Any]:
     return {
         "entry_date": to_jst_date(entry.executed_at).isoformat(),
         "exit_date": None,
         "exit_reason": None,
-        "equity_at_entry_jpy": equity_at_entry,
+        "equity_at_entry_jpy": entry_equity_jpy(entry),
         "equity_after_exit_jpy": None,
         "return_rate": None,
         "holding_days": None,
@@ -315,40 +363,23 @@ def build_regime_leverage_round_trips(rows: Iterable[RegimeLeverageLogRow]) -> p
     - 建てる行の無い決済の行は飛ばし、WARNING を出す
     """
     records: list[dict[str, Any]] = []
-    open_entry: Optional[RegimeLeverageLogRow] = None
-    for row in sorted(rows, key=lambda r: r.id):
-        if row.reason == "regime_entry":
-            if open_entry is not None:
-                logger.warning(
-                    "決済の行の無いまま次の regime_entry が来た: id=%s の建玉を未決済として扱う",
-                    open_entry.id,
-                )
-                records.append(_open_trade_record(open_entry))
-            open_entry = row
-        elif row.action == "exit":
-            if open_entry is None:
-                logger.warning(
-                    "建てる行の無い決済の行を飛ばす: id=%s reason=%s", row.id, row.reason
-                )
-                continue
-            record = _open_trade_record(open_entry)
-            entry_day = to_jst_date(open_entry.executed_at)
-            exit_day = to_jst_date(row.executed_at)
+    for entry, _, exit_row in iter_regime_round_trips(rows, logger):
+        record = _open_trade_record(entry)
+        if exit_row is not None:
+            entry_day = to_jst_date(entry.executed_at)
+            exit_day = to_jst_date(exit_row.executed_at)
             record.update(
                 {
                     "exit_date": exit_day.isoformat(),
-                    "exit_reason": row.reason,
-                    "equity_after_exit_jpy": row.equity_now_jpy,
+                    "exit_reason": exit_row.reason,
+                    "equity_after_exit_jpy": exit_row.equity_now_jpy,
                     "return_rate": _change_from_entry(
-                        row.equity_now_jpy, record["equity_at_entry_jpy"]
+                        exit_row.equity_now_jpy, record["equity_at_entry_jpy"]
                     ),
                     "holding_days": (exit_day - entry_day).days,
                 }
             )
-            records.append(record)
-            open_entry = None
-    if open_entry is not None:
-        records.append(_open_trade_record(open_entry))
+        records.append(record)
     df = pd.DataFrame(records, columns=_TRADE_COLUMNS)
     # 未決済の行があっても日数を整数のまま出す（float にすると CSV が "7.0" になる）
     df["holding_days"] = pd.Series(
