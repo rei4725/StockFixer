@@ -25,6 +25,7 @@ import pandas as pd
 
 from config.settings import REGIME_LEVERAGE_SYMBOL
 from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
+from src.reporting.cli_output import write_cli_text
 from src.reporting.regime_leverage_trend import (
     build_regime_leverage_equity_series,
     build_regime_leverage_round_trips,
@@ -121,11 +122,7 @@ def main():
         if args.format == "csv"
         else format_regime_leverage_trend_markdown(df) + "\n"
     )
-    if args.output:
-        with open(args.output, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-    else:
-        sys.stdout.write(text)
+    write_cli_text(text, args.output)
 
 
 if __name__ == "__main__":
