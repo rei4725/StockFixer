@@ -86,7 +86,8 @@ def test_summary_counts_trips_and_takes_computed_values():
         equity, trips, max_drawdown=0.14, annualized_return=-0.3, calmar=None
     )
 
-    assert list(df.columns) == _SUMMARY_COLUMNS
+    # 末尾に指数の4列が続く（#3695）。既存の列の並びは先頭で確かめる
+    assert list(df.columns)[: len(_SUMMARY_COLUMNS)] == _SUMMARY_COLUMNS
     assert len(df) == 1
     row = df.iloc[0]
     assert row["first_date"] == "2026-11-03"
@@ -144,8 +145,8 @@ def test_summary_with_no_rows_is_empty_with_columns():
     )
 
     assert df.empty
-    assert list(df.columns) == _SUMMARY_COLUMNS
-    assert df.to_csv(index=False).strip() == ",".join(_SUMMARY_COLUMNS)
+    assert list(df.columns)[: len(_SUMMARY_COLUMNS)] == _SUMMARY_COLUMNS
+    assert df.to_csv(index=False).strip().startswith(",".join(_SUMMARY_COLUMNS) + ",")
 
 
 def test_cli_summary_computes_drawdown_from_equity_series(monkeypatch, capsys):
@@ -159,7 +160,7 @@ def test_cli_summary_computes_drawdown_from_equity_series(monkeypatch, capsys):
     out = capsys.readouterr().out
 
     lines = out.splitlines()
-    assert lines[0] == ",".join(_SUMMARY_COLUMNS)
+    assert lines[0].startswith(",".join(_SUMMARY_COLUMNS) + ",")
     assert len(lines) == 2
     values = dict(zip(_SUMMARY_COLUMNS, lines[1].split(",")))
     assert float(values["max_drawdown"]) == pytest.approx(_EXPECTED_MAX_DRAWDOWN)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from unittest.mock import patch
 
 import pandas as pd
@@ -151,6 +152,23 @@ def test_no_data_when_dir_missing_or_month_empty(tmp_path):
     assert data_fetch_lines(str(record_dir), "2026-12") == _NO_DATA
     _write(record_dir, "2026-11-30", [_market("us", **_counts(skipped=1))])
     assert data_fetch_lines(str(record_dir), "2026-12") == _NO_DATA
+
+
+def test_broken_record_warned_as_data_fetch_record(tmp_path, caplog):
+    record_dir = tmp_path / "data_fetch"
+    _write(record_dir, "2026-12-01", [_market("us", **_counts(skipped=2, other=2))])
+    broken = record_dir / "2026-12-02.json"
+    broken.write_text("{broken", encoding="utf-8")
+    name = "src.reporting.monthly_data_fetch"
+
+    with caplog.at_level(logging.WARNING, logger=name):
+        lines = data_fetch_lines(str(record_dir), "2026-12")
+
+    assert _row(lines, "us") == "| us | 1 | 2 | 0 | 0 | 2 | 0 | 0 |"
+    messages = [r.getMessage() for r in caplog.records if r.name == name]
+    assert len(messages) == 1
+    assert messages[0].startswith(f"日次の取得の記録を読めず飛ばす: {broken} (")
+    assert not [r for r in caplog.records if r.name == "src.reporting.drift_check_trend"]
 
 
 def _report(tmp_path) -> str:
