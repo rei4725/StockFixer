@@ -9,14 +9,15 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 
-from src.reporting.drift_thresholds import load_drift_thresholds, select_drifted_symbols
+from src.reporting.drift_thresholds import (
+    DRIFT_STALE_DAYS,
+    load_drift_thresholds,
+    select_drifted_symbols,
+)
 from src.reporting.kpi import drop_stale_symbols
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-# 日次のドリフト検査（drift_check._STALE_DAYS）と同じ日数
-_STALE_DAYS = 10
 
 
 def send_weekly_drift_alert(summary: pd.DataFrame | None, horizon: int = 1) -> bool:
@@ -32,7 +33,7 @@ def send_weekly_drift_alert(summary: pd.DataFrame | None, horizon: int = 1) -> b
     from src.reporting.discord.discord_utils import send_drift_alert
 
     thresholds = load_drift_thresholds()
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=_STALE_DAYS)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=DRIFT_STALE_DAYS)
     current = drop_stale_symbols(summary, cutoff)
     if current.empty:
         logger.info("週次ドリフト警告: 今の銘柄の精度データなし（送らない）")

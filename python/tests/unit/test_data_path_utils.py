@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from src.utils.data_path_utils import (
     ensure_dir,
+    get_accuracy_results_dir,
     get_data_dir,
     get_data_subdir,
     get_db_path,
@@ -75,6 +76,16 @@ class TestDataPathUtils(unittest.TestCase):
         """STOCKFIXER_RESULTS_DIR があればその値を返すことを確認（#902）"""
         with patch.dict(os.environ, {"STOCKFIXER_RESULTS_DIR": "/tmp/sf_results"}):
             self.assertEqual(get_results_dir(), "/tmp/sf_results")
+
+    def test_get_accuracy_results_dir_under_results_dir(self):
+        """get_accuracy_results_dir が get_results_dir の下の accuracy を返すことを確認（#3641）"""
+        with patch.dict(os.environ, {"STOCKFIXER_RESULTS_DIR": "/tmp/sf_results"}):
+            self.assertEqual(
+                get_accuracy_results_dir(), os.path.join(get_results_dir(), "accuracy")
+            )
+        self.assertEqual(
+            get_accuracy_results_dir("/tmp/other"), os.path.join("/tmp/other", "accuracy")
+        )
 
     def test_get_watchlist_path_ends_with_csv(self):
         """get_watchlist_path がJSONファイルパスを返すことを確認"""

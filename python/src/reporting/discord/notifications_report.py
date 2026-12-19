@@ -10,6 +10,7 @@ import math
 from typing import Any, Optional
 
 from config.settings import DRIFT_ALERT_THRESHOLD
+from src.reporting.accuracy_mean import weighted_accuracy_mean
 from src.reporting.discord.discord_notification_specs import (
     MONTHLY_REPORT_COMPLETION,
     WALK_FORWARD_REPORT_ERROR,
@@ -105,10 +106,13 @@ def _majority_baseline_line(accuracy_reports: Optional[list[dict]]) -> Optional[
 
 
 def _market_accuracy_lines(accuracy_df) -> list[str]:
-    """accuracy_df を market で分けた平均正解率の行を返す（#2436）。"""
+    """accuracy_df を market で分けた平均正解率の行を返す（#2436）。
+
+    n_samples があれば件数で重み付けする（#3638）。
+    """
     lines = []
     for market, group in accuracy_df.groupby("market", sort=True):
-        mean_acc = group["direction_accuracy"].mean()
+        mean_acc = weighted_accuracy_mean(group)
         lines.append(f"• {market}: 平均正解率 {mean_acc:.1%}（{len(group)} 銘柄）")
     return lines
 
@@ -201,8 +205,8 @@ def send_weekly_report(
     if drift_not_evaluated:
         lines.append(drift_not_evaluated)
 
-    # 全体サマリー
-    mean_acc = accuracy_df["direction_accuracy"].mean()
+    # 全体サマリー。n_samples があれば件数で重み付けし、下の多数派の基準と物差しをそろえる（#3638）
+    mean_acc = weighted_accuracy_mean(accuracy_df)
     lines.append(f"\n**全体平均正解率**: {mean_acc:.1%} ({len(accuracy_df)}銘柄)")
     baseline_line = _majority_baseline_line(accuracy_reports)
     if baseline_line:

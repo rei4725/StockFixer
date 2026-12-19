@@ -59,6 +59,16 @@ def get_results_dir() -> str:
     return os.path.join(_PYTHON_ROOT, "results")
 
 
+def get_accuracy_results_dir(results_dir: str | None = None) -> str:
+    """日次の採点の JSON の置き場（results/accuracy）を返す（#3641）。
+
+    書く accuracy_report と読む週報の基準の行が同じ置き場を使うよう、ここで1か所に持つ。
+    results_dir を渡せばその下の accuracy を、None なら get_results_dir() の下を返す。
+    """
+    base = results_dir if results_dir is not None else get_results_dir()
+    return os.path.join(base, "accuracy")
+
+
 # ===== 設定ファイル関連パス =====
 def get_watchlist_path() -> str:
     """ウォッチリスト JSON のパスを返す（config/watchlist.json）"""
