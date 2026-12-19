@@ -119,7 +119,9 @@ def test_report_appends_section_after_ops_alerts(tmp_path):
 
     assert text.index(_OPS_SECTION) < text.index(_SECTION)
     start = lines.index(_SECTION)
-    section = [line for line in lines[start:] if line.strip()]
+    # 次の節の見出しの手前までを取る（後ろに節が足されても当たらない）
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    section = [line for line in lines[start:end] if line.strip()]
     assert section[0] == _SECTION
     assert section[-1].startswith("| 2026-12-15 | UnifiedStockLightGBM_challenger | 0 |")
 
