@@ -54,6 +54,9 @@ LEVERAGE_SWEEP = (1.0, 1.5, 2.0, 3.0)
 VARIANT_FIXED_LEVERAGES = (0.5, 0.75, 1.0)
 VARIANT_TARGET_VOLS = (0.16, 0.18, 0.20)
 VARIANT_SPEEDS = ("weekly", "daily")
+# allocation の TQQQ の割合を下げた組（#3645）。値を選ぶための数字で、本番の値ではない。
+# 表には今の割合（params.lev_ratio）の行も足し、strategies.allocation と並べて読めるようにする
+ALLOCATION_RATIO_SWEEP = (0.2, 0.3, 0.4, 0.5, 0.6)
 FRESH_DAYS = 30
 # regime_tail_returns の何営業日の騰落を見るか（#3221）
 TAIL_WINDOW_DAYS = 5
@@ -76,6 +79,7 @@ REQUIRED_REPORT_KEYS = (
     "regime_variant_sweep",
     "yearly_returns",
     "max_drawdown_period",
+    "allocation_ratio_sweep",
 )
 _FILE_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
@@ -220,6 +224,35 @@ def regime_variant_sweep(
                 "max_recovery_days": stats["max_recovery_days"],
                 "trades": int((position_changes(position) > 0).sum()),
                 "one_way_cost": one_way_cost,
+            }
+        )
+    return rows
+
+
+def allocation_ratio_sweep(
+    lev_returns: pd.Series,
+    bond_returns: pd.Series,
+    current_ratio: float,
+    rebalance_days: int,
+) -> list[dict[str, Any]]:
+    """allocation の TQQQ の割合ごとの成績を、割合の小さい順に返す（#3645）。
+
+    割合は ALLOCATION_RATIO_SWEEP と今の割合（current_ratio）。曲線は strategies.allocation と
+    同じ simulate_allocation で作るので、今の割合の行は strategies.allocation と同じ値になる。
+    """
+    rows = []
+    for ratio in sorted(set(ALLOCATION_RATIO_SWEEP) | {current_ratio}):
+        stats = _stats_dict(
+            drawdown_stats(simulate_allocation(lev_returns, bond_returns, ratio, rebalance_days))
+        )
+        rows.append(
+            {
+                "lev_ratio": ratio,
+                "rebalance_days": rebalance_days,
+                "max_drawdown": stats["max_drawdown"],
+                "cagr": stats["cagr"],
+                "calmar": stats["calmar"],
+                "max_recovery_days": stats["max_recovery_days"],
             }
         )
     return rows
@@ -371,6 +404,9 @@ def build_index_strategies_report(
         "regime_exposure_stats": regime_exposure_stats(regime_ohlc["Close"]),
         "regime_tail_returns": tails,
         "regime_atr_stop_exits": regime_atr_stop_exits(regime_ohlc, params.atr_mult),
+        "allocation_ratio_sweep": allocation_ratio_sweep(
+            lev_returns, bond_returns, params.lev_ratio, params.rebalance_days
+        ),
     }
 
 
