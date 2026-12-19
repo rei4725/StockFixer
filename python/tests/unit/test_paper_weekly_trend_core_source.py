@@ -1,9 +1,10 @@
-"""紙の週の成績の流れの表で、us の core_source の印を列に出し累計を分けることのテスト（#3694）。"""
+"""紙の週の成績の流れの表で、us の core_source の印を列に出し累計を分けることのテスト（#3694・#3704）。"""
 
 import math
 
 from src.reporting.paper_weekly_trend import (
     CORE_SOURCE_COLUMN,
+    CUM_EXCESS_COLUMN,
     CUM_WEEKLY_COLUMN,
     build_paper_weekly_trend,
     format_paper_weekly_markdown,
@@ -61,6 +62,24 @@ def test_cum_weekly_return_does_not_cross_core_source():
     assert math.isclose(cum[2], 0.21)
     assert math.isclose(cum[3], 0.21)
     assert math.isclose(cum[4], 0.331)
+
+
+def test_cum_excess_return_does_not_cross_core_source():
+    # 同じ excess_basis でも、核の印の週と印の無い週は別の群で累計する（#3704）
+    df = build_paper_weekly_trend(_mixed_reports())
+    cum = list(df[CUM_EXCESS_COLUMN])
+    assert math.isclose(cum[0], 0.10)
+    assert math.isclose(cum[1], 0.10)
+    assert math.isclose(cum[2], 0.21)
+    assert math.isclose(cum[3], 0.21)
+    assert math.isclose(cum[4], 0.331)
+
+
+def test_cum_excess_return_without_core_source_is_one_group():
+    reports = [_report("2026-W45", _us(0.10)), _report("2026-W46", _us(0.10, core_source=None))]
+    cum = list(build_paper_weekly_trend(reports)[CUM_EXCESS_COLUMN])
+    assert math.isclose(cum[0], 0.10)
+    assert math.isclose(cum[1], 0.21)
 
 
 def test_markdown_core_source_cell():
