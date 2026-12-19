@@ -293,8 +293,10 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
             roundtrip_split_loader=None,
             regime_leverage_rows_loader=None,
             index_strategies_dir=None,
+            allocation_equity_loader=None,
         ):
             captured["save_monthly_report_to_file_analytics"] = analytics
+            captured["allocation_equity_loader"] = allocation_equity_loader
             captured["index_strategies_dir"] = index_strategies_dir
             captured["baseline_fn"] = baseline_fn
             captured["regime_leverage_rows_loader"] = regime_leverage_rows_loader
@@ -335,6 +337,30 @@ class TestMonthlyReportJobCompositionRoot(unittest.TestCase):
         self.assertEqual(
             captured.get("index_strategies_dir"), os.path.join(get_results_dir(), RESULTS_SUBDIR)
         )
+        # 紙の配分戦略の節の読み手も合成ルートが渡す（#3658）
+        self.assertIs(
+            captured.get("allocation_equity_loader"), periodic._allocation_equity_full_history
+        )
+
+    def test_allocation_equity_loader_reads_from_first_record(self):
+        """月報の配分戦略の読み手は、最初の記録から今日までが入る days で系列を読む（#3658）。"""
+        import pandas as pd
+
+        from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
+        from src.orchestration.jobs import periodic
+
+        curve = pd.Series([1.0], index=pd.to_datetime(["2026-11-30"]))
+        with patch(
+            "src.trading.allocation_strategy.equity.get_allocation_equity_curve",
+            return_value=curve,
+        ) as get_curve:
+            result = periodic._allocation_equity_full_history()
+
+        self.assertIs(result, curve)
+        port = get_curve.call_args.args[0]
+        self.assertIsInstance(port, YFinanceMarketDataAdapter)
+        # 100 年分。記録のどれよりも長く、始まりは最初の記録の日になる
+        self.assertGreaterEqual(get_curve.call_args.kwargs["days"], 36500)
 
 
 class TestRunHorizonExitCheckCompositionRoot(unittest.TestCase):
