@@ -443,6 +443,9 @@ def test_rank_corr_t_columns_of_week_with_keys():
             "challenger_daily_rank_corr_t": -0.75,
             "challenger_daily_rank_corr_n_days": 18,
             "production_daily_rank_corr_by_market": {"jp": {"daily_rank_corr_t": 1.0}},
+            # _full の window_days は 4 なので、t を残すには取引日の数が5日以上の記録にする（#3622）
+            "production_daily_rank_corr_n_trading_days": 20,
+            "challenger_daily_rank_corr_n_trading_days": 18,
         }
     )
     old = _full("2026-W49", 0.4, 0.3, False, False)
@@ -477,6 +480,8 @@ def test_markdown_leaves_rank_corr_t_blank_for_old_week():
     old = _full("2026-W49", 0.4, 0.3, False, False)
     new = dict(old, week="2026-W50", challenger_daily_rank_corr_t=1.25)
     new["challenger_daily_rank_corr_n_days"] = 19
+    # _full の window_days は 4 なので、t を残すには取引日の数が5日以上の記録にする（#3622）
+    new["challenger_daily_rank_corr_n_trading_days"] = 19
     lines = format_shadow_markdown(build_shadow_trend([old, new])).splitlines()
     header = [c.strip() for c in lines[0].split("|")[1:-1]]
     old_cells = [c.strip() for c in lines[2].split("|")[1:-1]]
@@ -486,3 +491,73 @@ def test_markdown_leaves_rank_corr_t_blank_for_old_week():
     assert new_cells[header.index("challenger_daily_rank_corr_t")] == "1.25"
     assert new_cells[header.index("challenger_daily_rank_corr_n_days")] == "19"
     assert new_cells[header.index("production_daily_rank_corr_t")] == ""
+
+
+def _w50_like(window_days=4, **extra):
+    """#3510 の前に窓4日で書かれた W50 の形の週の記録。"""
+    record = _full("2026-W50", 0.4, 0.3, False, False)
+    record.update(
+        {
+            "window_days": window_days,
+            "production_daily_rank_corr_t": 3.2,
+            "production_daily_rank_corr_n_days": 8,
+            "challenger_daily_rank_corr_t": 4.1,
+            "challenger_daily_rank_corr_n_days": 8,
+            "production_daily_rank_corr_by_market": {
+                "jp": {"daily_rank_corr_t": 2.6, "daily_rank_corr_n_days": 4},
+                "us": {"daily_rank_corr_t": 5.0, "daily_rank_corr_n_days": 4},
+            },
+            "challenger_daily_rank_corr_by_market": {
+                "jp": {"daily_rank_corr_t": 36.47, "daily_rank_corr_n_days": 4},
+                "us": {"daily_rank_corr_t": 2.2, "daily_rank_corr_n_days": 4},
+            },
+        }
+    )
+    record.update(extra)
+    return record
+
+
+def test_rank_corr_t_blank_for_w50_like_short_window_week():
+    from src.reporting.shadow_trend import build_shadow_rank_corr_by_market
+
+    record = _w50_like()
+    row = build_shadow_trend([record]).iloc[0]
+    assert math.isnan(row["production_daily_rank_corr_t"])
+    assert math.isnan(row["challenger_daily_rank_corr_t"])
+    # 日数の列は記録のまま
+    assert row["production_daily_rank_corr_n_days"] == 8
+    by_market = build_shadow_rank_corr_by_market([record])
+    assert len(by_market) == 4
+    assert by_market["daily_rank_corr_t"].isna().all()
+    assert list(by_market["daily_rank_corr_n_days"]) == [4, 4, 4, 4]
+
+
+def test_rank_corr_t_kept_for_week_with_enough_trading_days():
+    from src.reporting.shadow_trend import build_shadow_rank_corr_by_market
+
+    def market(t):
+        return {"daily_rank_corr_t": t, "daily_rank_corr_n_days": 5}
+
+    # 窓5日の週は t を今の値のまま残す
+    wide = _w50_like(
+        window_days=5,
+        production_daily_rank_corr_by_market={"jp": market(2.6), "us": market(5.0)},
+        challenger_daily_rank_corr_by_market={"jp": market(1.1), "us": market(2.2)},
+    )
+    row = build_shadow_trend([wide]).iloc[0]
+    assert row["production_daily_rank_corr_t"] == pytest.approx(3.2)
+    assert row["challenger_daily_rank_corr_t"] == pytest.approx(4.1)
+    by_market = build_shadow_rank_corr_by_market([wide])
+    assert list(by_market["daily_rank_corr_t"]) == pytest.approx([2.6, 5.0, 1.1, 2.2])
+
+
+def test_rank_corr_t_uses_recorded_trading_days_before_window_days():
+    # 記録の取引日の数があれば window_days より先にそれで見る
+    record = _w50_like(
+        window_days=10,
+        production_daily_rank_corr_n_trading_days=3,
+        challenger_daily_rank_corr_n_trading_days=6,
+    )
+    row = build_shadow_trend([record]).iloc[0]
+    assert math.isnan(row["production_daily_rank_corr_t"])
+    assert row["challenger_daily_rank_corr_t"] == pytest.approx(4.1)

@@ -66,6 +66,7 @@ def test_rank_corr_t_rows_all_and_by_market():
         "market",
         "daily_rank_corr_t",
         "daily_rank_corr_n_days",
+        "daily_rank_corr_n_trading_days",
         "lag",
         "version_since",
     ]
@@ -160,9 +161,98 @@ def test_cli_rank_corr_t_markdown(tmp_path, monkeypatch, capsys):
 
     assert lines[0] == (
         "| date | model | horizon | market | daily_rank_corr_t | daily_rank_corr_n_days"
-        " | lag | version_since |"
+        " | daily_rank_corr_n_trading_days | lag | version_since |"
     )
     assert len(lines) == 2 + 5
+
+
+def _short_section(t_all, t_jp, t_us, n_trading=None, market_n_days=2, all_n_days=4):
+    """#3510 の前に取引日2日で書かれた欄の形（n_trading=None は #2941 の前の鍵の無い形）。"""
+
+    def values(t):
+        out = {"daily_rank_corr_t": t, "daily_rank_corr_n_days": market_n_days}
+        if n_trading is not None:
+            out["daily_rank_corr_n_trading_days"] = n_trading
+        return out
+
+    tstat = _tstat(t_all, all_n_days, by_market={"jp": values(t_jp), "us": values(t_us)})
+    if n_trading is not None:
+        tstat["daily_rank_corr_n_trading_days"] = n_trading
+    return _section(tstat)
+
+
+def test_rank_corr_t_blank_for_short_window_written_before_3510():
+    from src.reporting.accuracy_trend import build_rank_corr_t_trend
+
+    reports = [
+        # 12-10 の形: 取引日の数の鍵が無く、市場ごとの日数が 2
+        _report("2026-12-10", {"production": {"1": _short_section(4.35, 36.47, 4.48)}}),
+        # 12-17 の形: t の数があり、取引日の数が 2
+        _report("2026-12-17", {"challenger": {"1": _short_section(4.885, 3.05, 166.07, 2)}}),
+        # 取引日5日以上の欄の t は今の値のまま
+        _report(
+            "2026-12-18",
+            {"challenger": {"1": _short_section(2.1, 1.2, 0.9, 5, market_n_days=5)}},
+        ),
+    ]
+    df = build_rank_corr_t_trend(reports)
+
+    short = df[df["date"].isin(["2026-12-10", "2026-12-17"])]
+    assert len(short) == 6
+    assert short["daily_rank_corr_t"].isna().all()
+    kept = df[df["date"] == "2026-12-18"]
+    assert list(kept["market"]) == ["ALL", "jp", "us"]
+    assert list(kept["daily_rank_corr_t"]) == pytest.approx([2.1, 1.2, 0.9])
+
+
+def test_rank_corr_t_n_trading_days_column_and_fallback_for_old_json():
+    from src.reporting.accuracy_trend import build_rank_corr_t_trend
+
+    reports = [
+        _report("2026-12-10", {"production": {"1": _short_section(4.35, 36.47, 4.48)}}),
+        _report("2026-12-17", {"challenger": {"1": _short_section(4.885, 3.05, 166.07, 2)}}),
+        # 鍵が無く、市場ごとの日数が 6 と 9: 全体は市場の最大、市場は自分の日数とみなす
+        _report(
+            "2026-12-11",
+            {
+                "production": {
+                    "1": _section(
+                        _tstat(
+                            2.5,
+                            15,
+                            by_market={
+                                "jp": {"daily_rank_corr_t": 1.5, "daily_rank_corr_n_days": 6},
+                                "us": {"daily_rank_corr_t": 2.0, "daily_rank_corr_n_days": 9},
+                            },
+                        )
+                    )
+                }
+            },
+        ),
+        # 鍵も by_market も無い欄の全体は、全体の日数とみなす
+        _report("2026-12-12", {"production": {"1": _section(_tstat(1.0, 3))}}),
+    ]
+    df = build_rank_corr_t_trend(reports).set_index(["date", "market"])
+    days = df["daily_rank_corr_n_trading_days"]
+
+    assert [days[("2026-12-10", m)] for m in ("ALL", "jp", "us")] == [2, 2, 2]
+    assert [days[("2026-12-17", m)] for m in ("ALL", "jp", "us")] == [2, 2, 2]
+    assert [days[("2026-12-11", m)] for m in ("ALL", "jp", "us")] == [9, 6, 9]
+    assert days[("2026-12-12", "ALL")] == 3
+    assert math.isnan(df.loc[("2026-12-12", "ALL"), "daily_rank_corr_t"])
+    t_values = [df.loc[("2026-12-11", m), "daily_rank_corr_t"] for m in ("ALL", "jp", "us")]
+    assert t_values == pytest.approx([2.5, 1.5, 2.0])
+
+
+def test_rank_corr_t_n_trading_days_empty_when_unknown():
+    from src.reporting.accuracy_trend import build_rank_corr_t_trend
+
+    tstat = {"lag": 0, "daily_rank_corr_t": 3.0, "by_market": {"jp": {"daily_rank_corr_t": 2.0}}}
+    df = build_rank_corr_t_trend([_report("2026-12-01", {"production": {"1": _section(tstat)}})])
+
+    # 取引日の数も日数も無い欄は、数を空にし、t も読めないとして空にする
+    assert df["daily_rank_corr_n_trading_days"].isna().all()
+    assert df["daily_rank_corr_t"].isna().all()
 
 
 def test_cli_rank_corr_t_and_four_week_are_exclusive(tmp_path, monkeypatch):

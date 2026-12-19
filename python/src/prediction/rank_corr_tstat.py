@@ -25,13 +25,15 @@ from typing import Optional, Sequence
 
 import pandas as pd
 
+from src.domain.rank_corr_t_window import MIN_RANK_CORR_T_TRADING_DAYS
 from src.prediction.baseline_metrics import daily_rank_corr_items
 
 DAILY_RANK_CORR_T_KEY = "daily_rank_corr_t"
 DAILY_RANK_CORR_N_DAYS_KEY = "daily_rank_corr_n_days"
 DAILY_RANK_CORR_N_TRADING_DAYS_KEY = "daily_rank_corr_n_trading_days"
-# t を出すのに要る、別々の取引日の数の下限（1週の取引日、#3510）
-_MIN_TRADING_DAYS = 5
+# t を出すのに要る、別々の取引日の数の下限（1週の取引日、#3510）。読み返しの表と同じ線を
+# 使うため、値は domain に1か所で置く（#3622）
+_MIN_TRADING_DAYS = MIN_RANK_CORR_T_TRADING_DAYS
 # これより狭い幅の列は、値がみな同じと見なす（順位相関は -1 から 1 の値）
 _SAME_VALUE_SPREAD = 1e-12
 
