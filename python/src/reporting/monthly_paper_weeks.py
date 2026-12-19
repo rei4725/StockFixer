@@ -8,6 +8,7 @@ monthly_report_trend.py は知らない節を読み飛ばすので、月報の�
 表の後ろに、市場ごとにその月の最後の週（end の一番遅い週）の始まりからの最大の落ち込み・
 年率・Calmar とベンチマークの同じ3つ（#2209 の6つ）の2つ目の表を置く（#3502）。1列目は市場で、
 落ち込みと年率は百分率、Calmar は小数2桁、欠けは N/A。どの市場にも値の無い月は表を出さない。
+cores.allocation のある週は market が allocation の行を両方の表に出す（#3693。null・鍵の無い週は無し）。
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ def _drawdown_lines(df: pd.DataFrame) -> list[str]:
 def paper_weeks_lines(paper_dir: str, target_month: str) -> list[str]:
     """end が target_month（YYYY-MM）に入る週の、週・市場ごとの行を返す。"""
     lines = [PAPER_WEEKS_SECTION, ""]
-    df = build_paper_weekly_trend(load_paper_weekly_reports(paper_dir))
+    df = build_paper_weekly_trend(load_paper_weekly_reports(paper_dir), include_cores=True)
     if not df.empty:
         df = df[df["end"].fillna("").astype(str).str.startswith(f"{target_month}-")]
     if df.empty:
