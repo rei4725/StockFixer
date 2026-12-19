@@ -19,7 +19,10 @@ import pandas as pd
 
 from src.reporting.data_fetch_symbol_days import SYMBOL_LISTS, build_data_fetch_symbol_days
 from src.reporting.data_fetch_trend import build_data_fetch_trend
-from src.reporting.drift_check_trend import read_drift_check_files
+from src.reporting.json_reports import read_dated_json_files
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 DATA_FETCH_SECTION = "## 日次の取得"
 _NO_DATA = "データなし"
@@ -83,7 +86,7 @@ def data_fetch_lines(record_dir: str, target_month: str) -> list[str]:
     lines = [DATA_FETCH_SECTION, ""]
     records = [
         (date, data)
-        for date, data in read_drift_check_files(record_dir)
+        for date, data in read_dated_json_files(record_dir, "日次の取得の記録", logger)
         if date.startswith(f"{target_month}-")
     ]
     if not records:
