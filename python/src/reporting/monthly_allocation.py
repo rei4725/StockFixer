@@ -1,0 +1,93 @@
+"""月報の「紙の配分戦略」の節（#3658）。
+
+方針の核にした紙の配分戦略（TQQQ と短期債）の月の騰落と最高値からの落ち込みは、損益曲線の
+図と CSV と、手で流す run_allocation_trend.py にしか出なかった。月報の本文に、紙のレジーム
+レバレッジ戦略の節と同じ列の1行の表（月初の日・月初の評価額・月末の日・月末の評価額・
+月の騰落・最高値の日・最高値からの落ち込み）を並べる。
+
+- 評価額は対象の月の末日までに絞る（月報を作る日の行は入れない）
+- 月初・月末は、対象の月の中で評価額のある最初と最後の日
+- 最高値と最高値からの落ち込みは、読めた期間の全部（月末まで）の日次の評価額で測る。
+  最高値の日は最高値を付けた日のうち最後の日、落ち込みは 1 - 月末の評価額 / 最高値
+
+reporting は trading を import できないので、評価額の系列の読み手は合成ルート
+（orchestration/jobs/periodic.py）から受け取る。読み手が無い回・対象の月に評価額が無い回は
+「データなし」、読みが落ちた回は logger.error を出して「取得失敗」の1行にし、月報の保存は
+止めない。monthly_report_trend.py は知らない節を読み飛ばすので、月報の読み返しの値は変わらない。
+"""
+
+from __future__ import annotations
+
+from typing import Callable, Optional
+
+import pandas as pd
+
+from src.reporting.monthly_format import _pct
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+ALLOCATION_SECTION = "## 紙の配分戦略"
+_NO_DATA = "紙の配分戦略のデータなし"
+_FAILED = "紙の配分戦略の取得失敗"
+_MONTH_LABEL = "月の成績（最高値と最高値からの落ち込みは、読めた期間の全部で月末まで測る）:"
+_MONTH_HEADER = (
+    "| 月初の日 | 月初の評価額 | 月末の日 | 月末の評価額 | 月の騰落 "
+    "| 最高値の日 | 最高値からの落ち込み |"
+)
+_MONTH_SEPARATOR = "|---|---|---|---|---|---|---|"
+
+AllocationEquityLoader = Callable[[], pd.Series]
+
+
+def _yen(value: float) -> str:
+    return f"{value:,.0f}"
+
+
+def _until_month_end(equity: pd.Series, target_month: str) -> pd.Series:
+    """日次の評価額を、日付の順に並べて対象の月の末日までに絞る（欠けた値は外す）。"""
+    series = equity.dropna().astype(float)
+    series.index = pd.DatetimeIndex(series.index).normalize()
+    series = series.sort_index()
+    months = pd.DatetimeIndex(series.index).strftime("%Y-%m")
+    return series[months <= target_month]
+
+
+def _month_row(equity: pd.Series, target_month: str) -> Optional[str]:
+    """月末までの日次の評価額から、対象の月の1行を作る。対象の月に評価額が無ければ None。"""
+    if equity.empty:
+        return None
+    in_month = equity[pd.DatetimeIndex(equity.index).strftime("%Y-%m") == target_month]
+    if in_month.empty:
+        return None
+    first = float(in_month.iloc[0])
+    last = float(in_month.iloc[-1])
+    change = last / first - 1.0 if first != 0 else None
+    peak = float(equity.max())
+    peak_date = equity.index[equity.to_numpy() == peak][-1]
+    drawdown = 1.0 - last / peak if peak > 0 else None
+    return (
+        f"| {in_month.index[0].date().isoformat()} | {_yen(first)} "
+        f"| {in_month.index[-1].date().isoformat()} | {_yen(last)} | {_pct(change)} "
+        f"| {peak_date.date().isoformat()} | {_pct(drawdown)} |"
+    )
+
+
+def allocation_lines(
+    target_month: str, equity_loader: Optional[AllocationEquityLoader]
+) -> list[str]:
+    """紙の配分戦略の対象の月の成績を、節の行にして返す。
+
+    equity_loader は日次の評価額の系列を返す読み手（get_allocation_equity_curve の形）。
+    """
+    lines = [ALLOCATION_SECTION, ""]
+    if equity_loader is None:
+        return lines + [_NO_DATA, ""]
+    try:
+        month_row = _month_row(_until_month_end(equity_loader(), target_month), target_month)
+    except Exception as e:
+        logger.error("月報の紙の配分戦略の読み込み失敗: %s", e, exc_info=True)
+        return lines + [_FAILED, ""]
+    if month_row is None:
+        return lines + [_NO_DATA, ""]
+    return lines + [_MONTH_LABEL, "", _MONTH_HEADER, _MONTH_SEPARATOR, month_row, ""]

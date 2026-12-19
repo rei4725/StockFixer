@@ -8,10 +8,12 @@ import しないので、欄の名前はここに写す）。
 
 import json
 import os
+import re
 from typing import Any, Callable, Optional
 
 import pandas as pd
 
+from src.reporting.json_reports import read_named_json_files
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -50,6 +52,15 @@ STOP_EXITS_COLUMNS = (
     "same_day_reentries",
     "exposure",
 )
+# 結果のファイルを日付ごとに並べる表の、params_<鍵> の前の列（#3657）
+RUNS_BASE_COLUMNS = (
+    "as_of",
+    "period_start",
+    "period_end",
+    "trading_days",
+    "strategy",
+) + STAT_KEYS
+_REPORT_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 
 
 def build_strategies_table(report: dict[str, Any]) -> pd.DataFrame:
@@ -153,6 +164,55 @@ def build_index_strategies_table(report: dict[str, Any], table: str) -> pd.DataF
 def format_index_strategies_markdown(df: pd.DataFrame) -> str:
     """表を Markdown にする（欠けは null。行が無ければ「データなし」）。"""
     return format_markdown_table(df, null_cell)
+
+
+def _run_params(report: dict[str, Any]) -> dict[str, Any]:
+    params = report.get("params")
+    return {str(k): v for k, v in params.items()} if isinstance(params, dict) else {}
+
+
+def _scalar_or_none(value: Any) -> Any:
+    return value if isinstance(value, (str, int, float, bool)) else None
+
+
+def build_index_strategies_runs_table(records: list[tuple[str, dict[str, Any]]]) -> pd.DataFrame:
+    """(ファイルの日付, report) の並びから、日付の順・戦略の順にファイルと戦略ごと1行の表（#3657）。
+
+    params_<鍵> の列は、日付の順に読んで初めて出た鍵の順に足し、無い鍵は空（None）にする。
+    """
+    ordered = sorted(records, key=lambda r: r[0])
+    keys: list[str] = []
+    for _, report in ordered:
+        keys += [key for key in _run_params(report) if key not in keys]
+    rows: list[dict[str, Any]] = []
+    for as_of, report in ordered:
+        period = report.get("period")
+        period = period if isinstance(period, dict) else {}
+        params = _run_params(report)
+        strategies = report.get("strategies")
+        for name, stats in (strategies if isinstance(strategies, dict) else {}).items():
+            stats = stats if isinstance(stats, dict) else {}
+            row: dict[str, Any] = {
+                "as_of": as_of,
+                "period_start": period.get("start"),
+                "period_end": period.get("end"),
+                "trading_days": period.get("trading_days"),
+                "strategy": name,
+            }
+            row.update({key: stats.get(key) for key in STAT_KEYS})
+            row.update({f"params_{key}": _scalar_or_none(params.get(key)) for key in keys})
+            rows.append(row)
+    columns = list(RUNS_BASE_COLUMNS) + [f"params_{key}" for key in keys]
+    # 欠けが混じっても 504 が 504.0 にならないよう、値の形をそのまま持つ object の列にする
+    return pd.DataFrame(rows, columns=columns, dtype=object)
+
+
+def read_index_strategies_reports(directory: str) -> list[tuple[str, dict[str, Any]]]:
+    """directory の YYYY-MM-DD.json を日付の順に全部読む。読めない・壊れたものは警告して飛ばす。"""
+    return sorted(
+        read_named_json_files(directory, _REPORT_NAME, "指数の流れの戦略の結果", logger),
+        key=lambda r: r[0],
+    )
 
 
 def load_index_strategies_report(path: str) -> Optional[dict[str, Any]]:
