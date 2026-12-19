@@ -21,6 +21,21 @@ def _not_evaluated_line(n_symbols: int, min_samples: int, changed_at: datetime |
     return not_evaluated_line(n_symbols, min_samples, changed_at)
 
 
+def weekly_skewed_weeks(horizon: int = 1) -> list[str]:
+    """週報の連続低下の警告で判定しない、予想の向きの片寄りの週を返す（#3647）。
+
+    月報のドリフト検知と同じ物差し（drift_monitor.one_sided_week_starts）で求める。
+    読めないときは空を返し、週報は今の警告のまま送る。
+    """
+    from src.prediction.drift_monitor import one_sided_week_starts
+
+    try:
+        return one_sided_week_starts(horizon=horizon)
+    except Exception as e:
+        logger.error("週報: 予想の向きの片寄りの週を求められず今の警告で送る: %s", e, exc_info=True)
+        return []
+
+
 def weekly_drift_marks(summary: Any, changed_at: datetime | None) -> WeeklyDriftMarks:
     """要注意の印を付ける (market, symbol) と、判定0銘柄の週の行を返す。
 
