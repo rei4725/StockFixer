@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pandas as pd
 
 from src.domain.ports import MarketDataPort
-from src.trading.brokers.paper.split_adjust import _PENDING_SPLIT_PERIOD
+from src.trading.brokers.paper.split_adjust import PENDING_SPLIT_PERIOD
 from src.trading.regime_leverage_strategy.split_adjust import (
     _OnceMarketData,
     split_factor_reader,
@@ -136,7 +136,7 @@ class TestSplitFactorReader(unittest.TestCase):
         self.assertEqual(read("2025-12-01"), 3.0)
 
         port.get_splits.assert_called_once_with("SPY")
-        port.get_ohlcv.assert_called_once_with("SPY", _PENDING_SPLIT_PERIOD)
+        port.get_ohlcv.assert_called_once_with("SPY", PENDING_SPLIT_PERIOD)
 
     def test_get_splits_failure_returns_none_both_times(self):
         port = _port()

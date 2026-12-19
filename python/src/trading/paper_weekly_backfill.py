@@ -41,6 +41,11 @@ DRAWDOWN_FIELDS = ("max_drawdown", "annualized_return", "calmar")
 CORE_SOURCE_KEY = "core_source"
 CORE_SOURCE = "regime_leverage_log"
 
+# markets と並ぶ核の行の置き場と allocation の鍵（paper_weekly_allocation と同じ値。#3660・#3679）。
+# paper_weekly_allocation がこのモジュールを import するため、ここにも置く
+CORES_KEY = "cores"
+ALLOCATION_KEY = "allocation"
+
 ComputeWeek = Callable[[date], dict[str, Any]]
 Notify = Callable[[str], bool]
 
@@ -99,11 +104,39 @@ def _week_defects(result: dict[str, Any]) -> dict[tuple[str, str], str]:
     return defects
 
 
+def _allocation_row(result: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """結果の cores.allocation の行を返す。無いか dict でなければ None（#3679）。"""
+    cores = result.get(CORES_KEY)
+    row = cores.get(ALLOCATION_KEY) if isinstance(cores, dict) else None
+    return row if isinstance(row, dict) else None
+
+
+def _keep_row_drawdown(
+    old: dict[str, Any], values: dict[str, Any], week: str, label: str
+) -> dict[str, Any]:
+    """1つの行で、新しい値が null の落ち込みの欄の組を、今の値で残した行を返す。"""
+    merged = dict(values)
+    for prefix in DRAWDOWN_PREFIXES:
+        if values.get(f"{prefix}{DRAWDOWN_KEY}") is None and (
+            old.get(f"{prefix}{DRAWDOWN_KEY}") is not None
+        ):
+            logger.warning(
+                "紙の週の成績の書き直しで落ち込みの欄が null のため今の値を残す: %s %s %s",
+                week,
+                label,
+                prefix or "account",
+            )
+            for field in DRAWDOWN_FIELDS:
+                merged[f"{prefix}{field}"] = old.get(f"{prefix}{field}")
+    return merged
+
+
 def _keep_drawdown_values(current: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     """新しい結果で落ち込みの欄が null になった市場は、今のファイルの値を残した結果を返す。
 
     終値の取得の失敗の回は max_drawdown が null になり、年率と Calmar も同じ回に null になる。
     そのため、接頭の組（口座・benchmark_）ごとに max_drawdown を見て、3つの欄をまとめて残す。
+    cores.allocation の行も同じに残す（#3679）。
     """
     kept = dict(result)
     kept["markets"] = dict(result["markets"])
@@ -111,21 +144,25 @@ def _keep_drawdown_values(current: dict[str, Any], result: dict[str, Any]) -> di
         old = current["markets"].get(market)
         if not isinstance(values, dict) or not isinstance(old, dict):
             continue
-        merged = dict(values)
-        for prefix in DRAWDOWN_PREFIXES:
-            if values.get(f"{prefix}{DRAWDOWN_KEY}") is None and (
-                old.get(f"{prefix}{DRAWDOWN_KEY}") is not None
-            ):
-                logger.warning(
-                    "紙の週の成績の書き直しで落ち込みの欄が null のため今の値を残す: %s %s %s",
-                    result["week"],
-                    market,
-                    prefix or "account",
-                )
-                for field in DRAWDOWN_FIELDS:
-                    merged[f"{prefix}{field}"] = old.get(f"{prefix}{field}")
-        kept["markets"][market] = merged
+        kept["markets"][market] = _keep_row_drawdown(old, values, result["week"], market)
+    new_alloc = _allocation_row(result)
+    old_alloc = _allocation_row(current)
+    if new_alloc is not None and old_alloc is not None:
+        kept[CORES_KEY] = {
+            **result[CORES_KEY],
+            ALLOCATION_KEY: _keep_row_drawdown(
+                old_alloc, new_alloc, result["week"], ALLOCATION_KEY
+            ),
+        }
     return kept
+
+
+def _keep_cores(current: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """新しい結果に cores の鍵が無い回（評価額が読めない回）は、今のファイルの cores を残す（#3679）。"""
+    if CORES_KEY not in result and isinstance(current.get(CORES_KEY), dict):
+        logger.warning("核の評価額が読めない回のため cores を今のまま残す: %s", result["week"])
+        return {**result, CORES_KEY: current[CORES_KEY]}
+    return result
 
 
 def _keep_core_us(current: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
@@ -152,6 +189,7 @@ def write_week_file_unless_worse(
     無いか読めないとき、新しい結果の欠けが今のファイルの欠けと同じか少ないときは書く。
     書くときも、今のファイルに値のある落ち込みの欄は null で消さない（#2249）。
     核の記録が読めない回は、核の値で書いた us の行を残す（#3669）。
+    結果に cores が無い回は今の cores を残す（#3679）。
     """
     path = os.path.join(output_dir, f"{result['week']}.json")
     current = _read_week_file(path)
@@ -159,7 +197,8 @@ def write_week_file_unless_worse(
         logger.warning("紙の週の成績の書き直しで欠けが増えるため元のまま残す: %s", result["week"])
         return path, current
     if current is not None:
-        result = _keep_drawdown_values(current, _keep_core_us(current, result))
+        result = _keep_cores(current, _keep_core_us(current, result))
+        result = _keep_drawdown_values(current, result)
     return write_week_file(output_dir, result), result
 
 
@@ -179,19 +218,38 @@ def _lacks_drawdown(result: dict[str, Any]) -> bool:
     )
 
 
-def _null_benchmark_drawdown(result: dict[str, Any]) -> bool:
-    """評価額の落ち込みはあるのに、ベンチマークの落ち込みが null の市場があれば True（#2249）。
-
-    終値の取得に失敗した回の印。評価額の無い市場（約定の無い市場）は両方 null なので当てない。
-    切り替えの前の週には当てない（#1877）。
-    """
-    return any(
+def _row_null_benchmark(values: Any) -> bool:
+    """評価額の落ち込みはあるのに、ベンチマークの落ち込みが null の行なら True。"""
+    return (
         isinstance(values, dict)
         and values.get(DRAWDOWN_KEY) is not None
         and f"benchmark_{DRAWDOWN_KEY}" in values
         and values[f"benchmark_{DRAWDOWN_KEY}"] is None
-        for values in result["markets"].values()
     )
+
+
+def _null_benchmark_drawdown(result: dict[str, Any]) -> bool:
+    """評価額の落ち込みはあるのに、ベンチマークの落ち込みが null の市場があれば True（#2249）。
+
+    終値の取得に失敗した回の印。評価額の無い市場（約定の無い市場）は両方 null なので当てない。
+    cores.allocation の行も見る（#3679）。切り替えの前の週には当てない（#1877）。
+    """
+    return any(
+        _row_null_benchmark(values) for values in result["markets"].values()
+    ) or _row_null_benchmark(_allocation_row(result))
+
+
+def _filled_benchmark(values: Any, new: Any) -> Optional[dict[str, Any]]:
+    """null のベンチマークの落ち込みの欄を新しい値で埋めた行を返す。埋められなければ None。"""
+    key = f"benchmark_{DRAWDOWN_KEY}"
+    if not isinstance(values, dict) or not isinstance(new, dict):
+        return None
+    if key not in values or values[key] is not None or new.get(key) is None:
+        return None
+    merged = dict(values)
+    for field in DRAWDOWN_FIELDS:
+        merged[f"benchmark_{field}"] = new.get(f"benchmark_{field}")
+    return merged
 
 
 def has_deposit_in_week(week_end: date, deposit_days: Sequence[date]) -> bool:
@@ -247,6 +305,7 @@ def _fill_week_benchmark_drawdown(
     """ベンチマークの落ち込みの欄が null の市場だけを、計算し直した値で埋める（#2249）。
 
     ほかの欄は今のファイルのまま残す。計算し直しても null なら書かない。
+    cores.allocation の行も同じに埋める（#3679）。
     """
     current = _read_week_file(os.path.join(output_dir, f"{week}.json"))
     if current is None or not _null_benchmark_drawdown(current):
@@ -256,16 +315,14 @@ def _fill_week_benchmark_drawdown(
     filled["markets"] = dict(current["markets"])
     changed = False
     for market, values in current["markets"].items():
-        new = result.get("markets", {}).get(market)
-        if not isinstance(values, dict) or not isinstance(new, dict):
-            continue
-        key = f"benchmark_{DRAWDOWN_KEY}"
-        if key in values and values[key] is None and new.get(key) is not None:
-            merged = dict(values)
-            for field in DRAWDOWN_FIELDS:
-                merged[f"benchmark_{field}"] = new.get(f"benchmark_{field}")
+        merged = _filled_benchmark(values, result.get("markets", {}).get(market))
+        if merged is not None:
             filled["markets"][market] = merged
             changed = True
+    alloc = _filled_benchmark(_allocation_row(current), _allocation_row(result))
+    if alloc is not None:
+        filled[CORES_KEY] = {**current[CORES_KEY], ALLOCATION_KEY: alloc}
+        changed = True
     if changed:
         write_week_file(output_dir, filled)
 

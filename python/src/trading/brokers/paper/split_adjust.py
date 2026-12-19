@@ -25,7 +25,7 @@ _SPLIT_RATIO_TOLERANCE = 0.1
 _JST = "Asia/Tokyo"
 # 記録待ちの分割の段差を見る足の期間（#3316）。SPLIT_RECORD_NEAR_WEEKDAYS 営業日と
 # その前の1本を、週末と休場日を込めて覆う暦の日数
-_PENDING_SPLIT_PERIOD = f"{SPLIT_RECORD_NEAR_WEEKDAYS * 2 + 4}d"
+PENDING_SPLIT_PERIOD = f"{SPLIT_RECORD_NEAR_WEEKDAYS * 2 + 4}d"
 
 
 def _now_utc() -> datetime:
@@ -33,22 +33,34 @@ def _now_utc() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _to_jst_date(value: Any) -> date:
+def to_jst_date(value: Any) -> date:
+    """値を JST の日付にする。tz 無しの値は日付のまま読む"""
     ts = pd.Timestamp(value)
     if ts.tzinfo is not None:
         ts = ts.tz_convert(_JST)
     return ts.date()
 
 
+def drop_recorded_steps(steps: list[tuple[str, float]], splits: Any) -> list[tuple[str, float]]:
+    """段差の並びから、分割の記録に載った日（比が正のもの、JST の日付）を除く（#3663）
+
+    splits が Series でない（記録が取れない）ときは steps をそのまま返す。
+    """
+    if not isinstance(splits, pd.Series):
+        return steps
+    recorded = {to_jst_date(ex_date) for ex_date, ratio in splits.items() if float(ratio) > 0}
+    return [(day, ratio) for day, ratio in steps if date.fromisoformat(day) not in recorded]
+
+
 def split_factor_since(splits: Any, since: Any) -> float | None:
     """since の日より後に権利落ちした分割の比の積。記録が分からなければ None、無ければ 1.0"""
     if not isinstance(splits, pd.Series):
         return None
-    since_date = _to_jst_date(since)
+    since_date = to_jst_date(since)
     factor = 1.0
     for ex_date, ratio in splits.items():
         r = float(ratio)
-        if r > 0 and not math.isnan(r) and _to_jst_date(ex_date) > since_date:
+        if r > 0 and not math.isnan(r) and to_jst_date(ex_date) > since_date:
             factor *= r
     return factor
 
@@ -169,11 +181,11 @@ def _stamp_after_splits(splits: pd.Series, since: Any) -> datetime:
     split_factor_since は tz 無しの値を日付のまま読むので、権利落ちの日の 9:00 JST より前に
     書いた今の時刻は前の日と読まれ、同じ分割をまた当てる。当てた権利落ちの日より前に読まれない値にする。
     """
-    since_date = _to_jst_date(since)
+    since_date = to_jst_date(since)
     applied = [
-        _to_jst_date(ex_date)
+        to_jst_date(ex_date)
         for ex_date, ratio in splits.items()
-        if float(ratio) > 0 and _to_jst_date(ex_date) > since_date
+        if float(ratio) > 0 and to_jst_date(ex_date) > since_date
     ]
     now = _now_utc()
     if not applied:
@@ -202,14 +214,14 @@ def pending_split_after(
     splits を渡さなければ、段差があるときだけ分割の記録を取る。記録が取れなければ段差を全部返す。
     """
     try:
-        bars = market_data.get_ohlcv(f"{sym}.T", _PENDING_SPLIT_PERIOD)
+        bars = market_data.get_ohlcv(f"{sym}.T", PENDING_SPLIT_PERIOD)
     except Exception:
         logger.warning("[paper] %s: 分割の段差を見る足の取得失敗", sym, exc_info=True)
         return None
     if not isinstance(bars, pd.DataFrame) or bars.empty:
         logger.warning("[paper] %s: 分割の段差を見る足が空", sym)
         return None
-    since_date = _to_jst_date(since)
+    since_date = to_jst_date(since)
     steps = [
         (day, ratio)
         # 紙の保有は東証の銘柄（.T）なので、窓は東証の営業日で数える（#3523）
@@ -220,10 +232,7 @@ def pending_split_after(
         return []
     if splits is None:
         splits = fetch_splits(market_data, sym)
-    if not isinstance(splits, pd.Series):
-        return steps
-    recorded = {_to_jst_date(ex_date) for ex_date, ratio in splits.items() if float(ratio) > 0}
-    return [(day, ratio) for day, ratio in steps if date.fromisoformat(day) not in recorded]
+    return drop_recorded_steps(steps, splits)
 
 
 def adjust_order_for_splits(
@@ -254,7 +263,7 @@ def adjust_order_for_splits(
         _, pos_avg, _ = _adjust_holding(
             market_data, sym, pos_qty, raw_avg, pos_updated_at, short=short
         )
-        if _to_jst_date(pos_updated_at) < _to_jst_date(created_at):
+        if to_jst_date(pos_updated_at) < to_jst_date(created_at):
             since = pos_updated_at
     splits = fetch_splits(market_data, sym)
     factor = split_factor_since(splits, created_at)

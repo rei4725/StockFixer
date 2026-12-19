@@ -26,15 +26,14 @@ import pandas as pd
 from config.settings import ALLOCATION_STRATEGY_INITIAL_CAPITAL
 from src.domain.ports import MarketDataPort
 from src.trading.paper_drawdown import BenchmarkCloseLoader, benchmark_closes, drawdown_fields
-from src.trading.paper_weekly_backfill import write_week_file
+from src.trading.paper_weekly_backfill import ALLOCATION_KEY, CORES_KEY, write_week_file
 from src.trading.paper_weekly_regime import RegimeCoreSeries, regime_core_week
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# markets と並ぶ、核の戦略の行の置き場と、その中の allocation の鍵（#3660）
-CORES_KEY = "cores"
-ALLOCATION_KEY = "allocation"
+# markets と並ぶ、核の戦略の行の置き場と、その中の allocation の鍵（#3660）は
+# 見直しも使うため paper_weekly_backfill に置き、ここから re-export する
 ALLOCATION_SOURCE = "allocation_rebalance_log"
 ALLOCATION_BENCHMARK = "^GSPC"
 # 評価額を読む日数。記録の始まりから今日までを全部読む長さ
