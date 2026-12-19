@@ -23,14 +23,16 @@
 - version_since の列（両方の表の右端、#2257）は、各欄の版の境の時刻（鍵の無い古い JSON・None は空）。
   移動平均は版の境ごとにも分けて取り、入れ替え・学び直しの前の版の日を今の版の平均に入れない
 - 各欄の daily_rank_corr_tstat（順位相関の t と日数、#2519）は別の表（build_rank_corr_t_trend、
-  #2703）にする。鍵の無い古い JSON の欄は行を作らない
+  #2703）にする。鍵の無い古い JSON の欄は行を作らない。取引日が5日より少ない行の t は空にし、
+  取引日の数の列を並べる（#3622）
 """
 
-from typing import Any
+from typing import Any, Optional
 
 import pandas as pd
 
 from src.domain.daily_rank_corr_basis import LEGACY_DAILY_RANK_CORR_BASIS
+from src.domain.rank_corr_t_window import readable_rank_corr_t
 from src.reporting.json_reports import finite_number, read_json_reports
 from src.reporting.markdown_table import f4_cell, format_markdown_table
 from src.utils.logger import get_logger
@@ -222,20 +224,58 @@ def load_four_week_trend(accuracy_dir: str) -> pd.DataFrame:
 
 
 RANK_CORR_T_KEY = "daily_rank_corr_tstat"
-RANK_CORR_T_METRICS: tuple[str, ...] = ("daily_rank_corr_t", "daily_rank_corr_n_days", "lag")
+N_TRADING_DAYS = "daily_rank_corr_n_trading_days"
+RANK_CORR_T_METRICS: tuple[str, ...] = (
+    "daily_rank_corr_t",
+    "daily_rank_corr_n_days",
+    N_TRADING_DAYS,
+    "lag",
+)
 _RANK_CORR_T_COLUMNS = _KEY_COLUMNS + list(RANK_CORR_T_METRICS) + [VERSION_COLUMN]
 
 
+def _market_trading_days(values: dict) -> Optional[float]:
+    """市場の欄の取引日の数。鍵の無い古い欄は市場と取引日の組の数（1市場では取引日の数）。"""
+    n_trading = finite_number(values.get(N_TRADING_DAYS))
+    return (
+        n_trading if n_trading is not None else finite_number(values.get("daily_rank_corr_n_days"))
+    )
+
+
+def _all_trading_days(tstat: dict, market_days: list[Optional[float]]) -> Optional[float]:
+    """全体の欄の取引日の数（#3622）。
+
+    鍵の無い古い欄は by_market の取引日の数の最大とみなす。by_market が無ければ全体の
+    daily_rank_corr_n_days（市場と取引日の組の数で、取引日の数より少なくない）とみなす。
+    """
+    n_trading = finite_number(tstat.get(N_TRADING_DAYS))
+    if n_trading is not None:
+        return n_trading
+    known = [days for days in market_days if days is not None]
+    if known:
+        return max(known)
+    return finite_number(tstat.get("daily_rank_corr_n_days"))
+
+
 def _rank_corr_t_row(
-    day: str, model: str, horizon: str, market: str, values: dict, lag: Any
+    day: str,
+    model: str,
+    horizon: str,
+    market: str,
+    values: dict,
+    lag: Any,
+    n_trading_days: Optional[float],
 ) -> dict:
+    # 取引日が線に届かない t（#3510 の前に書かれた値）は空にする（#3622）
+    t_stat = readable_rank_corr_t(finite_number(values.get("daily_rank_corr_t")), n_trading_days)
     return {
         "date": day,
         "model": model,
         "horizon": horizon,
         "market": market,
-        "daily_rank_corr_t": finite_number(values.get("daily_rank_corr_t")),
+        "daily_rank_corr_t": t_stat,
         "daily_rank_corr_n_days": finite_number(values.get("daily_rank_corr_n_days")),
+        N_TRADING_DAYS: n_trading_days,
         "lag": finite_number(lag),
     }
 
@@ -258,17 +298,22 @@ def _rank_corr_t_report_rows(report: dict) -> list[dict]:
             if not isinstance(tstat, dict):
                 continue
             lag = tstat.get("lag")
-            start = len(rows)
-            rows.append(_rank_corr_t_row(day, str(model), str(horizon), ALL_MARKETS, tstat, lag))
             by_market = tstat.get("by_market")
-            if isinstance(by_market, dict):
-                for market, values in sorted(by_market.items()):
-                    if isinstance(values, dict):
-                        rows.append(
-                            _rank_corr_t_row(
-                                day, str(model), str(horizon), str(market), values, lag
-                            )
-                        )
+            markets = (
+                [(str(m), v) for m, v in sorted(by_market.items()) if isinstance(v, dict)]
+                if isinstance(by_market, dict)
+                else []
+            )
+            market_days = [_market_trading_days(values) for _, values in markets]
+            start = len(rows)
+            all_days = _all_trading_days(tstat, market_days)
+            rows.append(
+                _rank_corr_t_row(day, str(model), str(horizon), ALL_MARKETS, tstat, lag, all_days)
+            )
+            for (market, values), days in zip(markets, market_days):
+                rows.append(
+                    _rank_corr_t_row(day, str(model), str(horizon), market, values, lag, days)
+                )
             _set_version(rows[start:], section)
     return rows
 
@@ -277,9 +322,13 @@ def build_rank_corr_t_trend(reports: list[dict]) -> pd.DataFrame:
     """各欄の daily_rank_corr_tstat（順位相関の Newey-West の t と日数、#2519）の表を返す（#2703）。
 
     行は日・モデル・ホライズン・市場ごと（全体は ALL、ほかは by_market を市場の名前の順）。
-    列は daily_rank_corr_t・daily_rank_corr_n_days・lag・version_since。lag は欄の値を市場の行にも写す。
+    列は daily_rank_corr_t・daily_rank_corr_n_days・daily_rank_corr_n_trading_days・lag・
+    version_since。lag は欄の値を市場の行にも写す。
     daily_rank_corr_tstat の鍵の無い古い JSON の欄は行を作らない（値を空にした行は残さない）。
     鍵があり t が None（日数が足りない）の欄は、t を空にして行を残す。
+    取引日の数が5日（MIN_RANK_CORR_T_TRADING_DAYS）より少ない・分からない行は、JSON に t の数が
+    あっても空にする（#3510 の前に書かれた t、#3622）。取引日の数の鍵の無い古い欄は、市場の行は
+    daily_rank_corr_n_days、全体の行は by_market の取引日の数の最大を取引日の数とみなして列に入れる。
     """
     rows = [row for report in reports for row in _rank_corr_t_report_rows(report)]
     df = pd.DataFrame(rows, columns=_RANK_CORR_T_COLUMNS)

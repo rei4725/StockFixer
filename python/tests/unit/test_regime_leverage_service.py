@@ -94,17 +94,17 @@ class TestDecideWeeklyEntry(unittest.TestCase):
         )
         self.assertEqual(decision.action, "entry")
         self.assertEqual(decision.reason, "regime_entry")
-        # 建玉USD時価 = 1,000,000 / 145.0 * 2.0 = 13,793.10ドル相当 → shares = floor(13793.10 / entry_price)
+        # 建玉USD時価 = 1,000,000 / 145.0 * 1.0 = 6,896.55ドル相当 → shares = floor(6896.55 / entry_price)
         # entry_price_usd = 500.0 * 1.001 = 500.5、entry_price_jpy = 500.5 * 145.0
         self.assertGreater(decision.shares, 0)
         self.assertIsNotNone(decision.entry_price_jpy)
         self.assertIsNotNone(decision.stop_price_jpy)
         self.assertLess(decision.stop_price_jpy, decision.entry_price_jpy)
         # 手計算した期待値を直接検証する(floor divisionのオフバイワンやスリッページ符号反転を検知するため)
-        # shares = floor(((1,000,000/145.0)*2.0) / 500.5) = floor(27.5648...) = 27
+        # shares = floor(((1,000,000/145.0)*1.0) / 500.5) = floor(13.779...) = 13（倍率 1.0。#3631）
         # entry_price_jpy = 500.5 * 145.0 = 72,572.5
         # stop_price_jpy = (500.0 - 3.0*5.0) * 145.0 = 485.0 * 145.0 = 70,325.0
-        self.assertEqual(decision.shares, 27)
+        self.assertEqual(decision.shares, 13)
         self.assertAlmostEqual(decision.entry_price_jpy, 72572.5, places=2)
         self.assertAlmostEqual(decision.stop_price_jpy, 70325.0, places=2)
 
