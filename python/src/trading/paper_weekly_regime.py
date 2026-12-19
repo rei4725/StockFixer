@@ -23,14 +23,22 @@ from typing import Any, Callable, Iterable, Optional
 
 import pandas as pd
 
-from src.trading.paper_weekly_backfill import write_week_file
+from src.trading.paper_weekly_backfill import CORE_SOURCE, CORE_SOURCE_KEY, write_week_file
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-# us の行に、核の評価額で書いたかの印を書く欄。値は CORE_SOURCE か None（#3648）
-CORE_SOURCE_KEY = "core_source"
-CORE_SOURCE = "regime_leverage_log"
+__all__ = [
+    "CORE_SOURCE",
+    "CORE_SOURCE_KEY",
+    "RegimeCoreSeries",
+    "RegimeCoreWeek",
+    "build_regime_core_series",
+    "drop_unread_core_mark",
+    "fill_us_core_weeks",
+    "load_regime_core",
+    "regime_core_week",
+]
 _WEEK_FILE = re.compile(r"^\d{4}-W\d{2}\.json$")
 
 
@@ -123,7 +131,7 @@ def regime_core_week(
 
 
 def load_regime_core() -> Optional[RegimeCoreSeries]:
-    """本番の regime_leverage_log を読む。読めなければ None（us は今までの行のまま）。"""
+    """本番の regime_leverage_log を読む。読めなければ None（us は今のファイルの行のまま）。"""
     try:
         from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
 
@@ -131,6 +139,21 @@ def load_regime_core() -> Optional[RegimeCoreSeries]:
     except Exception:
         logger.error("核の regime の紙の記録が読めないため us に載せない", exc_info=True)
         return None
+
+
+def drop_unread_core_mark(
+    result: dict[str, Any], regime_core: Optional[RegimeCoreSeries]
+) -> dict[str, Any]:
+    """核の記録が読めない回の結果から、us の印の欄を鍵ごと外して返す（#3669）。
+
+    印の欄の null は「核の記録の始まりより前の週」の印なので、読めない回には書かない。
+    欄の無い週は、書くときに核の値で書いた今の us の行を残し（write_week_file_unless_worse）、
+    次に読めた回の fill_us_core_weeks が埋め直す。
+    """
+    us = result.get("markets", {}).get("us")
+    if regime_core is None and isinstance(us, dict):
+        us.pop(CORE_SOURCE_KEY, None)
+    return result
 
 
 def fill_us_core_weeks(output_dir: str, compute_week: Callable[[date], dict[str, Any]]) -> None:
