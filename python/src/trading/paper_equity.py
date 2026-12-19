@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from config.settings import PAPER_INITIAL_BALANCE
+from src.domain.ports import MarketDataPort
 from src.domain.split_steps import day_index, find_price_steps, is_pending_split
 from src.trading.paper_cash_events import (
     Deposit,
@@ -44,6 +45,13 @@ from src.trading.paper_equity_series import (
     _build_equity_parts,
     _capped_qty,
     build_equity_series,
+)
+from src.trading.paper_weekly_allocation import (
+    ALLOCATION_KEY,
+    CORES_KEY,
+    allocation_week,
+    fill_allocation_weeks,
+    load_allocation_core,
 )
 from src.trading.paper_weekly_backfill import (
     EXCESS_BASIS,
@@ -221,11 +229,13 @@ def compute_weekly_results(
     deposits: Sequence[Deposit] = (),
     benchmark_close_loader: Optional[BenchmarkCloseLoader] = None,
     regime_core: Optional[RegimeCoreSeries] = None,
+    allocation_core: Optional[RegimeCoreSeries] = None,
 ) -> dict[str, Any]:
     """as_of より前に終わった直近の ISO 週（月〜金）の、市場ごとの紙の売買の成績を返す（純粋ロジック）。
 
     us に約定が無く regime_core があれば、us は核の regime の紙の評価額で書き、
-    us の行の core_source に印を書く（#3648）。
+    us の行の core_source に印を書く（#3648）。allocation_core があれば、核の allocation の
+    行を markets と並ぶ cores.allocation に書く（#3660）。
 
     始まりからの最大の落ち込みと Calmar の欄は paper_drawdown.drawdown_fields（#2209）。
     評価額は入金の段差を外し、ベンチマークは benchmark_close_loader の終値で同じ日に並べる。
@@ -398,6 +408,11 @@ def compute_weekly_results(
     }
     if has_deposit_in_week(week_end.date(), _deposit_days(deposits)):
         result[EXPOSURE_DEPOSIT_KEY] = EXPOSURE_DEPOSIT_BASIS
+    if allocation_core is not None:
+        row = allocation_week(
+            allocation_core, base_day, week_start, week_end, benchmark_close_loader
+        )
+        result[CORES_KEY] = {ALLOCATION_KEY: row}
     return result
 
 
@@ -515,6 +530,7 @@ def write_paper_weekly_results(
     output_dir: str,
     notify: Optional[Notify] = None,
     benchmark_close_loader: Optional[BenchmarkCloseLoader] = None,
+    market_data_port: Optional[MarketDataPort] = None,
 ) -> Optional[str]:
     """紙の売買の週の成績を output_dir/YYYY-Www.json に書き、そのパスを返す。
 
@@ -528,6 +544,7 @@ def write_paper_weekly_results(
         output_dir: 週のファイルの置き場
         notify: 見直しても欠けが残る週の知らせを送り、送れたかを返す関数
         benchmark_close_loader: ベンチマークの日次の終値の取得（#2209）。None なら落ち込みの欄を null
+        market_data_port: allocation の評価額の終値の取得（#3660）。None なら allocation を載せない
     """
     orders = _load_filled_orders()
     if orders.empty:
@@ -543,6 +560,7 @@ def write_paper_weekly_results(
         return None
     switch_day = first_deposit_day(deposits)
     regime_core = load_regime_core()
+    allocation_core = None if market_data_port is None else load_allocation_core(market_data_port)
 
     def compute_week(day: date) -> dict[str, Any]:
         return compute_weekly_results(
@@ -555,6 +573,7 @@ def write_paper_weekly_results(
             deposits=deposits,
             benchmark_close_loader=benchmark_close_loader,
             regime_core=regime_core,
+            allocation_core=allocation_core,
         )
 
     result = compute_week(as_of)
@@ -571,4 +590,7 @@ def write_paper_weekly_results(
     if regime_core is not None:
         # 印の無い過去の週の us を核の評価額で埋める（#3648）
         fill_us_core_weeks(output_dir, compute_week)
+    if allocation_core is not None:
+        # 印の無い過去の週に allocation の行だけを足す（#3660）
+        fill_allocation_weeks(output_dir, compute_week)
     return path
