@@ -78,6 +78,11 @@ _SUMMARY_COLUMNS = [
     "wins",
     "peak_date",
     "current_drawdown",
+    # 同じ期間の指数の買い持ちの値（#3695）。--benchmark を渡さないときは空
+    "benchmark_symbol",
+    "benchmark_total_return",
+    "benchmark_max_drawdown",
+    "benchmark_annualized_return",
 ]
 _WEEK_COLUMNS = [
     "week_end",
@@ -394,8 +399,16 @@ def build_regime_leverage_summary(
     max_drawdown: Optional[float],
     annualized_return: Optional[float],
     calmar: Optional[float],
+    *,
+    benchmark_symbol: Optional[str] = None,
+    benchmark_total_return: Optional[float] = None,
+    benchmark_max_drawdown: Optional[float] = None,
+    benchmark_annualized_return: Optional[float] = None,
 ) -> pd.DataFrame:
     """期間を通した成績を1行にした表を返す（#3095）。系列が空なら列だけの空の表。
+
+    benchmark_* は同じ期間の指数の買い持ちの騰落・最大の落ち込み・年率で、呼ぶ側が計算した値を
+    そのまま表の末尾の4列に置く（#3695）。渡さなければ空。
 
     equity は build_regime_leverage_equity_series の日次の系列、round_trips は
     build_regime_leverage_round_trips の表。落ち込み・年率・Calmar は呼ぶ側が計算した値を受け取る。
@@ -426,6 +439,10 @@ def build_regime_leverage_summary(
         "wins": int((closed > 0).sum()),
         "peak_date": peak_date.date().isoformat(),
         "current_drawdown": 1.0 - last / peak if peak > 0 else None,
+        "benchmark_symbol": benchmark_symbol,
+        "benchmark_total_return": benchmark_total_return,
+        "benchmark_max_drawdown": benchmark_max_drawdown,
+        "benchmark_annualized_return": benchmark_annualized_return,
     }
     return pd.DataFrame([record], columns=_SUMMARY_COLUMNS, dtype=object)
 

@@ -10,6 +10,8 @@ null の値は「-」と書き、0 と分ける。週のファイルの中身と
 週のファイルに cores.allocation の鍵があるときだけ、市場の行の後ろに核の allocation の
 2行（週の騰落・投資比率・約定の数と、落ち込み・年率・Calmar）を足す。鍵が null の週は
 記録の前と分かる1行にする。cores の無い週の文は変えない（#3680）。
+市場の行の core_source が regime_leverage_log の週だけ、1行目の末に核 regime の評価額と
+分かる印を足す（書く側は us にだけ書く）。鍵の無い週と null の週の文は変えない（#3694）。
 """
 
 from typing import Any, Mapping, Optional
@@ -18,6 +20,10 @@ _MISSING = "-"
 # 週のファイルの markets と並ぶ核の戦略の置き場と、その中の allocation の鍵（#3660）
 _CORES_KEY = "cores"
 _ALLOCATION_KEY = "allocation"
+# 市場の行を核 regime の評価額で書いたかの印の鍵と値（書く側の paper_weekly_backfill と同じ。#3694）
+_CORE_SOURCE_KEY = "core_source"
+_CORE_SOURCE = "regime_leverage_log"
+_CORE_SOURCE_MARK = "｜核 regime の評価額"
 
 
 def _pct(value: Any, signed: bool = True) -> str:
@@ -61,12 +67,13 @@ def _drawdown_part(row: Mapping[str, Any], prefix: str) -> str:
 def _market_lines(market: str, row: Mapping[str, Any]) -> list[str]:
     """1市場の3行を返す（3行目は始まりからの落ち込み・年率・Calmar。#3239）"""
     ticker = row.get("benchmark_ticker") or _MISSING
+    mark = _CORE_SOURCE_MARK if row.get(_CORE_SOURCE_KEY) == _CORE_SOURCE else ""
     return [
         f"【{market}】週 {_pct(row.get('weekly_return'))}"
         f"｜ベンチマーク {ticker} {_pct(row.get('benchmark_return'))}"
         f"｜超過 {_pct(row.get('excess_return'))}"
         f"｜投資比率 {_pct(row.get('exposure'), signed=False)}"
-        f"｜約定 {_fills(row.get('fills'))}",
+        f"｜約定 {_fills(row.get('fills'))}{mark}",
         f"　部分の週 {_flag(row.get('partial_week'))}"
         f"｜分割の取れない銘柄 {_count(row.get('split_fetch_failed'))}"
         f"｜週末の終値の無い銘柄 {_count(row.get('missing_week_end_close'))}"
