@@ -12,7 +12,7 @@ from src.orchestration.jobs.common import _is_first_week_of_month
 from src.orchestration.jobs.index_strategies_stage import run_index_strategies_backtest_stage
 from src.orchestration.jobs.scoring_stage import weekly_rule_scoring_stage
 from src.orchestration.jobs.symbol_master_job import run_symbol_master_refresh
-from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks
+from src.orchestration.jobs.weekly_drift_marks import weekly_drift_marks, weekly_skewed_weeks
 from src.orchestration.jobs.weekly_optimization import (  # noqa: F401  re-export（#2584）
     run_weekly_optimization,
 )
@@ -140,6 +140,10 @@ def run_weekly_report():
             if not_evaluated_line is None
             else partial(send_weekly_report, drift_not_evaluated=not_evaluated_line)
         )
+        # 月報と同じ物差しの片寄りの週を渡し、連続低下の警告を判定しない行に替える（#3647）
+        skewed_weeks = weekly_skewed_weeks(horizon=1)
+        if skewed_weeks:
+            send = partial(send, skewed_weeks=skewed_weeks)
         send(
             accuracy_df=summary,
             horizon=1,
@@ -237,6 +241,7 @@ def run_weekly_paper_results() -> bool:
         import os
 
         from src.backtest.metrics import fetch_benchmark_returns
+        from src.infrastructure.yfinance_market_data_adapter import YFinanceMarketDataAdapter
         from src.reporting.discord.discord_utils import send_webhook_text
         from src.trading.paper_drawdown import default_benchmark_close_loader
         from src.trading.paper_equity import write_paper_weekly_results
@@ -250,6 +255,8 @@ def run_weekly_paper_results() -> bool:
             os.path.join(get_results_dir(), "paper"),
             notify=send_webhook_text,
             benchmark_close_loader=default_benchmark_close_loader,
+            # 核の allocation の評価額の終値の取得（#3660）
+            market_data_port=YFinanceMarketDataAdapter(),
         )
         if path:
             _send_paper_weekly_summary(path, send_webhook_text)
