@@ -36,6 +36,11 @@ DRAWDOWN_KEY = "max_drawdown"
 DRAWDOWN_PREFIXES = ("", "benchmark_")
 DRAWDOWN_FIELDS = ("max_drawdown", "annualized_return", "calmar")
 
+# us の行に、核の評価額で書いたかの印を書く欄。値は CORE_SOURCE か None（#3648）。
+# 核の記録が読めない回は欄ごと書かず、次に読めた回に埋め直す（#3669）
+CORE_SOURCE_KEY = "core_source"
+CORE_SOURCE = "regime_leverage_log"
+
 ComputeWeek = Callable[[date], dict[str, Any]]
 Notify = Callable[[str], bool]
 
@@ -123,6 +128,21 @@ def _keep_drawdown_values(current: dict[str, Any], result: dict[str, Any]) -> di
     return kept
 
 
+def _keep_core_us(current: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
+    """核の記録が読めない回（us に印の欄が無い）は、核の値で書いた今の us の行を残す（#3669）。"""
+    new_us = result["markets"].get("us")
+    old_us = current["markets"].get("us")
+    if (
+        isinstance(new_us, dict)
+        and CORE_SOURCE_KEY not in new_us
+        and isinstance(old_us, dict)
+        and old_us.get(CORE_SOURCE_KEY) == CORE_SOURCE
+    ):
+        logger.warning("核の記録が読めない回のため us の核の行を今のまま残す: %s", result["week"])
+        return {**result, "markets": {**result["markets"], "us": old_us}}
+    return result
+
+
 def write_week_file_unless_worse(
     output_dir: str, result: dict[str, Any]
 ) -> tuple[str, dict[str, Any]]:
@@ -131,6 +151,7 @@ def write_week_file_unless_worse(
     取れていた値を、取得の失敗の回の null で消さない（#1695・#1804）。今のファイルが
     無いか読めないとき、新しい結果の欠けが今のファイルの欠けと同じか少ないときは書く。
     書くときも、今のファイルに値のある落ち込みの欄は null で消さない（#2249）。
+    核の記録が読めない回は、核の値で書いた us の行を残す（#3669）。
     """
     path = os.path.join(output_dir, f"{result['week']}.json")
     current = _read_week_file(path)
@@ -138,7 +159,7 @@ def write_week_file_unless_worse(
         logger.warning("紙の週の成績の書き直しで欠けが増えるため元のまま残す: %s", result["week"])
         return path, current
     if current is not None:
-        result = _keep_drawdown_values(current, result)
+        result = _keep_drawdown_values(current, _keep_core_us(current, result))
     return write_week_file(output_dir, result), result
 
 

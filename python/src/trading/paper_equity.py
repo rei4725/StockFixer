@@ -67,6 +67,7 @@ from src.trading.paper_weekly_regime import (
     CORE_SOURCE,
     CORE_SOURCE_KEY,
     RegimeCoreSeries,
+    drop_unread_core_mark,
     fill_us_core_weeks,
     load_regime_core,
     regime_core_week,
@@ -563,7 +564,7 @@ def write_paper_weekly_results(
     allocation_core = None if market_data_port is None else load_allocation_core(market_data_port)
 
     def compute_week(day: date) -> dict[str, Any]:
-        return compute_weekly_results(
+        result = compute_weekly_results(
             orders,
             _default_price_loader,
             float(PAPER_INITIAL_BALANCE),
@@ -575,6 +576,8 @@ def write_paper_weekly_results(
             regime_core=regime_core,
             allocation_core=allocation_core,
         )
+        # 読めない回は us の印を書かず、核の行を残して次に読めた回に埋め直す（#3669）
+        return drop_unread_core_mark(result, regime_core)
 
     result = compute_week(as_of)
     path, _ = write_week_file_unless_worse(output_dir, result)

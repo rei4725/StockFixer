@@ -13,9 +13,10 @@ import pandas as pd
 from src.domain.ports import MarketDataPort
 from src.domain.split_steps import pending_split_steps
 from src.trading.brokers.paper.split_adjust import (
-    _PENDING_SPLIT_PERIOD,
-    _to_jst_date,
+    PENDING_SPLIT_PERIOD,
+    drop_recorded_steps,
     split_factor_since,
+    to_jst_date,
 )
 from src.utils.logger import get_logger
 
@@ -35,16 +36,14 @@ def unrecorded_steps(bars: Any, splits: Any, since: Any) -> list[tuple[str, floa
     """bars の終値の、since の日より後で splits に載っていない記録待ちの分割の段差"""
     if not isinstance(bars, pd.DataFrame) or bars.empty or "Close" not in bars.columns:
         return []
-    since_date = _to_jst_date(since)
-    recorded: set[date] = set()
-    if isinstance(splits, pd.Series):
-        recorded = {_to_jst_date(d) for d, r in splits.items() if float(r) > 0}
-    return [
+    since_date = to_jst_date(since)
+    steps = [
         (day, ratio)
         # 配分戦略の銘柄は米国の ETF なので、窓は米国の営業日で数える（#3523）
         for day, ratio in pending_split_steps(bars, pd.Timestamp(bars.index.max()), market="us")
-        if date.fromisoformat(day) > since_date and date.fromisoformat(day) not in recorded
+        if date.fromisoformat(day) > since_date
     ]
+    return drop_recorded_steps(steps, splits)
 
 
 def holding_split_factor(market_data: MarketDataPort, symbol: str, since: Any) -> Optional[float]:
@@ -59,7 +58,7 @@ def holding_split_factor(market_data: MarketDataPort, symbol: str, since: Any) -
         logger.warning("配分戦略: %s の分割の記録が取れないため建て直しをしない", symbol)
         return None
     try:
-        bars = market_data.get_ohlcv(symbol, _PENDING_SPLIT_PERIOD)
+        bars = market_data.get_ohlcv(symbol, PENDING_SPLIT_PERIOD)
     except Exception:
         logger.warning(
             "配分戦略: %s の分割の段差を見る足の取得失敗のため建て直しをしない",
