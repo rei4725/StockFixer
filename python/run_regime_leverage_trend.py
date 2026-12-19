@@ -12,6 +12,10 @@ stop_cushion を出し、記録が取れない・記録待ちの段差がある�
 出す（#2222）。
 --summary を渡すと、始めからの騰落・最大の落ち込み・年率・Calmar・往復と勝ちの数の1行の表を
 出す（#3095）。日次の回の行の評価額は安値で測った値なので、落ち込みは終値で測るより深めに出る。
+--summary と一緒に --benchmark SPY を渡すと、評価額の日の並びにそろえた指数の終値（休場の日は前の
+終値で埋める）から、同じ期間の指数の買い持ちの騰落・最大の落ち込み・年率を1行の表の末尾に並べる
+（#3695）。渡さないときは指数の終値を読まず、その欄は空。取れなければ WARNING を出して空にする。
+評価額は円建て、指数はドル建ての終値なので為替の分は比べに入らない。
 --excursions を渡すと、1往復ごとの最悪と最良の増減率・損切りの線までの最小の余地の表を出す（#3390）。
 --regime-weeks N を渡すと、記録の代わりに SPY の日足を yfinance から読み、直近 N 週の週の最後の足
 ごとに終値・200日線・離れ・ATR14・regime_up の表を出す（#3159）。判定と記録は変えない。
@@ -20,6 +24,7 @@ stop_cushion を出し、記録が取れない・記録待ちの段差がある�
 import argparse
 import sys
 from datetime import datetime
+from typing import Optional
 
 import pandas as pd
 
@@ -35,7 +40,13 @@ from src.reporting.regime_leverage_trend import (
     format_regime_leverage_trend_markdown,
 )
 from src.reporting.regime_leverage_trip_excursions import build_regime_leverage_trip_excursions
-from src.trading.paper_drawdown import annualized_return, calmar, max_drawdown
+from src.trading.paper_drawdown import (
+    annualized_return,
+    benchmark_closes,
+    calmar,
+    default_benchmark_close_loader,
+    max_drawdown,
+)
 from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
 from src.trading.regime_leverage_strategy.service import load_spy_daily_frame
 from src.trading.regime_leverage_strategy.split_adjust import split_factor_reader
@@ -64,6 +75,13 @@ def parse_args():
         action="store_true",
         help="始めからの騰落・最大の落ち込み・年率・Calmar・往復と勝ちの数の1行の表を出す"
         "（評価額は日次の回の安値で測るため、落ち込みは終値より深めに出る）",
+    )
+    parser.add_argument(
+        "--benchmark",
+        type=str,
+        default=None,
+        help="--summary と一緒に使う。同じ期間の指数の買い持ちの騰落・最大の落ち込み・年率を"
+        "並べる銘柄（例 SPY、既定は無し。指数はドル建てなので為替の分は比べに入らない）",
     )
     parser.add_argument(
         "--excursions",
@@ -97,12 +115,17 @@ def _build_table(args) -> pd.DataFrame:
     rows = load_regime_leverage_log(since=args.since)
     if args.summary:
         equity = build_regime_leverage_equity_series(rows)
+        benchmark = _benchmark_closes(args.benchmark, equity)
         return build_regime_leverage_summary(
             equity,
             build_regime_leverage_round_trips(rows),
             max_drawdown=max_drawdown(equity),
             annualized_return=annualized_return(equity),
             calmar=calmar(equity),
+            benchmark_symbol=args.benchmark,
+            benchmark_total_return=_total_return(benchmark),
+            benchmark_max_drawdown=max_drawdown(benchmark),
+            benchmark_annualized_return=annualized_return(benchmark),
         )
     if args.trades:
         return build_regime_leverage_round_trips(rows)
@@ -111,6 +134,26 @@ def _build_table(args) -> pd.DataFrame:
     # 建てた日の単位の株数と損切りの線を、分割の後の行で今の単位に直す（#3378）
     split_factor = split_factor_reader(YFinanceMarketDataAdapter(), REGIME_LEVERAGE_SYMBOL)
     return build_regime_leverage_trend(rows, split_factor=split_factor)
+
+
+def _benchmark_closes(symbol: Optional[str], equity: pd.Series) -> pd.Series:
+    """評価額の日の並びにそろえた指数の終値を返す（#3695）。symbol が無いか評価額が空なら終値を
+    読まずに空。終値が取れなければ WARNING を出して空"""
+    if symbol is None or equity.empty:
+        return pd.Series(dtype=float)
+    closes = benchmark_closes(
+        default_benchmark_close_loader, symbol, pd.DatetimeIndex(equity.index)
+    )
+    if closes is None or closes.empty:
+        logger.warning("レジームレバレッジ: %s の終値を取れないため指数の欄は空", symbol)
+        return pd.Series(dtype=float)
+    return closes
+
+
+def _total_return(values: pd.Series) -> Optional[float]:
+    if values.empty or float(values.iloc[0]) <= 0:
+        return None
+    return float(values.iloc[-1]) / float(values.iloc[0]) - 1.0
 
 
 def main():
