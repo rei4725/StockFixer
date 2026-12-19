@@ -23,6 +23,7 @@ from tabulate import tabulate  # type: ignore[import-untyped]
 
 from src.domain.ports import AnalyticsQuery
 from src.reporting.drift_thresholds import (
+    DRIFT_STALE_DAYS,
     DriftSelection,
     DriftThresholds,
     load_drift_thresholds,
@@ -41,10 +42,6 @@ from src.utils.db import load_experiment_runs
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
-
-# 最後の予想がこの日数より古い銘柄は、予想の止まった銘柄として数えない。
-# 日次のドリフト検査（orchestration/jobs/drift_check.py の _STALE_DAYS）と同じ日数（#3028）
-_DRIFT_STALE_DAYS = 10
 
 
 def _now_jst_str() -> str:
@@ -100,7 +97,7 @@ def _evaluate_drift(
     ドリフト超過銘柄の行リストと超過件数と判定の結果と、判定0銘柄の理由を返す。
 
     日次のドリフト検査・月報と同じ物差しで数える（#3028）。最後の予想が
-    _DRIFT_STALE_DAYS 日より古い銘柄を外し、select_drifted_symbols でサンプル数の下限と
+    DRIFT_STALE_DAYS 日より古い銘柄を外し、select_drifted_symbols でサンプル数の下限と
     中央値に合わせた実効の線を当てる。thresholds が None なら load_drift_thresholds() で読む。
 
     drift_since は production の版の境（UTC）。渡すとその後に予想した採点の行だけで数える。
@@ -114,7 +111,7 @@ def _evaluate_drift(
     if df is None or df.empty:
         return _DriftResult([], 0, None, DriftNotEvaluatedMonth(NO_ROWS, 0, resolved.min_samples))
 
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=_DRIFT_STALE_DAYS)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=DRIFT_STALE_DAYS)
     df = drop_stale_symbols(df, cutoff)
     if df.empty:
         return _DriftResult(

@@ -18,6 +18,7 @@ import pandas as pd
 from config.settings import LLM_REVIEW_ENABLED, LLM_REVIEW_MAX_TOKENS, LLM_REVIEW_MODEL
 from src.domain.ports import TextReviewPort
 from src.reporting import drift_thresholds
+from src.reporting.accuracy_mean import weighted_accuracy_mean
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -87,7 +88,8 @@ def _build_metrics_digest(
     """
     lines = [f"対象ホライズン: {horizon}日"]
 
-    mean_acc = float(accuracy_df["direction_accuracy"].mean())
+    # n_samples があれば件数で重み付けする（#3638）
+    mean_acc = weighted_accuracy_mean(accuracy_df)
     lines.append(f"全体平均方向正解率: {mean_acc:.1%}（{len(accuracy_df)}銘柄）")
 
     lines.extend(_drift_lines(accuracy_df, changed_at))

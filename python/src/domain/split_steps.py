@@ -87,6 +87,11 @@ def _business_days_apart(
     return count_us_business_days_behind(first, last)
 
 
+def business_days_apart(day_a: np.datetime64, day_b: np.datetime64, market: Optional[str]) -> int:
+    """2つの日の間の営業日の数（順は問わない）。jp・us はその市場の休場日も除く（#3614）。"""
+    return _business_days_apart(day_a, day_b, market)
+
+
 def is_pending_split(
     step_day: np.datetime64,
     ratio: float,

@@ -33,6 +33,7 @@ from src.reporting.types import (
 from src.utils.db.symbol_master import symbol_label
 from src.utils.japan_time import format_jst_from_iso
 from src.utils.logger import get_logger
+from src.utils.scheduler_state_read import SCHEDULER_STATE_FILE_NAME
 from src.utils.scheduler_types import SchedulerJobStatus
 
 logger = get_logger(__name__)
@@ -331,7 +332,7 @@ async def handle_status_command(message):
     """
     from src.utils.data_path_utils import get_results_dir
 
-    state_file = os.path.join(get_results_dir(), "scheduler_queue_state.json")
+    state_file = os.path.join(get_results_dir(), SCHEDULER_STATE_FILE_NAME)
     if not os.path.exists(state_file):
         await message.channel.send(
             escape_markdown(
