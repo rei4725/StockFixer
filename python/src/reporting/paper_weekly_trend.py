@@ -19,6 +19,9 @@
 - 選び（include_cores。既定は偽）が真のときだけ、cores.allocation の行を market が allocation の
   行として今の列のまま足す（#3681）。鍵の無い週・null の週は行を作らない。累計は市場ごとなので
   allocation は別の群になる
+- excess_basis の次に、us の行を核 regime の評価額で書いたかの印 core_source を置く（#3694）。
+  鍵の無い週と null の週は空。週の騰落率の累計は、印の違う週をまたがないよう、市場と印の組
+  ごとに分けて取る（印の無い週は鍵なしも null も1つの群）
 """
 
 import math
@@ -55,12 +58,15 @@ _BASE_COLUMNS = (
     _KEY_COLUMNS
     + ["benchmark_ticker"]
     + list(RETURN_METRICS)
-    + ["excess_basis", "fills", "partial_week"]
+    + ["excess_basis", "core_source", "fills", "partial_week"]
     + list(DRAWDOWN_METRICS)
 )
 CUM_WEEKLY_COLUMN = "cum_weekly_return"
 CUM_EXCESS_COLUMN = "cum_excess_return"
+# us の行を核 regime の評価額で書いたかの印の列（書く側の鍵と同じ名前。#3694）
+CORE_SOURCE_COLUMN = "core_source"
 _NO_BASIS = "__no_basis__"
+_NO_CORE_SOURCE = "__no_core_source__"
 # 表の右端に置く銘柄の数の列（#2062）。書く側の並びの長さで、鍵の無い古い週は空
 COUNT_COLUMNS: dict[str, str] = {
     "valued_at_fill_price_count": "valued_at_fill_price",
@@ -88,6 +94,7 @@ def _row(report: dict, market: str, section: dict) -> dict:
         "market": market,
         "benchmark_ticker": _text(section.get("benchmark_ticker")),
         "excess_basis": _text(section.get("excess_basis")),
+        CORE_SOURCE_COLUMN: _text(section.get(CORE_SOURCE_COLUMN)),
         "fills": finite_number(section.get("fills")),
         "partial_week": bool_or_none(section.get("partial_week")),
     }
@@ -141,7 +148,10 @@ def build_paper_weekly_trend(reports: list[dict], include_cores: bool = False) -
     order = df.sort_values(["week", "market"], kind="stable").index
     df = df.loc[order].reset_index(drop=True)
     counts = counts.loc[order].reset_index(drop=True)
-    df[CUM_WEEKLY_COLUMN] = df.groupby("market", sort=False)["weekly_return"].transform(_compound)
+    source_key = df[CORE_SOURCE_COLUMN].fillna(_NO_CORE_SOURCE)
+    df[CUM_WEEKLY_COLUMN] = df.groupby([df["market"], source_key], sort=False)[
+        "weekly_return"
+    ].transform(_compound)
     basis_key = df["excess_basis"].fillna(_NO_BASIS)
     df[CUM_EXCESS_COLUMN] = df.groupby([df["market"], basis_key], sort=False)[
         "excess_return"
