@@ -458,7 +458,7 @@ def _notify_regime_leverage(decision: Optional["RegimeLeverageDecision"]) -> Non
 
 def run_regime_leverage_weekly_job() -> None:
     """
-    レジームレバレッジ戦略(STRATEGY.md 7章、SPY・レバレッジ2.0倍・円建て)の
+    レジームレバレッジ戦略(STRATEGY.md 7章、SPY・倍率は REGIME_LEVERAGE_RATIO・円建て)の
     週次判定(レジーム転換・新規エントリー)を実行する。
     """
     logger.info("=== レジームレバレッジ戦略(週次) 実行開始 ===")

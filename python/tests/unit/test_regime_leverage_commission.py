@@ -2,11 +2,13 @@
 
 decide_weekly_entry の手数料（建玉の 0.33%、上限 16.5 ドル）と建てた回の評価額、
 compute_equity_now の手数料の差し引きと保有中でない snapshot の例外を確かめる。
-期待値は REGIME_LEVERAGE_RATIO=2.0・REGIME_LEVERAGE_SLIPPAGE_PCT=0.001 の既定で手計算した。
+期待値は REGIME_LEVERAGE_RATIO=2.0・REGIME_LEVERAGE_SLIPPAGE_PCT=0.001 で手計算した。
+既定の倍率は 1.0 になった（#3631）ため、手数料の上限の道を通すよう倍率を 2.0 に差し替える。
 """
 
 import unittest
 from datetime import datetime
+from unittest.mock import patch
 
 import pytest
 
@@ -49,6 +51,7 @@ def _snapshot(**overrides):
     return RegimeLeverageSnapshot(**base)
 
 
+@patch("src.trading.regime_leverage_strategy.service.REGIME_LEVERAGE_RATIO", 2.0)
 class TestDecideWeeklyEntryCommission(unittest.TestCase):
     def test_commission_capped_at_16_5_usd(self):
         # entry_price_usd = 500.0 * 1.001 = 500.5
