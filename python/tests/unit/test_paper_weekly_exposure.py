@@ -11,6 +11,7 @@ import pandas as pd
 
 from src.trading import paper_equity
 from src.trading.paper_equity import compute_weekly_results, write_paper_weekly_results
+from src.trading.paper_weekly_regime import drop_unread_core_mark
 
 _INITIAL = 1_000_000.0
 _COLUMNS = ["market", "symbol", "side", "qty", "fill_price", "filled_at"]
@@ -129,6 +130,8 @@ class TestOldFilesAreRecomputed(unittest.TestCase):
             "_default_price_loader": {"side_effect": _rising_loader},
             "_default_split_loader": {"return_value": None},
             "load_cash_events": {"return_value": []},
+            # 核の regime の記録が読めない回（#3669）
+            "load_regime_core": {"return_value": None},
         }.items():
             patcher = patch.object(paper_equity, name, **kwargs)
             patcher.start()
@@ -146,7 +149,9 @@ class TestOldFilesAreRecomputed(unittest.TestCase):
 
         for week, as_of in weeks.items():
             written = _read(self.tmp, week)
-            self.assertEqual(written["markets"], _week_result(as_of)["markets"])
+            # 核の記録が読めない回は us の印の欄を書かない（#3669）
+            expected = drop_unread_core_mark(_week_result(as_of), None)
+            self.assertEqual(written["markets"], expected["markets"])
             for values in written["markets"].values():
                 self.assertEqual(values["excess_basis"], paper_equity.EXCESS_BASIS)
         # W39 は3週の範囲の外。範囲の外のファイルの無い週は作らない

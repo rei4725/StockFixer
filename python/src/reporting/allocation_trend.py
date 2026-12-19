@@ -147,7 +147,26 @@ SUMMARY_COLUMNS = [
     "snapshots",
     "last_executed_at",
     "next_due_date",
+    "benchmark_symbol",
+    "benchmark_total_return",
+    "benchmark_max_drawdown",
+    "benchmark_annualized_return",
 ]
+
+
+def align_benchmark_closes(closes: Optional[pd.Series], trend: pd.DataFrame) -> pd.Series:
+    """指数の終値を表の日付（trend の date）にそろえて返す（#3659）。
+
+    休場の日は前の終値で埋め、表の最初の日より前の終値が無い頭の日は落とす
+    （trading/paper_drawdown.py の benchmark_closes と同じそろえ方）。
+    終値が None か空、表が空なら空の Series。
+    """
+    if closes is None or closes.empty or trend.empty:
+        return pd.Series(dtype=float)
+    index = pd.DatetimeIndex(pd.to_datetime(trend["date"]))
+    closes = closes.sort_index()
+    aligned = closes.reindex(closes.index.union(index)).ffill().reindex(index)
+    return aligned.dropna().astype(float)
 
 
 def build_allocation_summary(
@@ -157,6 +176,10 @@ def build_allocation_summary(
     max_drawdown: Optional[float],
     annualized_return: Optional[float],
     calmar: Optional[float],
+    benchmark_symbol: Optional[str] = None,
+    benchmark_total_return: Optional[float] = None,
+    benchmark_max_drawdown: Optional[float] = None,
+    benchmark_annualized_return: Optional[float] = None,
 ) -> pd.DataFrame:
     """期間を通した成績と次の建て直しの期日を1行にした表を返す（#3391）。
 
@@ -166,6 +189,8 @@ def build_allocation_summary(
     peak_date は最高値を付けた日のうち最後の日、current_drawdown は 1 - 最後の評価額 / 最高値
     （最高値が 0 以下なら空）。next_due_date は最後の行の executed_at + 365 × rebalance_years 日の
     日付（trading/allocation_strategy/service.py の期日と同じ数え方）。
+    benchmark_* は同じ期間の指数の買い持ちの名前・騰落・最大の落ち込み・年率で、呼ぶ側が
+    計算した値を受け取る（#3659）。渡されなければ空。
     """
     if trend.empty or not snapshots:
         return pd.DataFrame(columns=SUMMARY_COLUMNS)
@@ -191,6 +216,10 @@ def build_allocation_summary(
         "snapshots": len(snapshots),
         "last_executed_at": last_executed_at.isoformat(),
         "next_due_date": due_at.date().isoformat(),
+        "benchmark_symbol": benchmark_symbol,
+        "benchmark_total_return": benchmark_total_return,
+        "benchmark_max_drawdown": benchmark_max_drawdown,
+        "benchmark_annualized_return": benchmark_annualized_return,
     }
     return pd.DataFrame([record], columns=SUMMARY_COLUMNS, dtype=object)
 

@@ -1,7 +1,7 @@
 """紙のレジームレバレッジの往復ごとに、最大の含み損と損切りの線までの最小の余地を出す（#3390）。
 
 regime_leverage_log の行を読むだけで、判定・記録・損切りの値は変えない。往復の組み方は
-regime_leverage_trend.build_regime_leverage_round_trips と同じにする。
+regime_leverage_trend.iter_regime_round_trips を往復の表と共に使う（#3664）。
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
 
@@ -13,6 +13,8 @@ from src.reporting.regime_leverage_trend import (
     RegimeLeverageLogRow,
     _change_from_entry,
     _stop_cushion,
+    entry_equity_jpy,
+    iter_regime_round_trips,
     to_jst_date,
 )
 from src.utils.logger import get_logger
@@ -44,9 +46,7 @@ def _excursion_record(
     trip_rows: list[RegimeLeverageLogRow],
     exit_row: Optional[RegimeLeverageLogRow],
 ) -> dict[str, Any]:
-    equity_at_entry = (
-        entry.equity_at_entry_jpy if entry.equity_at_entry_jpy is not None else entry.equity_now_jpy
-    )
+    equity_at_entry = entry_equity_jpy(entry)
     changes: list[tuple[float, str]] = []
     cushions: list[tuple[float, str]] = []
     for row in trip_rows:
@@ -79,7 +79,7 @@ def _excursion_record(
 def build_regime_leverage_trip_excursions(rows: Iterable[RegimeLeverageLogRow]) -> pd.DataFrame:
     """1往復ごとに、建玉の間の最悪と最良の増減率と、損切りの線までの最小の余地を1行にした表を返す。
 
-    - 往復の組み方は build_regime_leverage_round_trips と同じ。行を id の順に並べ、regime_entry の
+    - 往復の組み方は iter_regime_round_trips（往復の表と共通）。行を id の順に並べ、regime_entry の
       行から次の action == "exit" の行までを1往復にする。決済の前で終わる建玉、決済の行の無いまま
       次の regime_entry が来た建玉は、exit_date・exit_reason を空にした1行にする。建てる行の無い
       決済の行と、建玉の無い間の行は飛ばす
@@ -94,31 +94,8 @@ def build_regime_leverage_trip_excursions(rows: Iterable[RegimeLeverageLogRow]) 
     - 日次の回の行（daily_noop）の評価額と SPY の値はその日の安値で測った値なので、最悪の値は
       安値で測った値になる
     """
-    records: list[dict[str, Any]] = []
-    open_entry: Optional[RegimeLeverageLogRow] = None
-    trip_rows: list[RegimeLeverageLogRow] = []
-    for row in sorted(rows, key=lambda r: r.id):
-        if row.reason == "regime_entry":
-            if open_entry is not None:
-                logger.warning(
-                    "決済の行の無いまま次の regime_entry が来た: id=%s の建玉を未決済として扱う",
-                    open_entry.id,
-                )
-                records.append(_excursion_record(open_entry, trip_rows, None))
-            open_entry = row
-            trip_rows = [row]
-        elif open_entry is None:
-            if row.action == "exit":
-                logger.warning(
-                    "建てる行の無い決済の行を飛ばす: id=%s reason=%s", row.id, row.reason
-                )
-        elif row.action == "exit":
-            trip_rows.append(row)
-            records.append(_excursion_record(open_entry, trip_rows, row))
-            open_entry = None
-            trip_rows = []
-        else:
-            trip_rows.append(row)
-    if open_entry is not None:
-        records.append(_excursion_record(open_entry, trip_rows, None))
+    records = [
+        _excursion_record(entry, trip_rows, exit_row)
+        for entry, trip_rows, exit_row in iter_regime_round_trips(rows, logger)
+    ]
     return pd.DataFrame(records, columns=_EXCURSION_COLUMNS, dtype=object)

@@ -27,6 +27,7 @@ from src.reporting.kpi import (
     window_start_jst,
 )
 from src.reporting.monthly_accuracy_skips import accuracy_skip_lines
+from src.reporting.monthly_allocation import AllocationEquityLoader, allocation_lines
 from src.reporting.monthly_backtest_promotion import backtest_promotion_lines
 from src.reporting.monthly_data_fetch import data_fetch_lines
 from src.reporting.monthly_direction import direction_lines
@@ -301,6 +302,7 @@ def save_monthly_report_to_file(
     roundtrip_split_loader: Optional[SplitLoaderFactory] = None,
     regime_leverage_rows_loader: Optional[RegimeLeverageRowsLoader] = None,
     index_strategies_dir: Optional[str] = None,
+    allocation_equity_loader: Optional[AllocationEquityLoader] = None,
 ) -> str:
     """
     月次KPIサマリーを Markdown ファイルとして保存する（R-203）。
@@ -324,6 +326,8 @@ def save_monthly_report_to_file(
             読み手。合成ルートが渡す。None ならその節は「データなし」（#3140）
         index_strategies_dir: 指数の流れの戦略のバックテストの結果の置き場。合成ルートが渡す。
             None ならその節は「データなし」（#3347）
+        allocation_equity_loader: 紙の配分戦略の日次の評価額の系列の読み手。合成ルートが
+            渡す。None ならその節は「データなし」（#3658）
 
     Returns:
         保存先ファイルパス
@@ -449,6 +453,7 @@ def save_monthly_report_to_file(
             summary.target_month, roundtrip_orders_loader, roundtrip_split_loader
         ),
         *regime_leverage_lines(summary.target_month, regime_leverage_rows_loader),
+        *allocation_lines(summary.target_month, allocation_equity_loader),
         *index_strategies_lines(index_strategies_dir, summary.target_month),
         *settle_lines(str(Path(get_results_dir()) / "settle"), summary.target_month),
         *data_fetch_lines(str(Path(get_results_dir()) / "data_fetch"), summary.target_month),
