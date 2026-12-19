@@ -24,7 +24,7 @@ from config.settings import DEFAULT_STOP_LOSS_PCT
 from src.backtest.backtester import Backtester
 from src.backtest.execution import default_slippage_for
 from src.backtest.factory_portfolio import build_portfolio_equity
-from src.backtest.metrics import _max_drawdown
+from src.backtest.metrics import max_drawdown
 from src.backtest.pipeline.runner import PreparedBacktest, prepare_backtest_signals
 from src.backtest.slippage import make_slippage_fn
 from src.backtest.volatility_overlay import lagged_forecast
@@ -144,7 +144,7 @@ def _form_summary(form: CompareForm, runs: list[_SymbolRun]) -> dict[str, Any]:
         "symbols": len(runs),
         "num_trades": sum(r.num_trades for r in runs),
         "stop_outs": sum(r.stop_outs for r in runs),
-        "max_drawdown": None if equity.empty else round(float(_max_drawdown(equity)), 6),
+        "max_drawdown": None if equity.empty else round(float(max_drawdown(equity)), 6),
         "total_return": None if equity.empty else round(float(equity.iloc[-1]) - 1.0, 6),
         "return_over_volatility": None if equity.empty else _return_over_volatility(equity),
     }
