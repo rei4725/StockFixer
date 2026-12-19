@@ -23,6 +23,7 @@ from src.utils.data_path_utils import get_monitor_list_path, get_results_dir
 from src.utils.japan_time import now_jst
 from src.utils.japan_time import predicted_at_run_date as _run_date
 from src.utils.logger import get_logger
+from src.utils.scheduler_state_read import SCHEDULER_STATE_FILE_NAME
 from src.utils.scheduler_types import SchedulerJobStatus
 
 logger = get_logger(__name__)
@@ -182,7 +183,7 @@ def get_signal_snapshot(market: str, symbol: str, explain: bool = False) -> Sign
 
 
 def get_scheduler_job_statuses(state_file_path: str | None = None) -> list[SchedulerJobStatus]:
-    state_path = state_file_path or os.path.join(get_results_dir(), "scheduler_queue_state.json")
+    state_path = state_file_path or os.path.join(get_results_dir(), SCHEDULER_STATE_FILE_NAME)
     with open(state_path, encoding="utf-8") as file_handle:
         state = json.load(file_handle)
 

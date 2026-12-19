@@ -20,7 +20,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import float_or_none
+from src.reporting.json_reports import float_or_none, int_or_none
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
 from src.reporting.order_gate_trend import read_order_records
 
@@ -75,11 +75,6 @@ class ZeroQtyDay:
     rows: tuple[ZeroQtyRow, ...]
 
 
-def _int(value: Any) -> int | None:
-    number = float_or_none(value)
-    return None if number is None else int(number)
-
-
 def _load_records(rule_dir: str) -> list[dict]:
     return read_order_records(rule_dir, label="ルールの道の記録")
 
@@ -97,7 +92,7 @@ def _to_row(item: Any) -> ZeroQtyRow | None:
         price=float_or_none(item.get("price")),
         lot_cost=float_or_none(item.get("lot_cost")),
         budget=float_or_none(item.get("budget")),
-        sized_qty=_int(item.get("sized_qty")),
+        sized_qty=int_or_none(item.get("sized_qty")),
     )
 
 
