@@ -42,7 +42,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.json_reports import read_json_reports, text_or_na
+from src.reporting.json_reports import bool_or_na, read_json_reports, text_or_na
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
 from src.utils.logger import get_logger
 
@@ -180,11 +180,6 @@ def _symbols(value: Any) -> Any:
     return " ".join(str(symbol) for symbol in value)
 
 
-def _flag(record: dict, key: str) -> Any:
-    value = record.get(key)
-    return value if isinstance(value, bool) else pd.NA
-
-
 def _has_error(record: dict, key: str) -> Any:
     if key not in record:
         return pd.NA
@@ -201,7 +196,7 @@ def _row(record: dict) -> dict:
     for key in COUNT_COLUMNS + HELD_COLUMNS:
         row[key] = _count(record.get(key))
     for key in FLAG_COLUMNS:
-        row[key] = _flag(record, key)
+        row[key] = bool_or_na(record.get(key))
     for key in ERROR_COLUMNS:
         row[key] = _has_error(record, key)
     return row
@@ -215,7 +210,7 @@ def _gate_row(record: dict) -> dict:
     for key in GATE_COUNT_COLUMNS:
         row[key] = _count(record.get(key))
     for key in GATE_FLAG_COLUMNS:
-        row[key] = _flag(record, key)
+        row[key] = bool_or_na(record.get(key))
     reason_key = _REASON_CODE_KEYS.get(record["route"])
     row[REASON_CODE_COLUMN] = pd.NA if reason_key is None else text_or_na(record.get(reason_key))
     row[STALE_COLUMN] = _has_error(record, STALE_COLUMN)
