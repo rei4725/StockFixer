@@ -52,6 +52,7 @@ from src.orchestration.scheduler_weekdays import parse_day_of_week
 from src.utils.data_path_utils import ensure_dir, get_results_dir
 from src.utils.heartbeat import ping_heartbeat
 from src.utils.japan_time import isoformat_utc
+from src.utils.scheduler_state_read import SCHEDULER_STATE_FILE_NAME
 
 logger = logging.getLogger("scheduler")
 
@@ -69,7 +70,7 @@ class SchedulerQueueManager:
         self.schedule_config = schedule_config
         self.tz = ZoneInfo(timezone_name)
         if state_file_path is None:
-            state_file_path = os.path.join(get_results_dir(), "scheduler_queue_state.json")
+            state_file_path = os.path.join(get_results_dir(), SCHEDULER_STATE_FILE_NAME)
         self.state_file_path = state_file_path
         self._in_progress_jobs: set[str] = set()
         # 起動ごとの印。始めの記録に入れ、前の起動で消えた回を見分ける（#946）

@@ -26,6 +26,7 @@ from src.reporting.kpi import (
     predicted_jst_date,
     window_start_jst,
 )
+from src.reporting.monthly_accuracy_skips import accuracy_skip_lines
 from src.reporting.monthly_backtest_promotion import backtest_promotion_lines
 from src.reporting.monthly_data_fetch import data_fetch_lines
 from src.reporting.monthly_direction import direction_lines
@@ -460,6 +461,7 @@ def save_monthly_report_to_file(
         *unified_training_lines(
             str(Path(get_results_dir()) / "unified_training"), summary.target_month
         ),
+        *accuracy_skip_lines(str(Path(get_results_dir()) / "accuracy_skips"), summary.target_month),
     ]
 
     output_path.write_text("\n".join(lines), encoding="utf-8")

@@ -46,7 +46,7 @@ from src.prediction.challenger_window import (
 )
 from src.prediction.rank_corr_tstat import daily_rank_corr_tstat
 from src.utils.atomic_json import write_json_atomic
-from src.utils.data_path_utils import ensure_dir, get_results_dir
+from src.utils.data_path_utils import ensure_dir, get_accuracy_results_dir, get_results_dir
 from src.utils.japan_time import isoformat_utc, now_jst
 from src.utils.logger import get_logger
 
@@ -412,7 +412,7 @@ def prepare_daily_accuracy_report(
     if report_date is None:
         report_date = now_jst().date()
     if output_dir is None:
-        output_dir = os.path.join(get_results_dir(), "accuracy")
+        output_dir = get_accuracy_results_dir(get_results_dir())
 
     models = tuple(models)
     since = (report_date - timedelta(days=WINDOW_DAYS)).strftime("%Y%m%d")

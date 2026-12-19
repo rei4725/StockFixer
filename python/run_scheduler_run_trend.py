@@ -18,6 +18,7 @@ from src.reporting.scheduler_run_trend import (
 )
 from src.utils.data_path_utils import get_results_dir
 from src.utils.logger import get_logger
+from src.utils.scheduler_state_read import SCHEDULER_STATE_FILE_NAME
 
 logger = get_logger(__name__)
 
@@ -47,7 +48,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    path = args.path or os.path.join(get_results_dir(), "scheduler_queue_state.json")
+    path = args.path or os.path.join(get_results_dir(), SCHEDULER_STATE_FILE_NAME)
     df = filter_scheduler_runs(
         load_scheduler_run_trend(path), job=args.job, since=args.since, status=args.status
     )
