@@ -12,7 +12,6 @@
 - 表ごとの削除行数は deleted_<表> の列を、記録に出てきた表の名前の順に足す
 """
 
-import re
 from typing import Any
 
 import pandas as pd
@@ -22,7 +21,7 @@ from src.reporting.json_reports import (
     bool_or_none,
     float_or_none,
     int_or_none,
-    read_named_json_files,
+    read_dated_json_files,
     text_or_none,
 )
 from src.utils.logger import get_logger
@@ -40,13 +39,11 @@ BASE_COLUMNS: list[str] = [
     "error",
 ]
 
-_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
-
 
 def read_db_maintenance_files(record_dir: str) -> list[tuple[str, dict]]:
     """record_dir の YYYY-MM-DD.json を日付の順に読み、(名前の日付, 中身) を返す。"""
     return sorted(
-        read_named_json_files(record_dir, _NAME_PATTERN, "週次の DB の手入れの記録", logger),
+        read_dated_json_files(record_dir, "週次の DB の手入れの記録", logger),
         key=lambda r: r[0],
     )
 
