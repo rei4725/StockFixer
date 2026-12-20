@@ -1,6 +1,7 @@
 """週次の DB の手入れの記録の流れの表（#2560）のテスト。"""
 
 import json
+import logging
 import sys
 from datetime import datetime, timezone
 
@@ -12,6 +13,7 @@ from src.reporting.db_maintenance_trend import (
     format_db_maintenance_csv,
     format_db_maintenance_markdown,
     load_db_maintenance_trend,
+    read_db_maintenance_files,
 )
 
 
@@ -129,6 +131,30 @@ def test_skips_bad_names_and_broken_json(tmp_path):
     assert list(df.columns)[-1] == "deleted_zz_table"
     assert df.iloc[0]["deleted_zz_table"] == 7
     assert pd.isna(df.iloc[1]["deleted_zz_table"])
+
+
+def test_read_files_in_date_order_with_module_warnings(tmp_path, caplog):
+    # 名前の形の写しを json_reports に寄せても、値と警告の文が変わらない（#3737）
+    for name in ("2026-11-24.json", "2026-11-10.json"):
+        (tmp_path / name).write_text(json.dumps({"n": name}), encoding="utf-8")
+    (tmp_path / "2026-11-17.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "2026-11-03.json").write_text("[1]", encoding="utf-8")
+    (tmp_path / "latest.json").write_text("{}", encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING, logger="src.reporting.db_maintenance_trend"):
+        records = read_db_maintenance_files(str(tmp_path))
+
+    assert [d for d, _ in records] == ["2026-11-10", "2026-11-24"]
+    assert records[0][1] == {"n": "2026-11-10.json"}
+    warned = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "src.reporting.db_maintenance_trend" and r.levelno == logging.WARNING
+    ]
+    assert len(warned) == 3
+    assert any(m.startswith("週次の DB の手入れの記録を読めず飛ばす: ") for m in warned)
+    assert any(m.startswith("週次の DB の手入れの記録の形が違うため飛ばす: ") for m in warned)
+    assert any(m.startswith("週次の DB の手入れの記録の名前の形が違うため飛ばす: ") for m in warned)
 
 
 def test_cli_tail_and_csv(tmp_path, monkeypatch, capsys):

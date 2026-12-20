@@ -17,8 +17,7 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.accuracy_skip_trend import (  # noqa: F401 SKIP_COLUMN_PREFIX は前の名前のまま出す
-    SKIP_COLUMN_PREFIX,
+from src.reporting.accuracy_skip_trend import (
     read_dated_model_files,
     skip_reason_columns,
     skipped_counts,
