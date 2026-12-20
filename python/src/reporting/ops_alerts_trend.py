@@ -5,7 +5,8 @@
 ここでは読むだけで、日ごとに1行の表（DataFrame）にする。判定・連続回数・送り方・記録の書き方には効かない。
 
 - 名前が YYYY-MM-DD.json でないファイル、読めないファイル、壊れた JSON、
-  オブジェクトでない JSON は警告を出して飛ばす（drift_check_trend.py と同じ扱い）
+  オブジェクトでない JSON は、この module の logger から「運用アラートの記録」の語で
+  警告を出して飛ばす（json_reports.read_dated_json_files、#3718）
 - 無い項目は空（None）にし、0・False と分ける。rules の無い記録はルールの列をすべて空にする
 - ルールの列は NF-303-1〜5 を必ず置き、記録に他のルールがあれば名前の順に足す
 """
@@ -14,12 +15,18 @@ from typing import Any
 
 import pandas as pd
 
-from src.reporting.drift_check_trend import (
-    format_drift_check_csv,
-    format_drift_check_markdown,
-    read_drift_check_files,
+from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
+from src.reporting.json_reports import (
+    bool_or_none,
+    int_or_none,
+    read_dated_json_files,
+    text_or_none,
 )
-from src.reporting.json_reports import bool_or_none, int_or_none, text_or_none
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+_RECORD_LABEL = "運用アラートの記録"
 
 BASE_COLUMNS: list[str] = ["date", "dispatch", "triggered_rule_ids"]
 
@@ -96,7 +103,7 @@ def build_ops_alerts_trend(records: list[tuple[str, dict]]) -> pd.DataFrame:
 
 def load_ops_alerts_trend(record_dir: str) -> pd.DataFrame:
     """record_dir の記録を読み、日ごとの表を返す。"""
-    return build_ops_alerts_trend(read_drift_check_files(record_dir))
+    return build_ops_alerts_trend(read_dated_json_files(record_dir, _RECORD_LABEL, logger))
 
 
 def format_ops_alerts_markdown(df: pd.DataFrame) -> str:

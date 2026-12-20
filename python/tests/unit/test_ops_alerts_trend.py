@@ -1,6 +1,7 @@
 """運用アラートの日次の記録の流れの表（#2847）のテスト。"""
 
 import json
+import logging
 import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -110,6 +111,26 @@ def test_skips_non_date_names_and_broken_json(tmp_path):
     df = load_ops_alerts_trend(str(tmp_path))
 
     assert list(df["date"]) == ["2026-12-01", "2026-12-02"]
+
+
+def test_warnings_come_from_own_logger_with_ops_alerts_label(tmp_path, caplog):
+    # #3718: 壊れた記録の警告は drift_check_trend でなく、この module の logger と語で出る
+    _write_two_days(tmp_path)
+    (tmp_path / "2026-11-28.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "2026-11-29.json").write_text("[1, 2]", encoding="utf-8")
+    (tmp_path / "notes.json").write_text(json.dumps({"dispatch": "sent"}), encoding="utf-8")
+    name = "src.reporting.ops_alerts_trend"
+    label = "運用アラートの記録"
+
+    with caplog.at_level(logging.WARNING):
+        df = load_ops_alerts_trend(str(tmp_path))
+
+    assert list(df["date"]) == ["2026-12-01", "2026-12-02"]
+    assert [r.name for r in caplog.records if r.levelno >= logging.WARNING] == [name] * 3
+    messages = [r.getMessage() for r in caplog.records if r.name == name]
+    assert messages[0].startswith(f"{label}を読めず飛ばす: {tmp_path / '2026-11-28.json'} (")
+    assert messages[1] == f"{label}の形が違うため飛ばす: {tmp_path / '2026-11-29.json'}"
+    assert messages[2] == f"{label}の名前の形が違うため飛ばす: {tmp_path / 'notes.json'}"
 
 
 def test_markdown_and_csv_output(tmp_path):
