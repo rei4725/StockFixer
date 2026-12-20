@@ -21,15 +21,15 @@ import pandas as pd
 
 from src.reporting.json_reports import bool_or_none, exact_int_or_none, float_or_none, int_or_none
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
-from src.reporting.order_gate_trend import read_order_records
+from src.reporting.order_gate_trend import KEY_LIST
+from src.reporting.order_gate_trend import KEY_MISSING as KEY_MISSING  # noqa: F401
+from src.reporting.order_gate_trend import KEY_NULL as KEY_NULL  # noqa: F401
+from src.reporting.order_gate_trend import key_status, read_order_records
 
 # 直近 n 日を残す決まりは order_sector_cap_trend の1つに寄せる（#3442）
 from src.reporting.order_sector_cap_trend import tail_days as tail_days  # noqa: F401
 
 PLACED_ORDERS_KEY = "placed_orders"
-KEY_MISSING = "missing"
-KEY_NULL = "null"
-KEY_LIST = "list"
 # trading/brokers/base.py の OrderSide の値と名前（テストで照らす）
 SIDE_NAMES: dict[int, str] = {1: "BUY", 2: "SELL", 3: "SHORT", 4: "SHORT_COVER"}
 SIDE_COUNT_COLUMNS: tuple[str, ...] = tuple(name.lower() for name in SIDE_NAMES.values())
@@ -99,12 +99,6 @@ def _to_row(item: Any) -> PlacedOrderRow | None:
     )
 
 
-def _key_status(record: dict) -> str:
-    if PLACED_ORDERS_KEY not in record:
-        return KEY_MISSING
-    return KEY_LIST if isinstance(record[PLACED_ORDERS_KEY], list) else KEY_NULL
-
-
 def to_placed_order_days(records: list[dict]) -> list[PlacedOrderDay]:
     """記録をすべて日の順に返す（鍵の無い日と null の日も key_status で分けて残す）。"""
     days: list[PlacedOrderDay] = []
@@ -115,7 +109,7 @@ def to_placed_order_days(records: list[dict]) -> list[PlacedOrderDay]:
         days.append(
             PlacedOrderDay(
                 date=str(record.get("date", "")),
-                key_status=_key_status(record),
+                key_status=key_status(record, PLACED_ORDERS_KEY),
                 dd_scale=float_or_none(record.get("dd_scale")),
                 vix_scale=float_or_none(record.get("vix_scale")),
                 rows=rows,
