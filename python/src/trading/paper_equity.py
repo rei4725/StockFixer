@@ -342,7 +342,11 @@ def compute_weekly_results(
                 weekly_return = exposure = max_exposure = curve = None
 
         core_source: Optional[str] = None
-        if market == "us" and market_orders.empty and regime_core is not None:
+        # 週の終わりより後の約定は数えず、後から入った約定で前の週の核の行を消さない（#3703）
+        filled_by_week_end = not market_orders.empty and bool(
+            (market_orders["filled_at"] <= week_end).any()
+        )
+        if market == "us" and not filled_by_week_end and regime_core is not None:
             core = regime_core_week(regime_core, base_day, week_start, week_end)
             if core is not None:
                 weekly_return, exposure, max_exposure = (
