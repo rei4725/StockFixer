@@ -132,6 +132,33 @@ class TestFetchFundamentals(unittest.TestCase):
         self.assertIsNone(_revenue_cagr_3y(None))
         self.assertIsNone(_revenue_cagr_3y(pd.DataFrame()))
 
+    def test_cagr_helper_missing_middle_period_keeps_years(self):
+        """#3736: 途中の期が欠けても年数を詰めない（2022=100 → 2025=400 は3年）。"""
+        periods = pd.to_datetime(["2025-12-31", "2024-12-31", "2023-12-31", "2022-12-31"])
+        df = pd.DataFrame(
+            {
+                periods[0]: [400.0],
+                periods[1]: [float("nan")],
+                periods[2]: [200.0],
+                periods[3]: [100.0],
+            },
+            index=["Total Revenue"],
+        )
+        self.assertAlmostEqual(_revenue_cagr_3y(df), 4.0 ** (1.0 / 3.0) - 1.0, places=9)
+
+    def test_cagr_helper_oldest_first_columns_same_as_newest_first(self):
+        """#3736: 列が古い順でも日付で並べ直し、新しい順と同じ値を返す。"""
+        newest_first = _financials_df()
+        oldest_first = newest_first[list(reversed(newest_first.columns))]
+        expected = _revenue_cagr_3y(newest_first)
+        self.assertAlmostEqual(expected, 4.0 ** (1.0 / 3.0) - 1.0, places=9)
+        self.assertAlmostEqual(_revenue_cagr_3y(oldest_first), expected, places=9)
+
+    def test_cagr_helper_non_date_columns_fall_back_to_position(self):
+        """#3736: 列名が日付でない表は、今までどおり先頭列を直近とみて期の数で数える。"""
+        df = pd.DataFrame({"a": [400.0], "b": [200.0], "c": [100.0]}, index=["Total Revenue"])
+        self.assertAlmostEqual(_revenue_cagr_3y(df), 1.0, places=9)
+
     def test_exception_returns_none(self):
         with patch("src.market_data.fundamentals.yf.Ticker", side_effect=RuntimeError("boom")):
             with self.assertLogs("src.market_data.fundamentals", level="WARNING") as cm:
