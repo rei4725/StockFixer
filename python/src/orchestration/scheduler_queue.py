@@ -51,7 +51,7 @@ from src.orchestration.scheduler_state_file import (
 from src.orchestration.scheduler_weekdays import parse_day_of_week
 from src.utils.data_path_utils import ensure_dir, get_results_dir
 from src.utils.heartbeat import ping_heartbeat
-from src.utils.japan_time import isoformat_utc
+from src.utils.japan_time import iso_week_name, isoformat_utc
 from src.utils.scheduler_state_read import SCHEDULER_STATE_FILE_NAME
 
 logger = logging.getLogger("scheduler")
@@ -490,8 +490,7 @@ class SchedulerQueueManager:
     def _build_period_key(self, config: dict[str, Any], now: datetime) -> str:
         period_type = config.get("period", "daily")
         if period_type == "weekly":
-            iso = now.isocalendar()
-            return f"{iso.year}-W{iso.week:02d}"
+            return iso_week_name(now)
         if period_type == "monthly":
             return now.strftime("%Y-%m")
         return now.strftime("%Y-%m-%d")
