@@ -6,6 +6,8 @@
 build_strategies_table の表をそのまま節にする。値は変えない。置き場は合成ルートが渡す（reporting
 から backtest は import しないので、フォルダの名前の正本 RESULTS_SUBDIR はここに写さない）。
 monthly_report_trend.py は知らない節を読み飛ばすので、月報の読み返しの値は変わらない。
+結果に params があれば計算の値の1行を、regime_leverage_sweep があれば build_leverage_table の
+レバレッジごとの表を足す（#3712。無い古い結果では足さない）。
 """
 
 from __future__ import annotations
@@ -13,9 +15,10 @@ from __future__ import annotations
 import calendar
 import os
 import re
-from typing import Optional
+from typing import Any, Optional
 
 from src.reporting.index_strategies_summary import (
+    build_leverage_table,
     build_strategies_table,
     format_index_strategies_markdown,
     load_index_strategies_report,
@@ -28,6 +31,8 @@ INDEX_STRATEGIES_SECTION = "## 指数の流れの戦略のバックテスト"
 _NO_DATA = "データなし"
 _FAILED = "取得失敗"
 _FILE_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
+_PARAMS_PREFIX = "計算の値: "
+_LEVERAGE_TITLE = "レバレッジごとの regime の成績:"
 
 
 def _month_end(target_month: str) -> str:
@@ -66,8 +71,26 @@ def index_strategies_lines(result_dir: Optional[str], target_month: str) -> list
             return lines + [_NO_DATA, ""]
         period = report.get("period") or {}
         table = format_index_strategies_markdown(build_strategies_table(report))
+        params_lines = _params_lines(report)
+        leverage_lines = _leverage_lines(report)
     except Exception as e:
         logger.error("指数の流れの戦略の結果の読み込み失敗: %s", e, exc_info=True)
         return lines + [_FAILED, ""]
     period_line = f"結果のファイル: {file_date}（期間 {period.get('start')}〜{period.get('end')}）"
-    return lines + [period_line, "", *table.split("\n"), ""]
+    return lines + [period_line, *params_lines, "", *table.split("\n"), "", *leverage_lines]
+
+
+def _params_lines(report: dict[str, Any]) -> list[str]:
+    """params があれば鍵と値の1行（#3712）。無い・空の古い結果では行を足さない。"""
+    params = report.get("params")
+    if not isinstance(params, dict) or not params:
+        return []
+    return [_PARAMS_PREFIX + ", ".join(f"{key}={value}" for key, value in params.items())]
+
+
+def _leverage_lines(report: dict[str, Any]) -> list[str]:
+    """regime_leverage_sweep があれば見出しと build_leverage_table の表（#3712）。無ければ足さない。"""
+    if not report.get("regime_leverage_sweep"):
+        return []
+    table = format_index_strategies_markdown(build_leverage_table(report))
+    return [_LEVERAGE_TITLE, "", *table.split("\n"), ""]
