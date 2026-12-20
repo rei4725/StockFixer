@@ -3,7 +3,7 @@
 # デプロイするため。
 fastapi==0.167.0
 uvicorn==0.56.0
-opentelemetry-api>=1.45.3,<1.46  # 1.46.0 で _logs.get_logger の引数が変わり fastapi 0.165.0 の計装が TypeError で落ちる（Issue #2608）
+opentelemetry-api>=1.45.3,!=1.46.0  # 1.46.0 だけ get_logger の任意の引数を位置で渡せず fastapi の計装が TypeError で落ちた（Issue #2608）。1.46.1 で直った。requirements.txt と同じ指定
 
 # --- モデル読み込み・推論に必要な依存 ---
 # joblib モデルは本体が保存しサービスが読むため、バージョンがずれると
