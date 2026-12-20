@@ -22,7 +22,7 @@ from typing import Callable, Optional
 
 import pandas as pd
 
-from src.reporting.monthly_format import _pct
+from src.reporting.monthly_format import _MONTH_HEADER, _MONTH_SEPARATOR, _pct, _yen
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -31,17 +31,8 @@ ALLOCATION_SECTION = "## 紙の配分戦略"
 _NO_DATA = "紙の配分戦略のデータなし"
 _FAILED = "紙の配分戦略の取得失敗"
 _MONTH_LABEL = "月の成績（最高値と最高値からの落ち込みは、読めた期間の全部で月末まで測る）:"
-_MONTH_HEADER = (
-    "| 月初の日 | 月初の評価額 | 月末の日 | 月末の評価額 | 月の騰落 "
-    "| 最高値の日 | 最高値からの落ち込み |"
-)
-_MONTH_SEPARATOR = "|---|---|---|---|---|---|---|"
 
 AllocationEquityLoader = Callable[[], pd.Series]
-
-
-def _yen(value: float) -> str:
-    return f"{value:,.0f}"
 
 
 def _until_month_end(equity: pd.Series, target_month: str) -> pd.Series:
