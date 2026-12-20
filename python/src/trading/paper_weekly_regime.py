@@ -27,7 +27,13 @@ from typing import Any, Callable, Iterable, Optional
 
 import pandas as pd
 
-from src.trading.paper_weekly_backfill import CORE_SOURCE, CORE_SOURCE_KEY, write_week_file
+from src.trading.paper_weekly_backfill import (
+    CORE_SOURCE,
+    CORE_SOURCE_KEY,
+    DRAWDOWN_KEY,
+    DRAWDOWN_PREFIXES,
+    write_week_file,
+)
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -209,11 +215,35 @@ def drop_unread_core_mark(
     return result
 
 
+def _null_after_fetch_failure(old_us: dict[str, Any], new_us: dict[str, Any]) -> bool:
+    """計算し直した us の行が、指数の取得の失敗で null を持つなら True（#3748）。
+
+    超過の騰落率の欄が null のときと、今の行に値のある落ち込みの欄が null になるとき。
+    この週は書かず印の鍵も足さないので、次の回にもう一度計算し直す。
+    """
+    if "excess_return" in new_us and new_us["excess_return"] is None:
+        return True
+    return any(
+        old_us.get(f"{prefix}{DRAWDOWN_KEY}") is not None
+        and new_us.get(f"{prefix}{DRAWDOWN_KEY}") is None
+        for prefix in DRAWDOWN_PREFIXES
+    )
+
+
+def _skip_null_week(name: str, old_us: dict[str, Any], new_us: dict[str, Any]) -> bool:
+    """_null_after_fetch_failure なら警告を残して True を返す。"""
+    if not _null_after_fetch_failure(old_us, new_us):
+        return False
+    logger.warning("週の成績の us の核の行が null を持つため書かず次の回に計算し直す: %s", name)
+    return True
+
+
 def fill_us_core_weeks(output_dir: str, compute_week: Callable[[date], dict[str, Any]]) -> None:
     """us の行に印の欄の無い週のファイルを、計算し直した us の行で埋める（#3648）。
 
     us 以外の市場の行と週の元手は書き換えない（元手の切り替えの前の週の jp を動かさない）。
     計算し直しても核の値が無い週は、us の行に印の欄を null で足すだけにする。
+    核の値の行が指数の取得の失敗で null を持つ週は書かない（#3748）。
     """
     if not os.path.isdir(output_dir):
         return
@@ -231,6 +261,8 @@ def fill_us_core_weeks(output_dir: str, compute_week: Callable[[date], dict[str,
             new_us = compute_week(week_end + timedelta(days=1))["markets"]["us"]
             if new_us.get(CORE_SOURCE_KEY) is None:
                 new_us = {**us, CORE_SOURCE_KEY: None}
+            elif _skip_null_week(name, us, new_us):
+                continue
             data["markets"]["us"] = new_us
             write_week_file(output_dir, data)
         except Exception:
@@ -245,6 +277,7 @@ def rewrite_us_core_weeks_in_jpy(
     us の行が核の印で benchmark_currency の鍵の無い週だけを計算し直す。計算し直した us の行が
     核の値で JPY のときだけ us の行を置き換え、そうでなければ今の行に USD の印だけを足す。
     us 以外の市場の行・週の元手・cores の行は書き換えない。
+    計算し直した行が指数の取得の失敗で null を持つ週は書かない（#3748）。
     """
     if not os.path.isdir(output_dir):
         return
@@ -268,6 +301,8 @@ def rewrite_us_core_weeks_in_jpy(
                 new_us.get(CORE_SOURCE_KEY) == CORE_SOURCE
                 and new_us.get(BENCHMARK_CURRENCY_KEY) == JPY
             )
+            if rewritable and _skip_null_week(name, us, new_us):
+                continue
             data["markets"]["us"] = new_us if rewritable else {**us, BENCHMARK_CURRENCY_KEY: USD}
             write_week_file(output_dir, data)
         except Exception:
