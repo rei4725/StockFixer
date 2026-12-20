@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Callable, Optional
 from src.domain.jp_market_holidays import is_jp_business_day
 from src.orchestration.jobs.jp_holiday_table_notice import notify_jp_holiday_table_if_needed
 from src.orchestration.types import PipelineStage
-from src.utils.japan_time import now_jst, predicted_at_to_jst
+from src.utils.japan_time import JAPAN_TIMEZONE, now_jst, predicted_at_to_jst
 from src.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -21,8 +21,6 @@ logger = get_logger(__name__)
 
 # run_daily_drift_check() 専用の多重起動防止ロック（daily.py / skip_if_running から共有）。
 _drift_check_lock = threading.Lock()
-
-_JST_NAME = "Asia/Tokyo"
 
 
 def _local_now() -> "datetime":
@@ -34,9 +32,7 @@ def _local_now() -> "datetime":
 
 def today_jst_key() -> str:
     """JST の今日を YYYYMMDD で返す（日次の期間の鍵と同じ JST の日付）。"""
-    from zoneinfo import ZoneInfo
-
-    return _local_now().astimezone(ZoneInfo(_JST_NAME)).strftime("%Y%m%d")
+    return _local_now().astimezone(JAPAN_TIMEZONE).strftime("%Y%m%d")
 
 
 def today_jst_iso() -> str:
