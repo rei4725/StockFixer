@@ -27,6 +27,8 @@ _EXCURSION_COLUMNS = [
     "best_change",
     "min_stop_cushion",
     "min_stop_cushion_date",
+    "min_maintenance_ratio",
+    "min_maintenance_ratio_date",
 ]
 
 
@@ -39,6 +41,7 @@ def _row(
     equity_at_entry: Optional[float] = None,
     spy: Optional[float] = None,
     stop: Optional[float] = None,
+    maintenance: Optional[float] = None,
 ) -> RegimeLeverageSnapshot:
     return RegimeLeverageSnapshot(
         id=row_id,
@@ -54,7 +57,7 @@ def _row(
         equity_at_entry_jpy=equity_at_entry,
         stop_price_jpy=stop,
         equity_now_jpy=equity_now,
-        maintenance_ratio=None,
+        maintenance_ratio=maintenance,
     )
 
 
@@ -171,3 +174,45 @@ def test_cli_excursions_flag_outputs_trip_excursions(monkeypatch, capsys):
     assert lines[0] == ",".join(_EXCURSION_COLUMNS)
     assert lines[1].startswith("2026-11-03,2026-11-10,initial_stop,")
     assert len(lines) == 3
+
+
+def test_trip_excursions_min_maintenance_ratio_match_hand_calculation():
+    rows = [
+        # 1往復目: 値のある往復。建てた行と週次の行は None で飛ばし、最小 0.35 を最初に付けた日付
+        _row(1, datetime(2026, 11, 2, 22, 30), "entry", "regime_entry", 999_000.0,
+             1_000_000.0, spy=600.0, stop=81_000.0),
+        _row(2, datetime(2026, 11, 3, 22, 30), "noop", "daily_noop", 980_000.0,
+             1_000_000.0, spy=590.0, stop=81_000.0, maintenance=0.42),
+        _row(3, datetime(2026, 11, 4, 22, 30), "noop", "daily_noop", 950_000.0,
+             1_000_000.0, spy=570.0, stop=81_000.0, maintenance=0.35),
+        _row(4, datetime(2026, 11, 5, 22, 30), "noop", "weekly_noop", 960_000.0,
+             1_000_000.0, spy=575.0, stop=81_000.0),
+        _row(5, datetime(2026, 11, 6, 22, 30), "noop", "daily_noop", 955_000.0,
+             1_000_000.0, spy=572.0, stop=81_000.0, maintenance=0.35),
+        _row(6, datetime(2026, 11, 9, 22, 30), "exit", "regime_flip", 990_000.0,
+             None, spy=595.0, stop=None),
+        # 2往復目: 維持率が全部 None
+        _row(7, datetime(2026, 11, 16, 22, 30), "entry", "regime_entry", 990_000.0,
+             990_000.0, spy=600.0, stop=81_000.0),
+        _row(8, datetime(2026, 11, 17, 22, 30), "exit", "regime_flip", 1_000_000.0,
+             None, spy=605.0, stop=None),
+        # 3往復目: 決済の行（追証）で最小になる
+        _row(9, datetime(2026, 11, 23, 22, 30), "entry", "regime_entry", 1_000_000.0,
+             1_000_000.0, spy=600.0, stop=81_000.0),
+        _row(10, datetime(2026, 11, 24, 22, 30), "noop", "daily_noop", 900_000.0,
+             1_000_000.0, spy=560.0, stop=81_000.0, maintenance=0.31),
+        _row(11, datetime(2026, 11, 25, 22, 30), "exit", "margin_call", 800_000.0,
+             None, spy=540.0, stop=81_000.0, maintenance=0.24),
+    ]  # fmt: skip
+    df = build_regime_leverage_trip_excursions(list(reversed(rows)))
+
+    assert len(df) == 3
+    # 0.42（11-04）、0.35（11-05）、None、0.35（11-07）→ 最小 0.35 を最初に付けた 11-05
+    assert df.iloc[0]["min_maintenance_ratio"] == pytest.approx(0.35)
+    assert df.iloc[0]["min_maintenance_ratio_date"] == "2026-11-05"
+    assert pd.isna(df.iloc[1]["min_maintenance_ratio"])
+    assert pd.isna(df.iloc[1]["min_maintenance_ratio_date"])
+    # 0.31（11-25）、決済の行 0.24（11-26）→ 決済の行が最小
+    assert df.iloc[2]["exit_reason"] == "margin_call"
+    assert df.iloc[2]["min_maintenance_ratio"] == pytest.approx(0.24)
+    assert df.iloc[2]["min_maintenance_ratio_date"] == "2026-11-26"
