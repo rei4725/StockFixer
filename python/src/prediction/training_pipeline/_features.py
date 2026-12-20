@@ -14,6 +14,7 @@ from config.settings import (
     FEATURE_SELECTION_MIN_FEATURES,
     PERMUTATION_IMPORTANCE_REPEATS,
 )
+from src.domain.feature_names import is_same_day_feature
 from src.prediction.db import load_excluded_features, save_feature_selection, save_shap_values
 from src.prediction.ports import get_market_data_port
 from src.prediction.types import FeatureLoadResult
@@ -133,7 +134,10 @@ def load_features_for_training(market: str, symbol: str, horizon: int = 1) -> Fe
             df = df[df["y"].notna()]
 
             exclude_cols = ["y", "market", "symbol", "date"]
-            feature_cols = [c for c in df.columns if c not in exclude_cols]
+            # 銘柄別の予想（predict_single）は lag0 を作らないので、学習の側でも外す（#2199）
+            feature_cols = [
+                c for c in df.columns if c not in exclude_cols and not is_same_day_feature(c)
+            ]
             X = df[feature_cols]
             y = df["y"]
         else:

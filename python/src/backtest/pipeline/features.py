@@ -6,6 +6,7 @@
 
 import pandas as pd
 
+from src.domain.feature_names import is_same_day_feature
 from src.utils.data_path_utils import normalize_col
 from src.utils.logger import get_logger
 
@@ -231,6 +232,10 @@ def load_features(market: str, symbol: str, source: str) -> pd.DataFrame:
                 " → run_data_creation.pyを先に実行してください"
             )
             raise FeaturesUnavailableError(f"stock_featuresにデータがありません: {market}/{symbol}")
+
+        # 行の日の足の値（lag0）は引けの後にしか分からない。当日の値で約定する道に
+        # 入れないよう外し、api・raw の特徴量とそろえる（#2199）
+        df = df.drop(columns=[c for c in df.columns if is_same_day_feature(c)])
 
         # 最新日の行は y（翌日変化率）が未確定の NaN で保存される（予測用）
         if "y" in df.columns:

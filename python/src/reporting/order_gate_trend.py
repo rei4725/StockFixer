@@ -51,6 +51,11 @@ logger = get_logger(__name__)
 ROUTE_MORNING = "0850"
 ROUTE_RULE = "1630"
 
+# 明細の鍵の有無の分け方（key_status が返す値。#3755）
+KEY_MISSING = "missing"
+KEY_NULL = "null"
+KEY_LIST = "list"
+
 COUNT_COLUMNS: tuple[str, ...] = (
     "buy_orders",
     "sell_orders",
@@ -143,6 +148,13 @@ def read_order_records(dir_path: str, label: str = "発注の記録") -> list[di
     date の鍵が無い記録にはファイル名の語幹を date に足す（ある記録は上書きしない）。
     """
     return read_json_reports(dir_path, "*.json", "date", f"{label}の JSON", logger)
+
+
+def key_status(record: dict, key: str) -> str:
+    """記録の key の有無を分ける（#3755）。鍵が無ければ missing、list なら list、ほかは null。"""
+    if key not in record:
+        return KEY_MISSING
+    return KEY_LIST if isinstance(record[key], list) else KEY_NULL
 
 
 def _load_dir(dir_path: str, route: str) -> list[dict]:
