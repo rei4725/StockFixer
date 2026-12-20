@@ -203,6 +203,141 @@ def test_lines_add_nothing_when_params_and_sweep_are_empty(tmp_path):
     assert lines == [_SECTION, "", _FILE_LINE, "", *_STRATEGY_ROWS, ""]
 
 
+_ALLOCATION_SWEEP = [
+    {
+        "lev_ratio": 0.5,
+        "rebalance_days": 20,
+        "cagr": 0.11,
+        "max_drawdown": -0.22,
+        "calmar": 0.5,
+        "max_recovery_days": 210,
+    },
+    {
+        "lev_ratio": 0.8,
+        "rebalance_days": 20,
+        "cagr": 0.15,
+        "max_drawdown": -0.36,
+        "calmar": 0.42,
+        "max_recovery_days": 380,
+    },
+]
+_YEARLY_RETURNS = {
+    "allocation": {"2024": 0.3, "2025": -0.12},
+    "regime": {"2024": 0.25, "2025": -0.05},
+    "regime_atr_stop": {"2024": 0.22, "2025": -0.04},
+    "buy_and_hold_qqq": {"2024": 0.27, "2025": -0.08},
+    "buy_and_hold_spy": {"2024": 0.24, "2025": 0.06},
+}
+_ALLOCATION_TITLE = "TQQQ の割合ごとの成績:"
+_ALLOCATION_ROWS = [
+    "| lev_ratio | rebalance_days | cagr | max_drawdown | calmar | max_recovery_days |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| 0.5 | 20 | 0.11 | -0.22 | 0.5 | 210 |",
+    "| 0.8 | 20 | 0.15 | -0.36 | 0.42 | 380 |",
+]
+_YEARLY_TITLE = "暦の年ごとの騰落:"
+_YEARLY_ROWS = [
+    "| year | allocation | regime | regime_atr_stop | buy_and_hold_qqq | buy_and_hold_spy |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| 2024 | 0.3 | 0.25 | 0.22 | 0.27 | 0.24 |",
+    "| 2025 | -0.12 | -0.05 | -0.04 | -0.08 | 0.06 |",
+]
+
+
+def _content_with_tables(allocation: bool, yearly: bool) -> dict:
+    content = _full_content(0.12, "2026-11-28")
+    if allocation:
+        content["allocation_ratio_sweep"] = list(_ALLOCATION_SWEEP)
+    if yearly:
+        content["yearly_returns"] = dict(_YEARLY_RETURNS)
+    return content
+
+
+_HEAD_WITH_LEVERAGE = [
+    _SECTION,
+    "",
+    _FILE_LINE,
+    _PARAMS_LINE,
+    "",
+    *_STRATEGY_ROWS,
+    "",
+    _LEVERAGE_TITLE,
+    "",
+    *_LEVERAGE_ROWS,
+    "",
+]
+
+
+def test_lines_add_allocation_and_yearly_tables_after_leverage(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _content_with_tables(allocation=True, yearly=True))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines == [
+        *_HEAD_WITH_LEVERAGE,
+        _ALLOCATION_TITLE,
+        "",
+        *_ALLOCATION_ROWS,
+        "",
+        _YEARLY_TITLE,
+        "",
+        *_YEARLY_ROWS,
+        "",
+    ]
+
+
+def test_lines_add_only_allocation_table_when_yearly_is_missing(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _content_with_tables(allocation=True, yearly=False))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines == [*_HEAD_WITH_LEVERAGE, _ALLOCATION_TITLE, "", *_ALLOCATION_ROWS, ""]
+
+
+def test_lines_add_only_yearly_table_when_allocation_is_missing(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _content_with_tables(allocation=False, yearly=True))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines == [*_HEAD_WITH_LEVERAGE, _YEARLY_TITLE, "", *_YEARLY_ROWS, ""]
+
+
+def test_lines_add_no_allocation_or_yearly_table_when_empty(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    content = _full_content(0.12, "2026-11-28")
+    content["allocation_ratio_sweep"] = []
+    content["yearly_returns"] = {}
+    _write(result_dir, "2026-11-30", content)
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert _ALLOCATION_TITLE not in lines
+    assert _YEARLY_TITLE not in lines
+    assert lines == _HEAD_WITH_LEVERAGE
+
+
+def test_report_with_allocation_and_yearly_keeps_trend_unchanged(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    content = _content_with_tables(allocation=True, yearly=True)
+    content["period"]["end"] = "2026-12-04"
+    _write(result_dir, "2026-12-05", content)
+
+    text = _report(tmp_path, str(result_dir))
+    without = _report(tmp_path, None)
+
+    assert _ALLOCATION_TITLE in text
+    assert _YEARLY_TITLE in text
+    assert _without_section(text)[:2] == _without_section(without)[:2]
+    assert _without_section(text)[3:] == _without_section(without)[3:]
+    assert parse_monthly_report(text, "2026-12") == parse_monthly_report(without, "2026-12")
+    assert parse_monthly_market_rows(text, "2026-12") == parse_monthly_market_rows(
+        without, "2026-12"
+    )
+
+
 def test_lines_no_data_when_dir_is_none():
     assert index_strategies_lines(None, "2026-12") == [_SECTION, "", "データなし", ""]
 
