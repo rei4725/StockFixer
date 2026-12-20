@@ -1,6 +1,7 @@
 """指数の流れの戦略の週の段の記録の流れの表（#3608）のテスト。"""
 
 import json
+import logging
 import sys
 from datetime import date
 
@@ -12,6 +13,7 @@ from src.reporting.index_strategies_stage_trend import (
     format_index_strategies_stage_csv,
     format_index_strategies_stage_markdown,
     load_index_strategies_stage_trend,
+    read_index_strategies_stage_files,
 )
 
 _PARAMS = {
@@ -107,6 +109,31 @@ def test_skips_bad_names_and_broken_json(tmp_path):
     df = load_index_strategies_stage_trend(str(tmp_path))
 
     assert list(df["date"]) == ["2026-12-05", "2026-12-12", "2026-12-19"]
+
+
+def test_read_files_in_date_order_with_module_warnings(tmp_path, caplog):
+    # 名前の形の写しを json_reports に寄せても、値と警告の文が変わらない（#3737）
+    for name in ("2026-12-12.json", "2026-12-05.json"):
+        (tmp_path / name).write_text(json.dumps({"n": name}), encoding="utf-8")
+    (tmp_path / "2026-11-28.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "2026-11-21.json").write_text("[1]", encoding="utf-8")
+    (tmp_path / "latest.json").write_text("{}", encoding="utf-8")
+
+    module = "src.reporting.index_strategies_stage_trend"
+    with caplog.at_level(logging.WARNING, logger=module):
+        records = read_index_strategies_stage_files(str(tmp_path))
+
+    assert [d for d, _ in records] == ["2026-12-05", "2026-12-12"]
+    assert records[0][1] == {"n": "2026-12-05.json"}
+    warned = [
+        r.getMessage() for r in caplog.records if r.name == module and r.levelno == logging.WARNING
+    ]
+    assert len(warned) == 3
+    assert any(m.startswith("指数の流れの戦略の段の記録を読めず飛ばす: ") for m in warned)
+    assert any(m.startswith("指数の流れの戦略の段の記録の形が違うため飛ばす: ") for m in warned)
+    assert any(
+        m.startswith("指数の流れの戦略の段の記録の名前の形が違うため飛ばす: ") for m in warned
+    )
 
 
 def test_non_scalar_values_are_null(tmp_path):

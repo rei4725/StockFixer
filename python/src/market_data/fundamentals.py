@@ -13,7 +13,7 @@ yfinance 財務取得層。
 専用** とし、過去バックテスト（#431）には使用しないこと（PIT データは Stage 3）。
 """
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 import pandas as pd
@@ -76,26 +76,61 @@ def _latest_value(df: Optional[pd.DataFrame], keys: tuple[str, ...]) -> Optional
     return _safe_float(series.iloc[0])
 
 
-def _revenue_cagr_3y(financials: Optional[pd.DataFrame]) -> Optional[float]:
-    """売上高の CAGR を算出する（最大4期＝3年分のスパンを使用）。
+def _period_date(label: object) -> Optional[pd.Timestamp]:
+    """財務表の列名（決算期）を日付に直す。日付として読めなければ None。"""
+    if isinstance(label, (datetime, date)):
+        ts = pd.Timestamp(label)
+        return None if pd.isna(ts) else ts
+    if isinstance(label, str):
+        try:
+            ts = pd.Timestamp(label)
+        except (ValueError, TypeError):
+            return None
+        return None if pd.isna(ts) else ts
+    return None
 
-    年率 = (最新 / 最古) ** (1 / 期間数) - 1。
+
+def _years_between(start: pd.Timestamp, end: pd.Timestamp) -> float:
+    """2つの決算期の間を、月の単位で年に直す（同じ月末どうしなら整数の年）。"""
+    months = (end.year - start.year) * 12 + (end.month - start.month)
+    return months / 12.0
+
+
+def _revenue_cagr_3y(financials: Optional[pd.DataFrame]) -> Optional[float]:
+    """売上高の CAGR を算出する（値のある直近の最大4期を使用）。
+
+    年率 = (最新 / 最古) ** (1 / 年数) - 1。
+    列名が日付なら日付で並べ直し、年数は最古と最新の決算期の差で測る。途中の期が
+    欠けても年数を詰めない（#3736）。列名が日付として読めない表は、先頭列を直近と
+    みて、残った期の数 - 1 を年数とする（従来の数え方）。
     値が2期未満、または開始/終了が非正の場合は None。
     """
     series = _row_series(financials, _REVENUE_KEYS)
     if series is None:
         return None
-    # 列（期間）の新しい順 → 時系列昇順に並べ替え、欠損を除去
-    values = [_safe_float(v) for v in series.tolist()]
-    values = [v for v in values if v is not None]
-    if len(values) < 2:
-        return None
-    # series は新しい順なので reverse して古い→新しい
-    ordered = list(reversed(values))[-4:]
-    start = ordered[0]
-    end = ordered[-1]
-    span = len(ordered) - 1
-    if start is None or end is None or start <= 0 or end <= 0 or span < 1:
+    dates = [_period_date(label) for label in series.index]
+    raw_values = [_safe_float(v) for v in series.tolist()]
+    if dates and all(d is not None for d in dates):
+        # 日付の古い→新しいに並べ、欠損を除去して直近の最大4期を使う
+        dated = sorted(
+            ((d, v) for d, v in zip(dates, raw_values) if d is not None and v is not None),
+            key=lambda pair: pair[0],
+        )[-4:]
+        if len(dated) < 2:
+            return None
+        start_date, start = dated[0]
+        end_date, end = dated[-1]
+        span = _years_between(start_date, end_date)
+    else:
+        # 日付の無い表: 先頭列が直近とみて reverse し古い→新しい
+        values = [v for v in raw_values if v is not None]
+        if len(values) < 2:
+            return None
+        ordered = list(reversed(values))[-4:]
+        start = ordered[0]
+        end = ordered[-1]
+        span = float(len(ordered) - 1)
+    if start <= 0 or end <= 0 or span <= 0:
         return None
     return (end / start) ** (1.0 / span) - 1.0
 

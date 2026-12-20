@@ -116,6 +116,28 @@ def test_skips_bad_names_and_broken_json_with_warning(tmp_path, caplog):
         assert name in warned, name
 
 
+def test_read_files_in_week_order_with_module_warnings(tmp_path, caplog):
+    # 名前の形の写しを json_reports に寄せても、値と警告の文が変わらない（#3737）
+    _write_weeks(tmp_path)
+    (tmp_path / "2026-11-17.json").write_text("{not json", encoding="utf-8")
+    (tmp_path / "2026-11-10.json").write_text('["a"]', encoding="utf-8")
+    (tmp_path / "latest.json").write_text("{}", encoding="utf-8")
+
+    module = "src.reporting.weekly_review_trend"
+    with caplog.at_level(logging.WARNING, logger=module):
+        records = read_weekly_review_files(str(tmp_path))
+
+    assert [d for d, _ in records] == ["2026-11-24", "2026-12-01", "2026-12-08"]
+    assert records[1][1]["review"] == REVIEW_1201
+    warned = [
+        r.getMessage() for r in caplog.records if r.name == module and r.levelno == logging.WARNING
+    ]
+    assert len(warned) == 3
+    assert any(m.startswith("週の講評の記録を読めず飛ばす: ") for m in warned)
+    assert any(m.startswith("週の講評の記録の形が違うため飛ばす: ") for m in warned)
+    assert any(m.startswith("週の講評の記録の名前の形が違うため飛ばす: ") for m in warned)
+
+
 def test_missing_dir_is_empty_table(tmp_path):
     empty = load_weekly_review_trend(str(tmp_path / "missing"))
     assert empty.empty
