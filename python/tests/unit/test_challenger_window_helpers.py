@@ -11,9 +11,12 @@ import pytest
 
 from src.prediction.base_bar_date import _base_bar_date
 from src.prediction.challenger_window import (
+    _day_series,
     _jp_days,
+    _key_series,
     _predicted_at_utc,
     _predicted_day,
+    _row_keys,
     _rows_after,
 )
 
@@ -99,3 +102,71 @@ class TestJpDays:
             }
         )
         assert _jp_days(df) == ["20261215", "20261216"]
+
+
+class TestDaySeries:
+    def test_without_market_column_uses_jst_date(self):
+        # UTC 15:00 は JST の翌日 00:00
+        df = pd.DataFrame({"predicted_at": ["20261215_145959", "20261215_150000"]}, index=[10, 20])
+        days = _day_series(df)
+        assert list(days) == ["20261215", "20261216"]
+        assert list(days.index) == [10, 20]
+
+    def test_mixed_markets_match_predicted_day_per_row(self):
+        df = pd.DataFrame(
+            {
+                "predicted_at": ["20261215_233000", "20261215_233000", "20261216_070000"],
+                "market": ["jp", "us", "jp"],
+            },
+            index=[3, 1, 2],
+        )
+        days = _day_series(df)
+        expected = [_predicted_day(pa, m) for pa, m in zip(df["predicted_at"], df["market"])]
+        assert list(days) == expected
+        assert list(days.index) == [3, 1, 2]
+
+
+class TestKeySeries:
+    def test_empty_frame_is_none(self):
+        df = pd.DataFrame(columns=["predicted_at", "market", "symbol"])
+        assert _key_series(df) is None
+
+    @pytest.mark.parametrize("missing", ["market", "symbol"])
+    def test_missing_market_or_symbol_is_none(self, missing):
+        df = pd.DataFrame(
+            {"predicted_at": ["20261216_070000"], "market": ["jp"], "symbol": ["7203"]}
+        ).drop(columns=[missing])
+        assert _key_series(df) is None
+
+    def test_int_symbol_becomes_string(self):
+        df = pd.DataFrame({"predicted_at": ["20261216_070000"], "market": ["jp"], "symbol": [7203]})
+        keys = _key_series(df)
+        assert keys is not None
+        assert keys.iloc[0] == ("20261216", "jp", "7203")
+
+    def test_jp_before_close_is_previous_trading_day(self):
+        # UTC 23:30 は JST 08:30 で、東証の引けの前なので前の日の足
+        df = pd.DataFrame(
+            {"predicted_at": ["20261215_233000"], "market": ["jp"], "symbol": ["7203"]},
+            index=[5],
+        )
+        keys = _key_series(df)
+        assert keys is not None
+        assert list(keys.index) == [5]
+        assert keys.iloc[0] == ("20261215", "jp", "7203")
+
+
+class TestRowKeys:
+    def test_same_key_rows_collapse_to_one(self):
+        df = pd.DataFrame(
+            {
+                "predicted_at": ["20261216_070000", "20261216_080000", "20261216_070000"],
+                "market": ["jp", "jp", "jp"],
+                "symbol": ["7203", "7203", "6758"],
+            }
+        )
+        assert _row_keys(df) == frozenset({("20261216", "jp", "7203"), ("20261216", "jp", "6758")})
+
+    def test_none_key_series_passes_through_as_none(self):
+        df = pd.DataFrame({"predicted_at": ["20261216_070000"], "market": ["jp"]})
+        assert _row_keys(df) is None
