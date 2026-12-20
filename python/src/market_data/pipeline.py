@@ -67,7 +67,11 @@ from src.market_data.stale_bar_lag import (
     reset_stale_bar_lags,
     take_stale_bar_lags,
 )
-from src.market_data.technical import add_technical_indicators, create_basic_lag_features
+from src.market_data.technical import (
+    SAME_DAY_FEATURE_COLUMNS,
+    add_technical_indicators,
+    create_basic_lag_features,
+)
 from src.market_data.wikipedia_features import (
     add_pageview_features,
     fetch_pageview_features,
@@ -363,7 +367,10 @@ def fetch_stock_data_with_features(
         return _raw_only_result(market, symbol, raw_data_to_save)
 
     logger.info(f"特徴量生成（全数値列ラグ特徴量）... {market}/{symbol} ({len(df)}行)")
-    X, y = create_basic_lag_features(df, n_lags=10, feature_cols=None)
+    # 予想は行の日の引けの後に出すので、銘柄自身の足の列だけは行の日の値（lag0）も入れる（#2199）
+    X, y = create_basic_lag_features(
+        df, n_lags=10, feature_cols=None, same_day_cols=SAME_DAY_FEATURE_COLUMNS
+    )
     if X is None or X.empty or y is None:
         # dropna後に空になった場合の詳細診断
         nan_cols = df.isnull().sum()

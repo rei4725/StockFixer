@@ -23,7 +23,7 @@ from typing import Callable, Iterable, Optional
 import pandas as pd
 
 from src.reporting.markdown_table import format_markdown_table
-from src.reporting.monthly_format import _pct
+from src.reporting.monthly_format import _MONTH_HEADER, _MONTH_SEPARATOR, _pct, _yen
 from src.reporting.regime_leverage_trend import (
     RegimeLeverageLogRow,
     build_regime_leverage_equity_series,
@@ -42,19 +42,10 @@ _MONTH_LABEL = (
     "月の成績（最高値からの落ち込みは月末までの全期間で測る。"
     "日次の回の評価額はその日の安値で測った値）:"
 )
-_MONTH_HEADER = (
-    "| 月初の日 | 月初の評価額 | 月末の日 | 月末の評価額 | 月の騰落 "
-    "| 最高値の日 | 最高値からの落ち込み |"
-)
-_MONTH_SEPARATOR = "|---|---|---|---|---|---|---|"
 _TRIPS_LABEL = "対象の月に建てたか決済した往復:"
 _NO_TRIPS = "対象の月に建てたか決済した往復なし"
 
 RegimeLeverageRowsLoader = Callable[[], Iterable[RegimeLeverageLogRow]]
-
-
-def _yen(value: float) -> str:
-    return f"{value:,.0f}"
 
 
 def _month_row(equity: pd.Series, target_month: str) -> Optional[str]:

@@ -21,15 +21,15 @@ import pandas as pd
 
 from src.reporting.json_reports import float_or_none, int_or_none
 from src.reporting.markdown_table import format_markdown_table, null_str_cell
-from src.reporting.order_gate_trend import read_order_records
+from src.reporting.order_gate_trend import KEY_LIST
+from src.reporting.order_gate_trend import KEY_MISSING as KEY_MISSING  # noqa: F401
+from src.reporting.order_gate_trend import KEY_NULL as KEY_NULL  # noqa: F401
+from src.reporting.order_gate_trend import key_status, read_order_records
 
 # 直近 n 日を残す決まりは order_sector_cap_trend の1つに寄せる（#3442）
 from src.reporting.order_sector_cap_trend import tail_days as tail_days  # noqa: F401
 
 PLACED_BUY_KEY = "placed_buy_symbols"
-KEY_MISSING = "missing"
-KEY_NULL = "null"
-KEY_LIST = "list"
 LIMIT_BUDGET_CAP = "budget_cap"
 LIMIT_SIZED = "sized_qty"
 LIMIT_OTHER = "other"
@@ -108,17 +108,11 @@ def _to_row(item: Any) -> PlacedBuyRow | None:
     )
 
 
-def _key_status(record: dict) -> str:
-    if PLACED_BUY_KEY not in record:
-        return KEY_MISSING
-    return KEY_LIST if isinstance(record[PLACED_BUY_KEY], list) else KEY_NULL
-
-
 def to_placed_buy_days(records: list[dict]) -> list[PlacedBuyDay]:
     """記録をすべて日の順に返す（鍵の無い日と null の日も key_status で分けて残す）。"""
     days: list[PlacedBuyDay] = []
     for record in records:
-        status = _key_status(record)
+        status = key_status(record, PLACED_BUY_KEY)
         value = record.get(PLACED_BUY_KEY)
         items: list[Any] = value if isinstance(value, list) else []
         rows = tuple(row for row in (_to_row(item) for item in items) if row is not None)
