@@ -7,7 +7,8 @@ build_strategies_table の表をそのまま節にする。値は変えない。
 から backtest は import しないので、フォルダの名前の正本 RESULTS_SUBDIR はここに写さない）。
 monthly_report_trend.py は知らない節を読み飛ばすので、月報の読み返しの値は変わらない。
 結果に params があれば計算の値の1行を、regime_leverage_sweep があれば build_leverage_table の
-レバレッジごとの表を足す（#3712。無い古い結果では足さない）。
+レバレッジごとの表を足す（#3712。無い古い結果では足さない）。その後ろに、allocation_ratio_sweep が
+あれば build_allocation_ratio_table の表を、yearly_returns があれば build_yearly_table の表を足す（#3732）。
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ import re
 from typing import Any, Optional
 
 from src.reporting.index_strategies_summary import (
+    build_allocation_ratio_table,
     build_leverage_table,
     build_strategies_table,
+    build_yearly_table,
     format_index_strategies_markdown,
     load_index_strategies_report,
 )
@@ -33,6 +36,8 @@ _FAILED = "取得失敗"
 _FILE_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
 _PARAMS_PREFIX = "計算の値: "
 _LEVERAGE_TITLE = "レバレッジごとの regime の成績:"
+_ALLOCATION_TITLE = "TQQQ の割合ごとの成績:"
+_YEARLY_TITLE = "暦の年ごとの騰落:"
 
 
 def _month_end(target_month: str) -> str:
@@ -72,12 +77,14 @@ def index_strategies_lines(result_dir: Optional[str], target_month: str) -> list
         period = report.get("period") or {}
         table = format_index_strategies_markdown(build_strategies_table(report))
         params_lines = _params_lines(report)
-        leverage_lines = _leverage_lines(report)
+        extra_lines = (
+            _leverage_lines(report) + _allocation_ratio_lines(report) + _yearly_lines(report)
+        )
     except Exception as e:
         logger.error("指数の流れの戦略の結果の読み込み失敗: %s", e, exc_info=True)
         return lines + [_FAILED, ""]
     period_line = f"結果のファイル: {file_date}（期間 {period.get('start')}〜{period.get('end')}）"
-    return lines + [period_line, *params_lines, "", *table.split("\n"), "", *leverage_lines]
+    return lines + [period_line, *params_lines, "", *table.split("\n"), "", *extra_lines]
 
 
 def _params_lines(report: dict[str, Any]) -> list[str]:
@@ -94,3 +101,20 @@ def _leverage_lines(report: dict[str, Any]) -> list[str]:
         return []
     table = format_index_strategies_markdown(build_leverage_table(report))
     return [_LEVERAGE_TITLE, "", *table.split("\n"), ""]
+
+
+def _allocation_ratio_lines(report: dict[str, Any]) -> list[str]:
+    """allocation_ratio_sweep があれば見出しと build_allocation_ratio_table の表（#3732）。
+    無い・空の古い結果では足さない。"""
+    if not report.get("allocation_ratio_sweep"):
+        return []
+    table = format_index_strategies_markdown(build_allocation_ratio_table(report))
+    return [_ALLOCATION_TITLE, "", *table.split("\n"), ""]
+
+
+def _yearly_lines(report: dict[str, Any]) -> list[str]:
+    """yearly_returns があれば見出しと build_yearly_table の表（#3732）。無い・空では足さない。"""
+    if not report.get("yearly_returns"):
+        return []
+    table = format_index_strategies_markdown(build_yearly_table(report))
+    return [_YEARLY_TITLE, "", *table.split("\n"), ""]
