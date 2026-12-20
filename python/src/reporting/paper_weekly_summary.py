@@ -12,6 +12,8 @@ null の値は「-」と書き、0 と分ける。週のファイルの中身と
 記録の前と分かる1行にする。cores の無い週の文は変えない（#3680）。
 市場の行の core_source が regime_leverage_log の週だけ、1行目の末に核 regime の評価額と
 分かる印を足す（書く側は us にだけ書く）。鍵の無い週と null の週の文は変えない（#3694）。
+その核の印の後ろに、benchmark_currency が JPY なら円で、USD ならドルのまま指数と比べたと
+分かる印を足す。核の印の無い週・鍵の無い週・null の週の文は変えない（#3749）。
 """
 
 from typing import Any, Mapping, Optional
@@ -24,6 +26,9 @@ _ALLOCATION_KEY = "allocation"
 _CORE_SOURCE_KEY = "core_source"
 _CORE_SOURCE = "regime_leverage_log"
 _CORE_SOURCE_MARK = "｜核 regime の評価額"
+# 核の週の比べる指数の通貨の鍵と印（書く側の paper_weekly_regime と同じ鍵。#3710・#3749）
+_BENCHMARK_CURRENCY_KEY = "benchmark_currency"
+_BENCHMARK_CURRENCY_MARKS = {"JPY": "｜指数は円で比べた", "USD": "｜指数はドルのまま比べた"}
 
 
 def _pct(value: Any, signed: bool = True) -> str:
@@ -67,7 +72,10 @@ def _drawdown_part(row: Mapping[str, Any], prefix: str) -> str:
 def _market_lines(market: str, row: Mapping[str, Any]) -> list[str]:
     """1市場の3行を返す（3行目は始まりからの落ち込み・年率・Calmar。#3239）"""
     ticker = row.get("benchmark_ticker") or _MISSING
-    mark = _CORE_SOURCE_MARK if row.get(_CORE_SOURCE_KEY) == _CORE_SOURCE else ""
+    mark = ""
+    if row.get(_CORE_SOURCE_KEY) == _CORE_SOURCE:
+        currency = row.get(_BENCHMARK_CURRENCY_KEY)
+        mark = _CORE_SOURCE_MARK + _BENCHMARK_CURRENCY_MARKS.get(str(currency), "")
     return [
         f"【{market}】週 {_pct(row.get('weekly_return'))}"
         f"｜ベンチマーク {ticker} {_pct(row.get('benchmark_return'))}"
