@@ -22,6 +22,8 @@
 - excess_basis の次に、us の行を核 regime の評価額で書いたかの印 core_source を置く（#3694）。
   鍵の無い週と null の週は空。週の騰落率の累計は、印の違う週をまたがないよう、市場と印の組
   ごとに分けて取る（印の無い週は鍵なしも null も1つの群）
+- 超過の騰落率の累計も、市場・excess_basis・core_source の組ごとに分けて取り、核 regime の週と
+  紙の約定の週を1本に混ぜない（#3704。core_source の印の無い週は週の累計と同じ1つの群）
 """
 
 import math
@@ -153,7 +155,7 @@ def build_paper_weekly_trend(reports: list[dict], include_cores: bool = False) -
         "weekly_return"
     ].transform(_compound)
     basis_key = df["excess_basis"].fillna(_NO_BASIS)
-    df[CUM_EXCESS_COLUMN] = df.groupby([df["market"], basis_key], sort=False)[
+    df[CUM_EXCESS_COLUMN] = df.groupby([df["market"], basis_key, source_key], sort=False)[
         "excess_return"
     ].transform(_compound)
     # 銘柄の数は累計の後ろ（右端）に置き、累計の計算には使わない（#2062）
