@@ -19,12 +19,14 @@ from src.backtest.walk_forward_progress import (
     PartialState,
     append_partial_row,
     done_keys,
+    drop_error_rows,
     load_partial_state,
     mark_done,
     mark_writing,
     other_done_totals,
     partial_path,
     remove_other_weeks,
+    row_key,
     start_partial,
     targets_key,
     week_key_at,
@@ -394,17 +396,20 @@ def run_walk_forward_comparison_report(
     # wf_summary を書いた後に消えた回は、同じ名前で書き直して同じ週の分を2つにしない（#2950）
     if state.writing_ts is not None:
         ts = state.writing_ts
-    rows: list[dict[str, Any]] = [
-        r for r in state.rows if (str(r.get("market")), str(r.get("symbol"))) in target_keys
-    ]
+    # 今回の対象の失敗の行は済みに数えず、途中のファイルからも除いて回し直す（#3759）
+    kept_rows = drop_error_rows(state.rows, target_keys)
+    rows: list[dict[str, Any]] = [r for r in kept_rows if row_key(r) in target_keys]
     finished = done_keys(rows)
     resumed = len(rows)
-    failed = sum(1 for r in rows if r.get("error") is not None)
+    failed = 0
     if progress_path is not None:
-        if rows:
-            logger.info(f"[WF] 途中のファイルから続ける: {progress_path.name} 済み={len(rows)}")
+        if state.rows:
+            logger.info(
+                f"[WF] 途中のファイルから続ける: {progress_path.name} 済み={len(rows)} "
+                f"失敗の回し直し={len(state.rows) - len(kept_rows)}"
+            )
         # 対象の外の銘柄の済んだ行とほかの回の印も残し、全銘柄の回の続きを消さない（#3152）
-        start_partial(progress_path, run_params, state.rows, marks=state.marks)
+        start_partial(progress_path, run_params, kept_rows, marks=state.marks)
 
     for task in targets:
         market = task.market
