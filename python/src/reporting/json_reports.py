@@ -13,6 +13,7 @@ JSON の値を整数として読む int_or_none もここに置く（#2694）。
 float を切り捨てず int だけを受ける exact_int_or_none もここに置く（#2840）。
 JSON の値を文字列・真偽として読む text_or_none・bool_or_none もここに置く（#2709）。
 欠けを pd.NA にして読む number_or_na・bool_or_na・text_or_na もここに置く（#2860）。
+日付の名前の記録を読む DATED_JSON_NAME_PATTERN と read_dated_json_files もここに置く（#3698）。
 置き場を listdir で読み名前の正規表現に合う JSON を読む read_listed_json_files もここに置く（#2943）。
 名前の形に合う JSON を読み name_key を上書きする read_named_rule_reports もここに置く（#2880）。
 記録の並びの直近 N 日だけを元の順のまま残す tail_days_records もここに置く（#3443）。
@@ -168,6 +169,23 @@ def read_named_json_files(
             continue
         records.append((match.group(1), data))
     return records
+
+
+# 日付の名前（YYYY-MM-DD.json）の記録の名前の形。1つ目の組が日付（#3698）
+DATED_JSON_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
+
+
+def read_dated_json_files(
+    directory: str,
+    label: str,
+    logger: logging.Logger,
+) -> list[tuple[str, dict]]:
+    """directory の YYYY-MM-DD.json を日の順に読み、(日付, 中身) を返す（#3698）。
+
+    read_named_json_files を DATED_JSON_NAME_PATTERN で呼ぶだけ。警告は呼び手の logger に、
+    「<label>の…」の文で出す。
+    """
+    return read_named_json_files(directory, DATED_JSON_NAME_PATTERN, label, logger)
 
 
 def read_listed_json_files(
