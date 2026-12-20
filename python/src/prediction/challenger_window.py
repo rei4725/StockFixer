@@ -20,16 +20,16 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from src.prediction.base_bar_date import _base_bar_date
+from src.utils.japan_time import JAPAN_TIMEZONE
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
-_JST = ZoneInfo("Asia/Tokyo")
+_JST = JAPAN_TIMEZONE
 
 # 版にかかわらず challenger の影の予想の採点に使うラベル
 CHALLENGER_LABEL = "challenger"

@@ -74,6 +74,7 @@ from src.trading.paper_weekly_regime import (
     fill_us_core_weeks,
     load_regime_core,
     regime_core_week,
+    rewrite_us_core_weeks_in_jpy,
 )
 from src.utils.logger import get_logger
 
@@ -503,6 +504,8 @@ def write_paper_weekly_results(
     if regime_core is not None:
         # 印の無い過去の週の us を核の評価額で埋める（#3648）
         fill_us_core_weeks(output_dir, compute_week)
+        # ドルの指数と比べて書いた古い核の週を円の比べに書き直す（#3730）
+        rewrite_us_core_weeks_in_jpy(output_dir, compute_week)
     if allocation_core is not None:
         # 印の無い過去の週に allocation の行だけを足す（#3660）
         fill_allocation_weeks(output_dir, compute_week)
