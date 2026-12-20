@@ -16,7 +16,7 @@ import pandas as pd
 
 from src.prediction.backtest_promotion.judge import UP_RATE_HIGH, UP_RATE_LOW
 from src.prediction.db import jst_day, load_weekly_accuracy_snapshots
-from src.prediction.types import DriftMonitorResult, MarketDriftResult  # noqa: F401
+from src.prediction.types import DriftMonitorResult, MarketDriftResult
 from src.utils.db._connection import _db_connection
 from src.utils.logger import get_logger
 
