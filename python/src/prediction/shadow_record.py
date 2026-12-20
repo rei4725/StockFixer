@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from src.utils.atomic_json import write_json_atomic
 from src.utils.data_path_utils import get_results_dir
+from src.utils.japan_time import iso_week_name
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -83,9 +84,8 @@ def apply_shadow_result(record: dict[str, Any], result: dict) -> None:
 
 def weekly_shadow_record_path(now: datetime, results_dir: Optional[str] = None) -> Path:
     """now の ISO 週の記録のパスを返す。"""
-    year, week, _ = now.isocalendar()
     base = Path(results_dir if results_dir is not None else get_results_dir())
-    return base / "accuracy" / "shadow" / f"{year}-W{week:02d}.json"
+    return base / "accuracy" / "shadow" / f"{iso_week_name(now)}.json"
 
 
 def save_weekly_shadow_record(
@@ -97,8 +97,7 @@ def save_weekly_shadow_record(
     now = now or datetime.now(timezone.utc)
     dest = weekly_shadow_record_path(now, results_dir)
 
-    year, week, _ = now.isocalendar()
-    payload = {"week": f"{year}-W{week:02d}", "written_at": now.isoformat(), **record}
+    payload = {"week": iso_week_name(now), "written_at": now.isoformat(), **record}
     # 書く途中で落ちても半端なファイルを残さない（#2489）
     write_json_atomic(dest, payload)
 

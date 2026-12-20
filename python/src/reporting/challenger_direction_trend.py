@@ -6,7 +6,8 @@ Challenger の影の予想が何日続けて同じ向きに偏ったかを見る
 日ごとに1行の表（DataFrame）にする。本番のジョブ・判定・運用アラートには効かない。
 
 - 名前が YYYY-MM-DD.json でないファイル、読めないファイル、壊れた JSON、
-  オブジェクトでない JSON は警告を出して飛ばす（drift_check_trend.py と同じ扱い）
+  オブジェクトでない JSON は、このモジュールの logger から「Challenger の予想の向きの記録」の語で
+  警告を出して飛ばす（#3717）
 - 無い項目は空（None）にし、0 と分ける。direction_counts の無い記録は市場の列をすべて空にする
 - biased_markets は「,」でつなぐ。偏りの無い日は空の文字列、項目の無い記録は空（None）
 - 市場の列は jp・us を必ず置き、記録に他の市場があれば名前の順に足す
@@ -19,14 +20,20 @@ import pandas as pd
 from src.reporting.drift_check_trend import (
     format_drift_check_csv,
     format_drift_check_markdown,
-    read_drift_check_files,
 )
+from src.reporting.json_reports import read_dated_json_files
 from src.reporting.prediction_invariants_trend import (
     _direction_counts,
     _market_cells,
     _markets,
     market_columns,
 )
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
+
+# 警告の文の頭に置く記録の種類の語（#3717）
+RECORD_LABEL = "Challenger の予想の向きの記録"
 
 BASE_COLUMNS: list[str] = ["date", "biased_markets"]
 
@@ -59,7 +66,7 @@ def build_challenger_direction_trend(records: list[tuple[str, dict]]) -> pd.Data
 
 def load_challenger_direction_trend(record_dir: str) -> pd.DataFrame:
     """record_dir の記録を読み、日ごとの表を返す。"""
-    return build_challenger_direction_trend(read_drift_check_files(record_dir))
+    return build_challenger_direction_trend(read_dated_json_files(record_dir, RECORD_LABEL, logger))
 
 
 def format_challenger_direction_markdown(df: pd.DataFrame) -> str:

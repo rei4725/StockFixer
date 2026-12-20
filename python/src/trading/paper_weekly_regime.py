@@ -10,6 +10,8 @@
 - 週の騰落は前週の最終営業日の評価額から週の金曜の評価額まで。投資比率は週の各営業日の
   前日の引けの持ち高の時価 ÷ 評価額（paper_equity の _daily_exposure と同じ数え方）
 - 核の記録の始まりより前の週は載せない（None を返し、us は今までの行のまま）
+- 評価額は円なので、比べる指数（ドル建て）も同じ行のドル円で円に直す（#3710）。前週の終わりか
+  週の終わりの評価額の行にドル円が無い週は、今のドルの比べ方のまま残す（印は BENCHMARK_CURRENCY_KEY）
 """
 
 from __future__ import annotations
@@ -31,8 +33,10 @@ logger = get_logger(__name__)
 __all__ = [
     "CORE_SOURCE",
     "CORE_SOURCE_KEY",
+    "BENCHMARK_CURRENCY_KEY",
     "RegimeCoreSeries",
     "RegimeCoreWeek",
+    "benchmark_in_core_currency",
     "build_regime_core_series",
     "drop_unread_core_mark",
     "fill_us_core_weeks",
@@ -40,6 +44,10 @@ __all__ = [
     "regime_core_week",
 ]
 _WEEK_FILE = re.compile(r"^\d{4}-W\d{2}\.json$")
+# us の行に、比べる指数の騰落と落ち込みをどの通貨で測ったかを書く欄（#3710）
+BENCHMARK_CURRENCY_KEY = "benchmark_currency"
+USD = "USD"
+JPY = "JPY"
 
 
 @dataclass(frozen=True)
@@ -49,6 +57,8 @@ class RegimeCoreSeries:
     equity: pd.Series
     gross: pd.Series
     trade_days: tuple[pd.Timestamp, ...]
+    # 各日の行のドル円（行に無ければ NaN）。None なら円に直さない（#3710）
+    fx: Optional[pd.Series] = None
 
 
 @dataclass(frozen=True)
@@ -60,6 +70,9 @@ class RegimeCoreWeek:
     max_exposure: Optional[float]
     fills: int
     curve: pd.Series
+    # 評価額と同じ行で並べたドル円と、前週の終わりから週の終わりまでのドル円の騰落（#3710）
+    fx: Optional[pd.Series] = None
+    fx_return: Optional[float] = None
 
 
 def _utc_day(executed_at: datetime) -> pd.Timestamp:
@@ -94,7 +107,13 @@ def build_regime_core_series(rows: Iterable[Any]) -> Optional[RegimeCoreSeries]:
     index = pd.DatetimeIndex(days)
     equity = pd.Series([float(by_day[d].equity_now_jpy) for d in days], index=index)
     gross = pd.Series([_gross(by_day[d]) for d in days], index=index)
-    return RegimeCoreSeries(equity=equity, gross=gross, trade_days=tuple(trades))
+    fx = pd.Series([_fx(by_day[d]) for d in days], index=index)
+    return RegimeCoreSeries(equity=equity, gross=gross, trade_days=tuple(trades), fx=fx)
+
+
+def _fx(row: Any) -> float:
+    rate = getattr(row, "usdjpy_rate", None)
+    return float("nan") if rate is None or float(rate) <= 0 else float(rate)
 
 
 def _on_days(series: pd.Series, days: pd.DatetimeIndex) -> pd.Series:
@@ -121,13 +140,44 @@ def regime_core_week(
     ratio = (gross[in_week][valid] / value[valid]).dropna()
     base_value = float(equity.loc[base_day])
     end_value = float(equity.loc[week_end])
+    # 評価額と同じ行のドル円を使うため、行のドル円の NaN は前の値で埋めない（日を行へ寄せるだけ）
+    fx = None if core.fx is None else core.fx.reindex(days, method="ffill")
+    fx_return = None
+    if fx is not None and pd.notna(fx.loc[base_day]) and pd.notna(fx.loc[week_end]):
+        fx_return = float(fx.loc[week_end]) / float(fx.loc[base_day]) - 1
     return RegimeCoreWeek(
         weekly_return=end_value / base_value - 1 if base_value > 0 else None,
         exposure=float(ratio.mean()) if not ratio.empty else None,
         max_exposure=float(ratio.max()) if not ratio.empty else None,
         fills=sum(1 for day in core.trade_days if week_start <= day <= week_end),
         curve=equity.dropna(),
+        fx=fx,
+        fx_return=fx_return,
     )
+
+
+def benchmark_in_core_currency(
+    week: RegimeCoreWeek,
+    usd_return: Optional[float],
+    usd_closes: Optional[pd.Series],
+) -> tuple[Optional[float], Optional[pd.Series], str]:
+    """ドル建ての指数の騰落と終値の線を、核の評価額と同じ円に直して通貨の印と返す（#3710）。
+
+    騰落は (1 + ドルの騰落) × (1 + ドル円の騰落) − 1、終値の線は各日の終値 × その日のドル円。
+    前週の終わりか週の終わりのドル円が無いか、終値の線の日にドル円の無い日があれば、
+    ドルのまま USD の印で返す。
+    """
+    if week.fx is None or week.fx_return is None:
+        return usd_return, usd_closes, USD
+    closes = usd_closes
+    if usd_closes is not None:
+        fx = week.fx.reindex(usd_closes.index)
+        if fx.isna().any():
+            return usd_return, usd_closes, USD
+        closes = usd_closes * fx
+    if usd_return is not None:
+        usd_return = (1 + usd_return) * (1 + week.fx_return) - 1
+    return usd_return, closes, JPY
 
 
 def load_regime_core() -> Optional[RegimeCoreSeries]:
