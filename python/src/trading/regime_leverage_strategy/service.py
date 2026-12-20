@@ -10,7 +10,6 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -55,6 +54,7 @@ from src.trading.regime_leverage_strategy.types import (
     RegimeLeverageDecision,
     RegimeLeverageSnapshot,
 )
+from src.utils.japan_time import JAPAN_TIMEZONE
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -63,7 +63,7 @@ logger = get_logger(__name__)
 _COMMISSION_PCT_USD = 0.0033
 _COMMISSION_CAP_USD = 16.5
 
-_JST = ZoneInfo("Asia/Tokyo")
+_JST = JAPAN_TIMEZONE
 # ドル円の最後の足の、引けたはずの SPY の足の日からの遅れの許容(平日の数。#1621)
 _USDJPY_MAX_WEEKDAYS_BEHIND = 1
 # 日次の回で、足がこの営業日数だけ古いと投げる(1営業日の遅れは次の回に任せる。#1620)
