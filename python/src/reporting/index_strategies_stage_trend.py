@@ -13,26 +13,23 @@
 - params_<鍵> の列は、記録に出てきた鍵の順（日付の順に読んで初めて出た順）に足す
 """
 
-import re
 from typing import Any
 
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv, format_drift_check_markdown
-from src.reporting.json_reports import read_named_json_files, text_or_none
+from src.reporting.json_reports import read_dated_json_files, text_or_none
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
 BASE_COLUMNS: list[str] = ["date", "outcome", "path", "error", "recorded_at"]
 
-_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
-
 
 def read_index_strategies_stage_files(record_dir: str) -> list[tuple[str, dict]]:
     """record_dir の YYYY-MM-DD.json を日付の順に読み、(名前の日付, 中身) を返す。"""
     return sorted(
-        read_named_json_files(record_dir, _NAME_PATTERN, "指数の流れの戦略の段の記録", logger),
+        read_dated_json_files(record_dir, "指数の流れの戦略の段の記録", logger),
         key=lambda r: r[0],
     )
 

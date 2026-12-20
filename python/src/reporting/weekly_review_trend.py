@@ -11,13 +11,12 @@
 - review_chars・digest_chars は文字列のときの字数。文字列でなければ欠け（null）
 """
 
-import re
 from typing import Any
 
 import pandas as pd
 
 from src.reporting.drift_check_trend import format_drift_check_csv
-from src.reporting.json_reports import read_named_json_files, text_or_none
+from src.reporting.json_reports import read_dated_json_files, text_or_none
 from src.reporting.markdown_table import format_markdown_table, null_cell
 from src.utils.logger import get_logger
 
@@ -32,12 +31,10 @@ COLUMNS: list[str] = [
     "digest_chars",
 ]
 
-_NAME_PATTERN = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
-
 
 def read_weekly_review_files(record_dir: str) -> list[tuple[str, dict]]:
     """record_dir の <week_start>.json を週の順に読み、(週の月曜, 中身) を返す。"""
-    return read_named_json_files(record_dir, _NAME_PATTERN, "週の講評の記録", logger)
+    return read_dated_json_files(record_dir, "週の講評の記録", logger)
 
 
 def _chars(value: Any) -> int | None:
