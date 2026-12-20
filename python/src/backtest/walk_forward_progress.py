@@ -167,5 +167,14 @@ def append_partial_row(path: Path, row: dict[str, Any]) -> None:
         fh.flush()
 
 
+def row_key(row: dict[str, Any]) -> tuple[str, str]:
+    return (str(row.get("market")), str(row.get("symbol")))
+
+
 def done_keys(rows: list[dict[str, Any]]) -> set[tuple[str, str]]:
-    return {(str(r.get("market")), str(r.get("symbol"))) for r in rows}
+    return {row_key(r) for r in rows}
+
+
+def drop_error_rows(rows: list[dict[str, Any]], keys: set[tuple[str, str]]) -> list[dict[str, Any]]:
+    """keys の銘柄の失敗の行を除く。一時の失敗の銘柄を続きの回で回し直すため（#3759）。"""
+    return [r for r in rows if r.get("error") is None or row_key(r) not in keys]
