@@ -52,6 +52,58 @@ def _content(cagr: float, end: str) -> dict:
     }
 
 
+_PARAMS = {"lev_ratio": 0.8, "regime_leverage": 2.0, "atr_mult": 3.0}
+_SWEEP = [
+    {
+        "leverage": 1.0,
+        "regime": {"cagr": 0.1, "max_drawdown": -0.2, "calmar": 0.5, "max_recovery_days": 200},
+        "regime_atr_stop": {
+            "cagr": 0.09,
+            "max_drawdown": -0.18,
+            "calmar": 0.5,
+            "max_recovery_days": 180,
+        },
+    },
+    {
+        "leverage": 2.0,
+        "regime": {"cagr": 0.18, "max_drawdown": -0.4, "calmar": 0.45, "max_recovery_days": 400},
+        "regime_atr_stop": {
+            "cagr": 0.16,
+            "max_drawdown": -0.35,
+            "calmar": 0.46,
+            "max_recovery_days": 350,
+        },
+    },
+]
+_PARAMS_LINE = "計算の値: lev_ratio=0.8, regime_leverage=2.0, atr_mult=3.0"
+_LEVERAGE_TITLE = "レバレッジごとの regime の成績:"
+_LEVERAGE_ROWS = [
+    "| leverage | regime_cagr | regime_max_drawdown | regime_calmar | regime_max_recovery_days"
+    " | regime_atr_stop_cagr | regime_atr_stop_max_drawdown | regime_atr_stop_calmar"
+    " | regime_atr_stop_max_recovery_days |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    # 表の整形（format_index_strategies_markdown）は 1.0 を 1 と出す。値はそのまま
+    "| 1 | 0.1 | -0.2 | 0.5 | 200 | 0.09 | -0.18 | 0.5 | 180 |",
+    "| 2 | 0.18 | -0.4 | 0.45 | 400 | 0.16 | -0.35 | 0.46 | 350 |",
+]
+_STRATEGY_ROWS = [
+    _HEADER,
+    "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    "| regime | 0.12 | -0.25 | 300 | 0.5 | 2007-10-09 | 2009-03-09 | 2010-01-04 |",
+    "| buy_and_hold_spy | 0.09 | -0.55 | 1200 | 0.16 | null | null | null |",
+]
+_FILE_LINE = "結果のファイル: 2026-11-30（期間 2006-01-03〜2026-11-28）"
+
+
+def _full_content(cagr: float, end: str, params: bool = True, sweep: bool = True) -> dict:
+    content = _content(cagr, end)
+    if params:
+        content["params"] = dict(_PARAMS)
+    if sweep:
+        content["regime_leverage_sweep"] = list(_SWEEP)
+    return content
+
+
 def _write(result_dir, name: str, content) -> None:
     result_dir.mkdir(parents=True, exist_ok=True)
     (result_dir / f"{name}.json").write_text(json.dumps(content), encoding="utf-8")
@@ -76,6 +128,79 @@ def test_lines_pick_latest_file_on_or_before_month_end(tmp_path):
         "| buy_and_hold_spy | 0.09 | -0.55 | 1200 | 0.16 | null | null | null |",
         "",
     ]
+
+
+def test_lines_add_params_and_leverage_table(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _full_content(0.12, "2026-11-28"))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines == [
+        _SECTION,
+        "",
+        _FILE_LINE,
+        _PARAMS_LINE,
+        "",
+        *_STRATEGY_ROWS,
+        "",
+        _LEVERAGE_TITLE,
+        "",
+        *_LEVERAGE_ROWS,
+        "",
+    ]
+
+
+def test_lines_add_only_params_when_sweep_is_missing(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _full_content(0.12, "2026-11-28", sweep=False))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines == [_SECTION, "", _FILE_LINE, _PARAMS_LINE, "", *_STRATEGY_ROWS, ""]
+
+
+def test_lines_add_only_leverage_table_when_params_is_missing(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _full_content(0.12, "2026-11-28", params=False))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines == [
+        _SECTION,
+        "",
+        _FILE_LINE,
+        "",
+        *_STRATEGY_ROWS,
+        "",
+        _LEVERAGE_TITLE,
+        "",
+        *_LEVERAGE_ROWS,
+        "",
+    ]
+
+
+def test_lines_add_nothing_when_params_and_sweep_are_missing(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _full_content(0.12, "2026-11-28", params=False, sweep=False))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert _PARAMS_LINE not in lines
+    assert _LEVERAGE_TITLE not in lines
+    assert lines == [_SECTION, "", _FILE_LINE, "", *_STRATEGY_ROWS, ""]
+
+
+def test_lines_add_nothing_when_params_and_sweep_are_empty(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    content = _content(0.12, "2026-11-28")
+    content["params"] = {}
+    content["regime_leverage_sweep"] = []
+    _write(result_dir, "2026-11-30", content)
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines == [_SECTION, "", _FILE_LINE, "", *_STRATEGY_ROWS, ""]
 
 
 def test_lines_no_data_when_dir_is_none():
@@ -179,6 +304,25 @@ def test_report_other_text_and_trend_unchanged(tmp_path):
     without = _report(tmp_path, None)
 
     # 生成日時の行（3行目）だけは回ごとに変わるので比べない
+    assert _without_section(text)[:2] == _without_section(without)[:2]
+    assert _without_section(text)[3:] == _without_section(without)[3:]
+    row = parse_monthly_report(text, "2026-12")
+    assert row is not None
+    assert row == parse_monthly_report(without, "2026-12")
+    assert parse_monthly_market_rows(text, "2026-12") == parse_monthly_market_rows(
+        without, "2026-12"
+    )
+
+
+def test_report_with_params_and_sweep_keeps_trend_unchanged(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-12-05", _full_content(0.12, "2026-12-04"))
+
+    text = _report(tmp_path, str(result_dir))
+    without = _report(tmp_path, None)
+
+    assert _PARAMS_LINE in text
+    assert _LEVERAGE_TITLE in text
     assert _without_section(text)[:2] == _without_section(without)[:2]
     assert _without_section(text)[3:] == _without_section(without)[3:]
     row = parse_monthly_report(text, "2026-12")
