@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from src.reporting.monthly_format import _f2, _pct, _pt, _value
+from src.reporting.monthly_format import _f2, _pct, _pt, _value, _yen
 
 
 @pytest.mark.parametrize(
@@ -50,6 +50,19 @@ def test_pt(val, expected):
 )
 def test_f2(val, expected):
     assert _f2(val) == expected
+
+
+@pytest.mark.parametrize(
+    ("val", "expected"),
+    [
+        (0, "0"),
+        (999.6, "1,000"),
+        (1234567.4, "1,234,567"),
+        (-1234567.4, "-1,234,567"),
+    ],
+)
+def test_yen(val, expected):
+    assert _yen(val) == expected
 
 
 def _value_before(value):
