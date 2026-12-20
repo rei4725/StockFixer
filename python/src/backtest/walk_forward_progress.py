@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from src.utils.japan_time import JAPAN_TIMEZONE
+from src.utils.japan_time import JAPAN_TIMEZONE, iso_week_name
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -31,8 +31,7 @@ _TARGETS_KEY = "_targets"
 def week_key_at(moment: Optional[datetime] = None) -> str:
     """その時点の ISO 週の鍵（例: 2026-W46）を JST で返す。"""
     now = moment.astimezone(_JST) if moment is not None else datetime.now(_JST)
-    iso = now.isocalendar()
-    return f"{iso.year}-W{iso.week:02d}"
+    return iso_week_name(now)
 
 
 def partial_path(report_dir: Path, week_key: str) -> Path:
