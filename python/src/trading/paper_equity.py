@@ -63,9 +63,13 @@ from src.trading.paper_weekly_backfill import (
     write_week_file_unless_worse,
 )
 from src.trading.paper_weekly_regime import (
+    BENCHMARK_CURRENCY_KEY,
     CORE_SOURCE,
     CORE_SOURCE_KEY,
+    USD,
     RegimeCoreSeries,
+    RegimeCoreWeek,
+    benchmark_in_core_currency,
     drop_unread_core_mark,
     fill_us_core_weeks,
     load_regime_core,
@@ -259,6 +263,8 @@ def compute_weekly_results(
         落ち込みを null にして欠けとする（#2702）。
         pending_split_step は、週に持つのに生の終値に記録待ちの分割の比の段差がある銘柄。
         あれば同じく欠けとする（#3302）
+        us の行の benchmark_currency は、比べる指数の騰落と落ち込みを測った通貨。核の週は
+        ドル円で円に直した JPY、ドル円の無い核の週と約定の週は USD（#3710）
     """
     day = pd.Timestamp(as_of)
     # 直前の金曜（as_of が金曜なら1週前）
@@ -342,6 +348,7 @@ def compute_weekly_results(
                 weekly_return = exposure = max_exposure = curve = None
 
         core_source: Optional[str] = None
+        core: Optional[RegimeCoreWeek] = None
         # 週の終わりより後の約定は数えず、後から入った約定で前の週の核の行を消さない（#3703）
         filled_by_week_end = not market_orders.empty and bool(
             (market_orders["filled_at"] <= week_end).any()
@@ -362,6 +369,15 @@ def compute_weekly_results(
             base_day,
             (week_end + pd.Timedelta(days=1)).date().isoformat(),
         )
+        bench_closes = (
+            None if curve is None else benchmark_closes(benchmark_close_loader, ticker, curve.index)
+        )
+        currency = USD
+        if core is not None:
+            # 核の評価額は円なので、比べる指数もドル円で円に直す（#3710）
+            benchmark_return, bench_closes, currency = benchmark_in_core_currency(
+                core, benchmark_return, bench_closes
+            )
         excess_unscaled = (
             None
             if weekly_return is None or benchmark_return is None
@@ -390,17 +406,11 @@ def compute_weekly_results(
             "missing_week_end_close": missing_week_end_close,
             "split_fetch_failed": split_failed,
             "pending_split_step": pending_split,
-            **drawdown_fields(
-                curve,
-                (
-                    None
-                    if curve is None
-                    else benchmark_closes(benchmark_close_loader, ticker, curve.index)
-                ),
-            ),
+            **drawdown_fields(curve, bench_closes),
         }
         if market == "us":
             markets[market][CORE_SOURCE_KEY] = core_source
+            markets[market][BENCHMARK_CURRENCY_KEY] = currency
 
     result: dict[str, Any] = {
         "week": week_name(week_end),
