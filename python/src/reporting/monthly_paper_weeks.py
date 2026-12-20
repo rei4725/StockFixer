@@ -9,6 +9,8 @@ monthly_report_trend.py は知らない節を読み飛ばすので、月報の�
 年率・Calmar とベンチマークの同じ3つ（#2209 の6つ）の2つ目の表を置く（#3502）。1列目は市場で、
 落ち込みと年率は百分率、Calmar は小数2桁、欠けは N/A。どの市場にも値の無い月は表を出さない。
 cores.allocation のある週は market が allocation の行を両方の表に出す（#3693。null・鍵の無い週は無し）。
+core_source が regime_leverage_log の行だけ、両方の表の市場の欄を「us（核 regime の評価額）」のように
+Discord の文（paper_weekly_summary.py）と同じ語の印つきで書く。鍵の無い週と null の週は今のまま（#3731）。
 """
 
 from __future__ import annotations
@@ -34,11 +36,20 @@ _DD_HEADER = (
     "| 市場 | 週 | 最大の落ち込み | 年率 | Calmar "
     "| ベンチマークの最大の落ち込み | ベンチマークの年率 | ベンチマークの Calmar |"
 )
+# 市場の行を核 regime の評価額で書いた印の値と、市場の欄に足す語（#3694 の Discord の文と同じ語。#3731）
+_CORE_SOURCE = "regime_leverage_log"
+_CORE_SOURCE_MARK = "（核 regime の評価額）"
 
 
 def _fills(value: Any) -> str:
     number = _value(value)
     return "N/A" if number is None else str(int(number))
+
+
+def _market(row: Any) -> str:
+    """市場の欄。core_source が regime_leverage_log の行だけ印を足す（#3731）。"""
+    mark = _CORE_SOURCE_MARK if row.core_source == _CORE_SOURCE else ""
+    return f"{row.market}{mark}"
 
 
 def _drawdown_lines(df: pd.DataFrame) -> list[str]:
@@ -57,7 +68,7 @@ def _drawdown_lines(df: pd.DataFrame) -> list[str]:
             _f2(_value(getattr(r, m))) if "calmar" in m else _pct(_value(getattr(r, m)))
             for m in DRAWDOWN_METRICS
         ]
-        rows.append(f"| {r.market} | {r.week} | " + " | ".join(cells) + " |")
+        rows.append(f"| {_market(r)} | {r.week} | " + " | ".join(cells) + " |")
     return [_DD_TITLE, "", _DD_HEADER, "|---|---|---|---|---|---|---|---|", *rows, ""]
 
 
@@ -70,7 +81,7 @@ def paper_weeks_lines(paper_dir: str, target_month: str) -> list[str]:
     if df.empty:
         return lines + [_NO_DATA, ""]
     rows = [
-        f"| {r.week} | {r.market} | {r.start or 'N/A'} | {r.end} "
+        f"| {r.week} | {_market(r)} | {r.start or 'N/A'} | {r.end} "
         f"| {_pct(_value(r.weekly_return))} | {_pct(_value(r.benchmark_return))} "
         f"| {_pct(_value(r.excess_return))} | {_pct(_value(r.exposure))} "
         f"| {_pct(_value(r.max_exposure))} | {_fills(r.fills)} |"
