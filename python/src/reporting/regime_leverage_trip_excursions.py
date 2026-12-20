@@ -29,6 +29,8 @@ _EXCURSION_COLUMNS = [
     "best_change",
     "min_stop_cushion",
     "min_stop_cushion_date",
+    "min_maintenance_ratio",
+    "min_maintenance_ratio_date",
 ]
 
 logger = get_logger(__name__)
@@ -49,6 +51,7 @@ def _excursion_record(
     equity_at_entry = entry_equity_jpy(entry)
     changes: list[tuple[float, str]] = []
     cushions: list[tuple[float, str]] = []
+    ratios: list[tuple[float, str]] = []
     for row in trip_rows:
         day = to_jst_date(row.executed_at).isoformat()
         change = _change_from_entry(row.equity_now_jpy, equity_at_entry)
@@ -61,8 +64,12 @@ def _excursion_record(
         )
         if cushion is not None:
             cushions.append((cushion, day))
+        ratio = getattr(row, "maintenance_ratio", None)
+        if ratio is not None:
+            ratios.append((float(ratio), day))
     worst, worst_date = _lowest(changes)
     min_cushion, min_cushion_date = _lowest(cushions)
+    min_ratio, min_ratio_date = _lowest(ratios)
     return {
         "entry_date": to_jst_date(entry.executed_at).isoformat(),
         "exit_date": to_jst_date(exit_row.executed_at).isoformat() if exit_row else None,
@@ -73,11 +80,14 @@ def _excursion_record(
         "best_change": max(c for c, _ in changes) if changes else None,
         "min_stop_cushion": min_cushion,
         "min_stop_cushion_date": min_cushion_date,
+        "min_maintenance_ratio": min_ratio,
+        "min_maintenance_ratio_date": min_ratio_date,
     }
 
 
 def build_regime_leverage_trip_excursions(rows: Iterable[RegimeLeverageLogRow]) -> pd.DataFrame:
-    """1往復ごとに、建玉の間の最悪と最良の増減率と、損切りの線までの最小の余地を1行にした表を返す。
+    """1往復ごとに、建玉の間の最悪と最良の増減率と、損切りの線までの最小の余地と、最小の維持率を
+    1行にした表を返す。
 
     - 往復の組み方は iter_regime_round_trips（往復の表と共通）。行を id の順に並べ、regime_entry の
       行から次の action == "exit" の行までを1往復にする。決済の前で終わる建玉、決済の行の無いまま
@@ -90,6 +100,8 @@ def build_regime_leverage_trip_excursions(rows: Iterable[RegimeLeverageLogRow]) 
       worst_change・best_change は往復の行の equity_now_jpy / 建てたときの評価額 - 1 の最小・最大
     - min_stop_cushion は往復の行の spy_price_usd * usdjpy_rate / stop_price_jpy - 1 の最小。
       値の無い行は飛ばし、全部無ければ空にする。分割の比では直さない（建てた日の単位のまま）
+    - min_maintenance_ratio は往復の行の maintenance_ratio（記録された維持率、安値で測った値）の
+      最小。値の無い行（週次の行など）は飛ばし、全部無ければ空にする。線の値とは比べない
     - 日付は日本時間の日付で、同じ値が複数あれば最初の行の日付
     - 日次の回の行（daily_noop）の評価額と SPY の値はその日の安値で測った値なので、最悪の値は
       安値で測った値になる

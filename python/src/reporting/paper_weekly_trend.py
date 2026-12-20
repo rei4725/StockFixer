@@ -24,6 +24,8 @@
   ごとに分けて取る（印の無い週は鍵なしも null も1つの群）
 - 超過の騰落率の累計も、市場・excess_basis・core_source の組ごとに分けて取り、核 regime の週と
   紙の約定の週を1本に混ぜない（#3704。core_source の印の無い週は週の累計と同じ1つの群）
+- core_source の次に、us の行の比べる指数の通貨 benchmark_currency（JPY / USD）を置く（#3749）。
+  鍵の無い週と null の週は空。累計の分け方には使わない
 """
 
 import math
@@ -60,13 +62,15 @@ _BASE_COLUMNS = (
     _KEY_COLUMNS
     + ["benchmark_ticker"]
     + list(RETURN_METRICS)
-    + ["excess_basis", "core_source", "fills", "partial_week"]
+    + ["excess_basis", "core_source", "benchmark_currency", "fills", "partial_week"]
     + list(DRAWDOWN_METRICS)
 )
 CUM_WEEKLY_COLUMN = "cum_weekly_return"
 CUM_EXCESS_COLUMN = "cum_excess_return"
 # us の行を核 regime の評価額で書いたかの印の列（書く側の鍵と同じ名前。#3694）
 CORE_SOURCE_COLUMN = "core_source"
+# us の行の比べる指数の通貨の列（書く側の鍵と同じ名前。JPY / USD。#3710・#3749）
+BENCHMARK_CURRENCY_COLUMN = "benchmark_currency"
 _NO_BASIS = "__no_basis__"
 _NO_CORE_SOURCE = "__no_core_source__"
 # 表の右端に置く銘柄の数の列（#2062）。書く側の並びの長さで、鍵の無い古い週は空
@@ -97,6 +101,7 @@ def _row(report: dict, market: str, section: dict) -> dict:
         "benchmark_ticker": _text(section.get("benchmark_ticker")),
         "excess_basis": _text(section.get("excess_basis")),
         CORE_SOURCE_COLUMN: _text(section.get(CORE_SOURCE_COLUMN)),
+        BENCHMARK_CURRENCY_COLUMN: _text(section.get(BENCHMARK_CURRENCY_COLUMN)),
         "fills": finite_number(section.get("fills")),
         "partial_week": bool_or_none(section.get("partial_week")),
     }
