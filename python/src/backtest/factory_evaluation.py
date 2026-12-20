@@ -15,7 +15,7 @@ import pandas as pd
 from src.backtest.factory_aggregation import SymbolMetrics, aggregate_symbol_metrics
 from src.backtest.factory_portfolio import build_portfolio_equity
 from src.backtest.factory_significance import annualized_sharpe, daily_returns
-from src.backtest.metrics import _max_drawdown
+from src.backtest.metrics import max_drawdown
 from src.backtest.types import FactoryEvaluation, FactoryHypothesis
 
 
@@ -47,7 +47,7 @@ def build_evaluation(
     else:
         returns = daily_returns(equity)
         portfolio_sharpe = annualized_sharpe(returns)
-        portfolio_dd = _max_drawdown(equity)
+        portfolio_dd = max_drawdown(equity)
 
     return FactoryEvaluation(
         hypothesis=hypothesis,

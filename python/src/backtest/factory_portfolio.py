@@ -18,7 +18,7 @@ from typing import Sequence
 import numpy as np
 import pandas as pd
 
-from src.backtest.metrics import _max_drawdown
+from src.backtest.metrics import max_drawdown
 
 # まだ記録が始まっていない日付は「建玉を持たず現金のまま」とみなす正規化 equity。
 _CASH_LEVEL = 1.0
@@ -76,4 +76,4 @@ def portfolio_max_drawdown(curves: Sequence[pd.Series], initial_cash: float) -> 
     equity = build_portfolio_equity(curves, initial_cash)
     if equity.empty:
         return math.nan
-    return _max_drawdown(equity)
+    return max_drawdown(equity)

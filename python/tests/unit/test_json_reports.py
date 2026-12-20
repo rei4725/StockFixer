@@ -201,6 +201,23 @@ def _assert_dated_reader_keeps_result_and_warnings(tmp_path, caplog, module, rea
     assert messages[2] == f"{label}の名前の形が違うため飛ばす: {tmp_path / 'notes.json'}"
 
 
+def test_read_dated_json_files_uses_given_logger_and_label(tmp_path, caplog):
+    def reader(directory: str) -> list[tuple[str, dict]]:
+        return json_reports.read_dated_json_files(directory, "テストの記録", _LOGGER)
+
+    holder = type("Holder", (), {"logger": _LOGGER})
+    _assert_dated_reader_keeps_result_and_warnings(tmp_path, caplog, holder, reader, "テストの記録")
+
+
+def test_dated_json_name_pattern_matches_only_dates():
+    pattern = json_reports.DATED_JSON_NAME_PATTERN
+    match = pattern.match("2026-01-02.json")
+    assert match is not None and match.group(1) == "2026-01-02"
+    assert pattern.match("notes.json") is None
+    assert pattern.match("2026-01-02.txt") is None
+    assert pattern.match("x2026-01-02.json") is None
+
+
 def test_read_drift_check_files_keeps_result_and_warnings(tmp_path, caplog):
     _assert_dated_reader_keeps_result_and_warnings(
         tmp_path,
