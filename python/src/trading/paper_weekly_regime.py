@@ -12,6 +12,8 @@
 - 核の記録の始まりより前の週は載せない（None を返し、us は今までの行のまま）
 - 評価額は円なので、比べる指数（ドル建て）も同じ行のドル円で円に直す（#3710）。前週の終わりか
   週の終わりの評価額の行にドル円が無い週は、今のドルの比べ方のまま残す（印は BENCHMARK_CURRENCY_KEY）
+- 直す前にドルの指数と比べて書いた核の週（印の欄の無い週）は、見直しの週の外でも円の比べに
+  書き直す（#3730）
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ __all__ = [
     "fill_us_core_weeks",
     "load_regime_core",
     "regime_core_week",
+    "rewrite_us_core_weeks_in_jpy",
 ]
 _WEEK_FILE = re.compile(r"^\d{4}-W\d{2}\.json$")
 # us の行に、比べる指数の騰落と落ち込みをどの通貨で測ったかを書く欄（#3710）
@@ -232,3 +235,40 @@ def fill_us_core_weeks(output_dir: str, compute_week: Callable[[date], dict[str,
             write_week_file(output_dir, data)
         except Exception:
             logger.error("週の成績の us の核の埋め直し失敗: %s", name, exc_info=True)
+
+
+def rewrite_us_core_weeks_in_jpy(
+    output_dir: str, compute_week: Callable[[date], dict[str, Any]]
+) -> None:
+    """直す前にドルの指数と比べて書いた核の us の週を、円の比べに書き直す（#3730）。
+
+    us の行が核の印で benchmark_currency の鍵の無い週だけを計算し直す。計算し直した us の行が
+    核の値で JPY のときだけ us の行を置き換え、そうでなければ今の行に USD の印だけを足す。
+    us 以外の市場の行・週の元手・cores の行は書き換えない。
+    """
+    if not os.path.isdir(output_dir):
+        return
+    for name in sorted(os.listdir(output_dir)):
+        if not _WEEK_FILE.match(name):
+            continue
+        path = os.path.join(output_dir, name)
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            us = (data.get("markets") or {}).get("us")
+            if (
+                not isinstance(us, dict)
+                or us.get(CORE_SOURCE_KEY) != CORE_SOURCE
+                or BENCHMARK_CURRENCY_KEY in us
+            ):
+                continue
+            week_end = date.fromisoformat(data["end"])
+            new_us = compute_week(week_end + timedelta(days=1))["markets"]["us"]
+            rewritable = (
+                new_us.get(CORE_SOURCE_KEY) == CORE_SOURCE
+                and new_us.get(BENCHMARK_CURRENCY_KEY) == JPY
+            )
+            data["markets"]["us"] = new_us if rewritable else {**us, BENCHMARK_CURRENCY_KEY: USD}
+            write_week_file(output_dir, data)
+        except Exception:
+            logger.error("週の成績の us の核の円の比べへの書き直し失敗: %s", name, exc_info=True)
