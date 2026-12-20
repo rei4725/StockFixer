@@ -36,6 +36,15 @@ STRATEGY_KEYS = (
     "buy_and_hold_spy",
 )
 YEARLY_COLUMNS = ("year",) + STRATEGY_KEYS
+# index_strategies_report.allocation_ratio_sweep の行の欄の写し（#3711）
+ALLOCATION_RATIO_COLUMNS = (
+    "lev_ratio",
+    "rebalance_days",
+    "cagr",
+    "max_drawdown",
+    "calmar",
+    "max_recovery_days",
+)
 # index_strategies_report.regime_exposure_stats の行の欄の写し（#3158）
 EXPOSURE_COLUMNS = ("speed", "exposure", "entries", "exits", "avg_holding_days")
 # index_strategies_report.tail_returns の鍵の写し（#3221）
@@ -107,6 +116,16 @@ def build_yearly_table(report: dict[str, Any]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(YEARLY_COLUMNS))
 
 
+def build_allocation_ratio_table(report: dict[str, Any]) -> pd.DataFrame:
+    """allocation_ratio_sweep の TQQQ の割合ごと（行）の、年率・最大の落ち込み・Calmar・
+    戻るまでの日数の表。行の並びは JSON のまま。鍵の無い古い結果では列だけの空の表（#3711）。"""
+    rows = [
+        {key: (entry or {}).get(key) for key in ALLOCATION_RATIO_COLUMNS}
+        for entry in report.get("allocation_ratio_sweep") or []
+    ]
+    return pd.DataFrame(rows, columns=list(ALLOCATION_RATIO_COLUMNS))
+
+
 def build_exposure_table(report: dict[str, Any]) -> pd.DataFrame:
     """regime_exposure_stats の判定の速さごと（行）の、持った日の割合・入った回の数・出た回の数・
     平均の保有日数の表。鍵の無い古い結果では列だけの空の表（#3158）。"""
@@ -143,6 +162,7 @@ TABLE_BUILDERS: dict[str, Callable[[dict[str, Any]], pd.DataFrame]] = {
     "leverage": build_leverage_table,
     "variants": build_variants_table,
     "yearly": build_yearly_table,
+    "allocation_ratio": build_allocation_ratio_table,
     "exposure": build_exposure_table,
     "tail": build_tail_table,
     "stop_exits": build_stop_exits_table,
@@ -150,7 +170,8 @@ TABLE_BUILDERS: dict[str, Callable[[dict[str, Any]], pd.DataFrame]] = {
 
 
 def build_index_strategies_table(report: dict[str, Any], table: str) -> pd.DataFrame:
-    """table（strategies・leverage・variants・yearly・exposure・tail・stop_exits）の表を返す。
+    """table（strategies・leverage・variants・yearly・allocation_ratio・exposure・tail・
+    stop_exits）の表を返す。
 
     Raises:
         ValueError: table が知らない名前のとき
