@@ -7,6 +7,8 @@
 
 - 行の日は executed_at の UTC の日付（米国の足の日）。同じ日に複数の行があれば id の大きい行
 - 日次の回の行（daily_noop）の値はその日の安値で測った値なので、落ち込みは終値より深めに出る
+- 金曜の行が無い週は、その後の土日に落ちた週次の回の行を金曜の値に使う。それも無く持ち高の
+  ある週は、木曜以前の行で測らず週の騰落を null にして WARNING を出す（#3790）
 - 週の騰落は前週の最終営業日の評価額から週の金曜の評価額まで。投資比率は週の各営業日の
   前日の引けの持ち高の時価 ÷ 評価額（paper_equity の _daily_exposure と同じ数え方）
 - 核の記録の始まりより前の週は載せない（None を返し、us は今までの行のまま）
@@ -57,6 +59,7 @@ _WEEK_FILE = re.compile(r"^\d{4}-W\d{2}\.json$")
 BENCHMARK_CURRENCY_KEY = "benchmark_currency"
 USD = "USD"
 JPY = "JPY"
+_DAILY_REASON = "daily_noop"
 
 
 @dataclass(frozen=True)
@@ -68,6 +71,8 @@ class RegimeCoreSeries:
     trade_days: tuple[pd.Timestamp, ...]
     # 各日の行のドル円（行に無ければ NaN）。None なら円に直さない（#3710）
     fx: Optional[pd.Series] = None
+    # True なら週の終わりと前週の終わりの金曜に行の無い週の騰落を null にする（#3790）
+    needs_week_end_row: bool = False
 
 
 @dataclass(frozen=True)
@@ -101,23 +106,48 @@ def _gross(row: Any) -> float:
     return abs(shares) * float(spy) * float(fx)
 
 
+def _late_week_end(day: pd.Timestamp, row: Any) -> Optional[pd.Timestamp]:
+    """UTC の土日に落ちた週次の回の行なら、その行が判定した金曜を返す（#3790）。
+
+    週次の回（土 06:30 JST）を土曜 09:00 JST より後に補うと、行の日は UTC の土曜か日曜になる。
+    日次の回の行（daily_noop）は週次の行ではないので None。
+    """
+    if day.weekday() < 5 or getattr(row, "reason", None) == _DAILY_REASON:
+        return None
+    return day - pd.Timedelta(days=day.weekday() - 4)
+
+
 def build_regime_core_series(rows: Iterable[Any]) -> Optional[RegimeCoreSeries]:
-    """regime_leverage_log の行から日次の系列を作る。行が無ければ None。"""
+    """regime_leverage_log の行から日次の系列を作る。行が無ければ None。
+
+    金曜に行が無く、その後の土日に週次の回の行があれば、その行を金曜の値にも使う（#3790）。
+    記録の始まりより前の金曜には寄せない（記録の始まりより前の週は今までどおり載せない）。
+    """
     by_day: dict[pd.Timestamp, Any] = {}
+    late: dict[pd.Timestamp, Any] = {}
     trades: list[pd.Timestamp] = []
     for row in sorted(rows, key=lambda r: r.id):
         day = _utc_day(row.executed_at)
         by_day[day] = row
+        friday = _late_week_end(day, row)
+        if friday is not None:
+            late[friday] = row
         if row.action in ("entry", "exit"):
             trades.append(day)
     if not by_day:
         return None
+    first = min(by_day)
+    for friday, row in late.items():
+        if friday >= first and friday not in by_day:
+            by_day[friday] = row
     days = sorted(by_day)
     index = pd.DatetimeIndex(days)
     equity = pd.Series([float(by_day[d].equity_now_jpy) for d in days], index=index)
     gross = pd.Series([_gross(by_day[d]) for d in days], index=index)
     fx = pd.Series([_fx(by_day[d]) for d in days], index=index)
-    return RegimeCoreSeries(equity=equity, gross=gross, trade_days=tuple(trades), fx=fx)
+    return RegimeCoreSeries(
+        equity=equity, gross=gross, trade_days=tuple(trades), fx=fx, needs_week_end_row=True
+    )
 
 
 def _fx(row: Any) -> float:
@@ -128,6 +158,23 @@ def _fx(row: Any) -> float:
 def _on_days(series: pd.Series, days: pd.DatetimeIndex) -> pd.Series:
     """各日の、その日以前の最後の値を返す。"""
     return series.reindex(series.index.union(days)).ffill().reindex(days)
+
+
+def _missing_week_end_rows(
+    core: RegimeCoreSeries, gross: pd.Series, base_day: pd.Timestamp, week_end: pd.Timestamp
+) -> list[str]:
+    """前週の終わりと週の終わりのうち、行が無く、前の行で持ち高のある日を返す（#3790）。
+
+    前の行で持ち高が 0 なら、評価額は現金のままで前の値で埋めても変わらないので欠けにしない。
+    needs_week_end_row の無い系列（allocation など）は確かめない。
+    """
+    if not core.needs_week_end_row:
+        return []
+    return [
+        d.date().isoformat()
+        for d in (base_day, week_end)
+        if d not in core.equity.index and gross.loc[d] != 0
+    ]
 
 
 def regime_core_week(
@@ -154,8 +201,18 @@ def regime_core_week(
     fx_return = None
     if fx is not None and pd.notna(fx.loc[base_day]) and pd.notna(fx.loc[week_end]):
         fx_return = float(fx.loc[week_end]) / float(fx.loc[base_day]) - 1
+    weekly_return = end_value / base_value - 1 if base_value > 0 else None
+    missing = _missing_week_end_rows(core, gross, base_day, week_end)
+    if missing:
+        # 木曜以前の行を前の値で埋めた金曜で測ると、金曜の動きを落とす（#3790）
+        logger.warning(
+            "核の regime: 金曜の引けを判定した行が無いため週 %s の騰落を null にする: %s",
+            week_end.date().isoformat(),
+            missing,
+        )
+        weekly_return = fx_return = None
     return RegimeCoreWeek(
-        weekly_return=end_value / base_value - 1 if base_value > 0 else None,
+        weekly_return=weekly_return,
         exposure=float(ratio.mean()) if not ratio.empty else None,
         max_exposure=float(ratio.max()) if not ratio.empty else None,
         fills=sum(1 for day in core.trade_days if week_start <= day <= week_end),
