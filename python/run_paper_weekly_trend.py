@@ -23,6 +23,7 @@ from src.reporting.paper_weekly_trend import (
 )
 from src.reporting.regime_leverage_trend import (
     build_regime_leverage_equity_series,
+    build_regime_leverage_shares_series,
     build_regime_weekly_returns,
 )
 from src.trading.regime_leverage_strategy.repository import load_regime_leverage_log
@@ -65,9 +66,12 @@ def parse_args():
 
 def _with_regime_weekly_return(df: pd.DataFrame) -> pd.DataFrame:
     """紙の週の表の右端に、同じ週の紙のレジームレバレッジの騰落の列を足す（#3177）。"""
-    equity = build_regime_leverage_equity_series(load_regime_leverage_log())
+    rows = list(load_regime_leverage_log())
+    equity = build_regime_leverage_equity_series(rows)
+    # 週の境の土日に週次の回の行が無く持ち高のある週は空にするため、持ち高も渡す（#3797）
+    shares = build_regime_leverage_shares_series(rows)
     weeks = df[["week", "start", "end"]].drop_duplicates("week").itertuples(index=False)
-    regime = build_regime_weekly_returns(equity, [tuple(w) for w in weeks])
+    regime = build_regime_weekly_returns(equity, [tuple(w) for w in weeks], shares=shares)
     merged = df.merge(regime, on="week", how="left")
     merged.index = df.index
     return merged
