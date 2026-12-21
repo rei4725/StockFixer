@@ -17,6 +17,8 @@ from typing import Any, Optional
 import pandas as pd
 
 from config.settings import PAPER_INITIAL_BALANCE
+from src.domain.business_days import count_business_days_behind, previous_jp_business_day
+from src.domain.market_close import MARKET_CLOSE
 from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper import settle_outcome as so
@@ -76,6 +78,18 @@ def _today_jst() -> date:
 def _now_jst() -> datetime:
     """約定のジョブを回した時刻（JST、tz つき）。足が引けたかの判定に使う。テストで差し替える"""
     return now_jst()
+
+
+def _jp_days_behind_close(bar_date: date) -> int:
+    """足の日が、引けた最後の東証の営業日から何営業日遅れているか（#3773）
+
+    今が引けの後なら今日まで、前なら前の営業日までを数える。土日と休場日は数えない。
+    日付は _today_jst（7暦日の上限と同じ「今日」）、時刻は _now_jst で見る。
+    """
+    today = _today_jst()
+    after_close = _now_jst().time() >= MARKET_CLOSE["jp"][1]
+    base = today if after_close else previous_jp_business_day(today)
+    return count_business_days_behind(bar_date, base, "jp")
 
 
 def _settled_at_utc() -> datetime:
@@ -427,6 +441,32 @@ class PaperBroker(BrokerBase):
         if math.isnan(close) or (_today_jst() - bar_date).days > _PRICE_MAX_AGE_DAYS:
             logger.warning(f"[paper] {sym}: 終値が NaN か古い（最後の足={bar_date}、評価できない）")
             return math.nan
+        return self._refetch_if_behind(sym, close, bar_date)
+
+    def _refetch_if_behind(self, sym: str, close: float, bar_date: date) -> float:
+        """足が引けた最後の東証の営業日より古ければ1回だけ取り直し、日付の新しい方を返す（#3773）
+
+        取り直しが例外・空・NaN・古い日付なら1回目の値に戻る。まだ古ければ遅れの営業日数を
+        WARNING に出して値は使う（NaN にすると SL/TP の判定から外れ、損切りを確実に逃すため）。
+        """
+        behind = _jp_days_behind_close(bar_date)
+        if behind == 0:
+            return close
+        try:
+            hist = self._market_data.get_ohlcv(f"{sym}.T", "2d")
+            if not hist.empty:
+                new_close = float(hist["Close"].iloc[-1])
+                new_date = _bar_date_jst(hist.index[-1])
+                if not math.isnan(new_close) and new_date > bar_date:
+                    close, bar_date = new_close, new_date
+                    behind = _jp_days_behind_close(bar_date)
+        except Exception:
+            logger.warning("[paper] %s: 終値の取り直しに失敗", sym, exc_info=True)
+        if behind > 0:
+            logger.warning(
+                f"[paper] {sym}: 終値が引けた最後の営業日より古いまま使う"
+                f"（最後の足={bar_date}、{behind}営業日遅れ）"
+            )
         return close
 
     def get_short_positions(self) -> list[dict[str, Any]]:
