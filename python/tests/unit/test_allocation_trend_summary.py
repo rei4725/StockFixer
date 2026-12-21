@@ -66,6 +66,58 @@ def test_summary_peak_date_is_last_of_ties():
     assert df.iloc[0]["next_due_date"] == "2027-01-07"
 
 
+def test_summary_weight_columns_by_hand():
+    snapshots, trend = _trend()
+
+    df = build_allocation_summary(trend, snapshots, 2, None, None, None)
+
+    row = df.iloc[0]
+    # 比率は 0.8, 960/1160, 540/950, 660/1070、目安 0.8 からの差の絶対値の最大は 3日目
+    assert row["last_tqqq_weight"] == pytest.approx(660 / 1070)
+    assert row["last_weight_gap"] == pytest.approx(660 / 1070 - 0.8)
+    assert row["max_abs_weight_gap"] == pytest.approx(0.8 - 540 / 950)
+
+
+def test_summary_weight_columns_skip_missing_days():
+    snapshots, trend = _trend()
+    trend = trend.copy()
+    trend["tqqq_weight"] = [0.8, 960 / 1160, 540 / 950, None]
+    trend["weight_gap"] = [0.0, 960 / 1160 - 0.8, 540 / 950 - 0.8, None]
+
+    row = build_allocation_summary(trend, snapshots, 2, None, None, None).iloc[0]
+
+    # 最後の日が空なので、値のある最後の日（3日目）の値
+    assert row["last_tqqq_weight"] == pytest.approx(540 / 950)
+    assert row["last_weight_gap"] == pytest.approx(540 / 950 - 0.8)
+    assert row["max_abs_weight_gap"] == pytest.approx(0.8 - 540 / 950)
+
+
+def test_summary_weight_columns_empty_when_all_missing():
+    snapshots, trend = _trend()
+    trend = trend.copy()
+    trend["tqqq_weight"] = [None] * 4
+    trend["weight_gap"] = [None] * 4
+
+    row = build_allocation_summary(trend, snapshots, 2, None, None, None).iloc[0]
+
+    assert row["last_tqqq_weight"] is None
+    assert row["last_weight_gap"] is None
+    assert row["max_abs_weight_gap"] is None
+    # 今の列の値は変わらない
+    assert row["equity_last"] == 1070.0
+    assert row["next_due_date"] == "2028-01-07"
+
+
+def test_summary_weight_columns_before_benchmark():
+    idx = SUMMARY_COLUMNS.index("next_due_date")
+    assert SUMMARY_COLUMNS[idx + 1 : idx + 4] == [
+        "last_tqqq_weight",
+        "last_weight_gap",
+        "max_abs_weight_gap",
+    ]
+    assert SUMMARY_COLUMNS[idx + 4] == "benchmark_symbol"
+
+
 def test_summary_without_rows_is_empty_with_columns():
     df = build_allocation_summary(pd.DataFrame(columns=TREND_COLUMNS), [], 2, None, None, None)
 

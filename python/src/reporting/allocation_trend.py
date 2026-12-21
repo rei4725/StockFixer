@@ -14,7 +14,8 @@ tqqq_split_factor・shy_split_factor を渡すと各行の株数に executed_at 
   最高値が 0 以下の日は空にする
 
 build_allocation_summary は、この表を期間を通した騰落・落ち込み・年率・Calmar と次の建て直しの
-期日の1行にする（#3391）。
+期日の1行にする（#3391）。最後の日の TQQQ の比率・目安からの差と、期間の目安からの差の絶対値の
+最大も並べる（#3793）。
 
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
@@ -147,6 +148,9 @@ SUMMARY_COLUMNS = [
     "snapshots",
     "last_executed_at",
     "next_due_date",
+    "last_tqqq_weight",
+    "last_weight_gap",
+    "max_abs_weight_gap",
     "benchmark_symbol",
     "benchmark_total_return",
     "benchmark_max_drawdown",
@@ -169,6 +173,10 @@ def align_benchmark_closes(closes: Optional[pd.Series], trend: pd.DataFrame) -> 
     return aligned.dropna().astype(float)
 
 
+def _last_value(values: pd.Series) -> Optional[float]:
+    return float(values.iloc[-1]) if not values.empty else None
+
+
 def build_allocation_summary(
     trend: pd.DataFrame,
     snapshots: Sequence[AllocationSnapshotRow],
@@ -189,6 +197,9 @@ def build_allocation_summary(
     peak_date は最高値を付けた日のうち最後の日、current_drawdown は 1 - 最後の評価額 / 最高値
     （最高値が 0 以下なら空）。next_due_date は最後の行の executed_at + 365 × rebalance_years 日の
     日付（trading/allocation_strategy/service.py の期日と同じ数え方）。
+    last_tqqq_weight・last_weight_gap は表の最後の日の tqqq_weight・weight_gap、
+    max_abs_weight_gap は期間の weight_gap の絶対値の最大で、建て直しまでの間に目安から
+    どれだけ傾いたかを読む（#3793）。値の無い日は飛ばし、全部無ければ空。
     benchmark_* は同じ期間の指数の買い持ちの名前・騰落・最大の落ち込み・年率で、呼ぶ側が
     計算した値を受け取る（#3659）。渡されなければ空。
     """
@@ -201,6 +212,8 @@ def build_allocation_summary(
     peak_date = trend["date"][equity.to_numpy() == peak].iloc[-1]
     last_executed_at = snapshots[-1].executed_at
     due_at = last_executed_at + timedelta(days=365 * rebalance_years)
+    weights = pd.to_numeric(trend["tqqq_weight"], errors="coerce").dropna()
+    gaps = pd.to_numeric(trend["weight_gap"], errors="coerce").dropna()
     record = {
         "first_date": trend["date"].iloc[0],
         "last_date": trend["date"].iloc[-1],
@@ -216,6 +229,9 @@ def build_allocation_summary(
         "snapshots": len(snapshots),
         "last_executed_at": last_executed_at.isoformat(),
         "next_due_date": due_at.date().isoformat(),
+        "last_tqqq_weight": _last_value(weights),
+        "last_weight_gap": _last_value(gaps),
+        "max_abs_weight_gap": float(gaps.abs().max()) if not gaps.empty else None,
         "benchmark_symbol": benchmark_symbol,
         "benchmark_total_return": benchmark_total_return,
         "benchmark_max_drawdown": benchmark_max_drawdown,
