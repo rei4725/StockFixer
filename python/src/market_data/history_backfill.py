@@ -12,6 +12,8 @@ DB に無い銘柄だけ、窓の頭の5年前から DB の最古の足の前日
 別の日に EMPTY_FETCH_LIMIT 回空だったら、本当に古い足が無いとみて「0本」で済みにする（#2692）。
 四本値の欠けた行は控えを書く前に落とし、控えの本数は落とした後の本数にする。全部の行が
 欠けたときは空の取得と同じく数え、済みにせず翌日以後に取り直す（#3054）。
+足を返した銘柄は、そのときの DB の最古の足を data/raw_history_backfill_unsaved.json に控え、
+次の回に最古の足が前へ動いていなければ（保存か後の工程が落ちた）済みの控えがあっても取り直す（#3769）。
 """
 
 from __future__ import annotations
@@ -40,6 +42,8 @@ EMPTY_FETCH_LIMIT = 3
 _LEDGER_NAME = "raw_history_backfill.json"
 _FAILED_NAME = "raw_history_backfill_failed.json"
 _EMPTY_NAME = "raw_history_backfill_empty.json"
+# 返した古い足の保存を待つ銘柄と、返したときの DB の最古の足（#3769）
+_UNSAVED_NAME = "raw_history_backfill_unsaved.json"
 # 埋め戻しの古い足は差分の道で取り直されない。一部の欠けは済みの控えのまま取り直さず、
 # 全部の行が欠けたときだけ済みにせず翌日以後に取り直す（#3054）
 _NAN_RETRY_NOTE = "埋め戻しの古い足。一部の欠けは取り直さず、全部欠けたら翌日以後に取り直す"
@@ -103,6 +107,11 @@ def _mark_done(key: str, note: str) -> None:
         if key in empty:
             del empty[key]
             _save_json(_empty_path(), empty, key)
+        # 取り直しで足が0本なら保存を待つものは無い。足を返すときは呼び出し元が控え直す（#3769）
+        unsaved = _load_json(_unsaved_path())
+        if key in unsaved:
+            del unsaved[key]
+            _save_json(_unsaved_path(), unsaved, key)
 
 
 def _mark_failed(key: str, day: str) -> None:
@@ -176,7 +185,7 @@ def backfill_old_bars(
         return None
     today = _today()
     with _lock:
-        if key in _load_ledger():
+        if key in _load_ledger() and not _still_unsaved(key, oldest):
             return None
         # 取得が例外で失敗した日と同じ日は取り直さない（翌日以後に取り直す）
         if _load_failed().get(key) == today:
@@ -223,4 +232,40 @@ def backfill_old_bars(
     if not got:
         logger.info(f"埋め戻す古い足が無かった: {key}")
         return None
+    # 保存は呼び出し元が後で行う。保存が落ちたら DB の最古の足は動かないので、次の回に取り直す（#3769）
+    _mark_unsaved(key, oldest)
     return bars
+
+
+def _still_unsaved(key: str, oldest: pd.Timestamp) -> bool:
+    """済みの控えのある銘柄の古い足が、まだ DB に入っていないかを返す（_lock の中で呼ぶ）。
+
+    取った足を返したときの DB の最古の足を控え、今の最古の足がそれより前へ動いていなければ
+    保存が落ちた（後の工程が落ちて保存されなかった・--fetch-only で保存しなかった）とみる。
+    """
+    unsaved = _load_json(_unsaved_path())
+    noted = unsaved.get(key)
+    if not isinstance(noted, str):
+        return False
+    try:
+        still = oldest.normalize() >= pd.Timestamp(noted).normalize()
+    except (TypeError, ValueError):
+        logger.error(f"埋め戻しの保存待ちの控えが読めない: {key}: {noted}", exc_info=True)
+        still = False
+    if still:
+        logger.warning(f"埋め戻した古い足が DB に無い（取り直す）: {key}（最古の足 {noted}）")
+        return True
+    del unsaved[key]
+    _save_json(_unsaved_path(), unsaved, key)
+    return False
+
+
+def _unsaved_path() -> str:
+    return os.path.join(os.path.dirname(_ledger_path()), _UNSAVED_NAME)
+
+
+def _mark_unsaved(key: str, oldest: pd.Timestamp) -> None:
+    with _lock:
+        unsaved = _load_json(_unsaved_path())
+        unsaved[key] = oldest.strftime("%Y-%m-%d")
+        _save_json(_unsaved_path(), unsaved, key)
