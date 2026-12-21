@@ -87,9 +87,9 @@ def test_fetch_error_is_not_marked_done_and_retried_next_day():
     assert "us/AAPL" in hb._load_ledger()
     assert "us/AAPL" not in hb._load_failed()
 
-    # 完了の後は取らない
+    # 完了して保存が通った後は取らない（保存が落ちて DB が浅いままなら取り直す。#3769）
     after = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
-    assert _run_on("2026-12-08", db_before, after) is None
+    assert _run_on("2026-12-08", _bars("2016-12-01", "2021-11-30"), after) is None
     assert after.call_count == 0
 
 
@@ -279,3 +279,37 @@ def test_non_dict_ledger_is_read_as_empty_and_fetches():
     out = _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), fetch)
     assert fetch.call_count == 1
     assert out is not None and not out.empty
+
+
+def test_backfill_is_retried_when_save_failed_and_db_is_still_shallow():
+    # #3769 取れた足の保存が例外を出したとき、DB の最古の足は取る前のまま。
+    # 次の日の回は控えが済みでも取り直す
+    db_before = _bars("2021-03-22", "2021-11-30")
+    first = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    assert _run_on("2026-12-06", db_before, first) is not None
+    second = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    out = _run_on("2026-12-07", db_before, second)
+    assert second.call_count == 1
+    assert out is not None and out.index.max() < pd.Timestamp("2021-03-22")
+
+
+def test_backfill_after_pipeline_step_error_is_retried_next_run():
+    # #3769 取得の後の工程が例外を出して足が捨てられた銘柄も、DB は浅いままなので取り直す。
+    # 同じ日の次の回でも取り直す（--fetch-only の回の後の通常の回など）
+    db_before = _bars("2021-03-22", "2021-11-30")
+    first = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    _run_on("2026-12-06", db_before, first)
+    second = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    _run_on("2026-12-06", db_before, second)
+    assert second.call_count == 1
+
+
+def test_backfill_is_not_retried_after_bars_were_saved():
+    # #3769 保存が通れば DB の最古の足が前へ動くので、2回目は取らない
+    first = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    _run_on("2026-12-06", _bars("2021-03-22", "2021-11-30"), first)
+    second = MagicMock(return_value=_bars("2016-12-01", "2021-03-19"))
+    # 保存の後も窓より3年前に届かない（取れた古い足が少ない）銘柄
+    out = _run_on("2026-12-07", _bars("2020-06-01", "2021-11-30"), second)
+    assert second.call_count == 0
+    assert out is None
