@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Optional
 from unittest.mock import patch
@@ -128,6 +128,68 @@ def test_lines_no_trips_in_month():
         "対象の月に建てたか決済した往復なし",
         "",
     ]
+
+
+_MIN_RATIO_LABEL = "月の最小の維持率（記録された値。日次の回はその日の安値で測った値）:"
+
+
+def _rows_with_ratios(ratios: dict[int, float]) -> list[_Row]:
+    return [replace(r, maintenance_ratio=ratios.get(r.id)) for r in _rows()]
+
+
+def test_lines_month_min_maintenance_ratio():
+    # 10 月の行（より小さい値）と 12 月の行は対象の月の外なので見ない
+    rows = _rows_with_ratios({4: 1.10, 5: 1.80, 7: 1.523, 8: 1.60, 10: 1.05})
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    assert lines[6] == (
+        "| 2026-11-04 | 1,100,000 | 2026-11-27 | 1,155,000 | 5.00% | 2026-11-16 | 7.60% |"
+    )
+    assert lines[7:11] == [
+        "",
+        f"{_MIN_RATIO_LABEL} 152.30%（2026-11-16）",
+        "",
+        "対象の月に建てたか決済した往復:",
+    ]
+
+
+def test_lines_month_min_maintenance_ratio_tie_takes_first_day():
+    rows = _rows_with_ratios({5: 1.60, 7: 1.40, 8: 1.40})
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    assert f"{_MIN_RATIO_LABEL} 140.00%（2026-11-16）" in lines
+
+
+def test_lines_month_min_maintenance_ratio_uses_jst_date():
+    # 2026-10-31 20:00 UTC は日本時間の 2026-11-01 05:00 なので 11 月の行
+    rows = [
+        _row(1, "2026-10-20", "entry", "regime_entry", 1_000_000.0, 1_000_000.0),
+        replace(
+            _row(2, "2026-10-31", "hold", "daily_noop", 1_000_000.0, 1_000_000.0),
+            executed_at=datetime.fromisoformat("2026-10-31 20:00"),
+            maintenance_ratio=1.25,
+        ),
+        replace(
+            _row(3, "2026-10-30", "hold", "daily_noop", 1_000_000.0, 1_000_000.0),
+            maintenance_ratio=1.10,
+        ),
+    ]
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    assert f"{_MIN_RATIO_LABEL} 125.00%（2026-11-01）" in lines
+
+
+def test_lines_no_min_ratio_line_without_values_in_month():
+    # 値は対象の月の外（10 月）にしか無い
+    rows = _rows_with_ratios({4: 1.10})
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    assert not any(line.startswith(_MIN_RATIO_LABEL) for line in lines)
+    assert lines == regime_leverage_lines("2026-11", _rows)
 
 
 def test_lines_no_data_when_no_rows_in_month():
