@@ -26,6 +26,9 @@
   紙の約定の週を1本に混ぜない（#3704。core_source の印の無い週は週の累計と同じ1つの群）
 - core_source の次に、us の行の比べる指数の通貨 benchmark_currency（JPY / USD）を置く（#3749）。
   鍵の無い週と null の週は空。累計の分け方には使わない
+- 銘柄の数の2列の後ろ（右端）に、分割の記録が取れない銘柄（split_fetch_failed）と記録待ちの
+  分割の段差の銘柄（pending_split_step）の数を置く（#3792）。週の騰落率が空の週が分割の欠けに
+  よるものかを表から読む。鍵の無い古い週と null の週は空にし、累計の計算には使わない
 """
 
 import math
@@ -77,6 +80,9 @@ _NO_CORE_SOURCE = "__no_core_source__"
 COUNT_COLUMNS: dict[str, str] = {
     "valued_at_fill_price_count": "valued_at_fill_price",
     "missing_week_end_close_count": "missing_week_end_close",
+    # 分割の記録が取れない銘柄と記録待ちの分割の段差の銘柄（#3792）
+    "split_fetch_failed_count": "split_fetch_failed",
+    "pending_split_step_count": "pending_split_step",
 }
 # 週のファイルの markets と並ぶ核の戦略の置き場と、その中の allocation の鍵（#3660・#3681）
 CORES_KEY = "cores"
