@@ -21,6 +21,7 @@ build_regime_leverage_round_trips は、建てた行と次の決済の行を組�
 それを使う（#3664）。
 build_regime_leverage_summary は、期間を通した騰落・落ち込み・年率・Calmar・往復の数を1行にする（#3095）。
 build_regime_weekly_returns は、日次の評価額の系列から紙の週ごとの騰落の表を作る（#3177）。
+持ち高の系列を渡すと、週の境の土日に週次の回の行が無く持ち高のある週を空にする（#3797）。
 build_regime_weeks_table は、SPY の日足から週の最後の足ごとの終値・200日線・離れの表を作る（#3159）。
 
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
@@ -257,9 +258,41 @@ def build_regime_leverage_equity_series(rows: Iterable[RegimeLeverageLogRow]) ->
     )
 
 
+def build_regime_leverage_shares_series(rows: Iterable[RegimeLeverageLogRow]) -> pd.Series:
+    """日本時間の日付ごとに最後の行の shares を並べた日次の系列を返す（#3797）。
+
+    build_regime_weekly_returns に渡し、週の境の土日に行の無い週で持ち高があったかを読む。
+    index は build_regime_leverage_equity_series と同じ日付、行が無ければ空の系列。
+    """
+    trend = build_regime_leverage_trend(rows)
+    if trend.empty:
+        return pd.Series(dtype=float)
+    return pd.Series(
+        trend["shares"].astype(float).to_numpy(),
+        index=pd.DatetimeIndex(pd.to_datetime(trend["date"])),
+    )
+
+
 def _last_value_on_or_before(equity: pd.Series, day: date) -> Optional[float]:
     upto = equity[equity.index <= pd.Timestamp(day)]
     return float(upto.iloc[-1]) if not upto.empty else None
+
+
+def _missing_weekend_row(equity: pd.Series, shares: Optional[pd.Series], sunday: date) -> bool:
+    """sunday の前の土曜と sunday に行が無く、その前の行で持ち高があれば True（#3797）。
+
+    週次の回（土曜、補完は日曜まで）の行が無いと、前の値は金曜の日次の回の行（木曜の足の安値）に
+    なる。持ち高が 0 なら評価額は現金のままで前の値で測っても変わらないので欠けにしない。
+    shares が None なら確かめない。
+    """
+    if shares is None:
+        return False
+    saturday = sunday - timedelta(days=1)
+    weekend = (equity.index >= pd.Timestamp(saturday)) & (equity.index <= pd.Timestamp(sunday))
+    if weekend.any():
+        return False
+    held = _last_value_on_or_before(shares, sunday)
+    return held is not None and held != 0
 
 
 def _to_date(text: Any) -> Optional[date]:
@@ -270,7 +303,9 @@ def _to_date(text: Any) -> Optional[date]:
 
 
 def build_regime_weekly_returns(
-    equity: pd.Series, weeks: Iterable[tuple[str, Any, Any]]
+    equity: pd.Series,
+    weeks: Iterable[tuple[str, Any, Any]],
+    shares: Optional[pd.Series] = None,
 ) -> pd.DataFrame:
     """週ごとの紙のレジームレバレッジの騰落を、week と regime_weekly_return の表で返す（#3177）。
 
@@ -280,16 +315,34 @@ def build_regime_weekly_returns(
     最後の評価額 - 1」。どちらかの評価額が無い週、分母が 0 以下の週、日付が読めない週は空にする。
     日次の回の行（daily_noop）の評価額はその日の安値で測った値なので、週の騰落は終値で測るより
     低めに出ることがある。
+
+    shares は build_regime_leverage_shares_series の日次の系列（#3797）。渡すと、前の日曜か次の
+    日曜の側で、土日に週次の回の行が無く、その前の行で持ち高のある週は、金曜の日次の回の行
+    （木曜の足の安値）で測ることになるので空にし、WARNING を出す。None なら確かめない。
     """
     records = []
     for week, start, end in weeks:
         value: Optional[float] = None
         start_day, end_day = _to_date(start), _to_date(end)
         if start_day is not None and end_day is not None and not equity.empty:
-            before = _last_value_on_or_before(equity, start_day - timedelta(days=1))
-            after = _last_value_on_or_before(equity, end_day + timedelta(days=2))
+            prev_sunday = start_day - timedelta(days=1)
+            next_sunday = end_day + timedelta(days=2)
+            before = _last_value_on_or_before(equity, prev_sunday)
+            after = _last_value_on_or_before(equity, next_sunday)
             if before is not None and after is not None and before > 0:
                 value = after / before - 1.0
+            missing = [
+                d.isoformat()
+                for d in (prev_sunday, next_sunday)
+                if _missing_weekend_row(equity, shares, d)
+            ]
+            if value is not None and missing:
+                logger.warning(
+                    "紙の regime: 金曜の引けを判定した行が無いため週 %s の騰落を空にする: %s",
+                    week,
+                    missing,
+                )
+                value = None
         records.append({"week": week, "regime_weekly_return": value})
     df = pd.DataFrame(records, columns=["week", "regime_weekly_return"])
     df["regime_weekly_return"] = df["regime_weekly_return"].astype(float)
