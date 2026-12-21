@@ -195,11 +195,11 @@ def test_count_columns_for_fill_price_and_missing_close(tmp_path):
     _write(tmp_path / "2026-W46.json", "2026-W46", "2026-11-09", "2026-11-13", {"jp": filled})
 
     df = load_paper_weekly_trend(str(tmp_path))
-    assert list(df.columns[-2:]) == [
+    assert list(df.columns[-4:-2]) == [
         "valued_at_fill_price_count",
         "missing_week_end_close_count",
     ]
-    assert list(df.columns[-4:-2]) == [CUM_WEEKLY_COLUMN, CUM_EXCESS_COLUMN]
+    assert list(df.columns[-6:-4]) == [CUM_WEEKLY_COLUMN, CUM_EXCESS_COLUMN]
     legacy_row, empty_row, filled_row = (df.iloc[i] for i in range(3))
     assert math.isnan(legacy_row["valued_at_fill_price_count"])
     assert math.isnan(legacy_row["missing_week_end_close_count"])
@@ -217,6 +217,46 @@ def test_count_columns_for_fill_price_and_missing_close(tmp_path):
     filled_line = [line for line in markdown.splitlines() if "2026-W46" in line][0]
     cells = [c.strip() for c in filled_line.strip("|").split("|")]
     assert cells[columns.index("valued_at_fill_price_count")] == "2.000000"
+
+
+_SPLIT_COUNT_COLUMNS = ["split_fetch_failed_count", "pending_split_step_count"]
+
+
+def test_split_count_columns_at_right_end(tmp_path):
+    """分割の記録が取れない銘柄と記録待ちの分割の銘柄の数を右端の2列に出す（#3792）。"""
+    legacy = _new_market(0.02, 0.01, 0.01, 0.01, 0.5)
+    empty = _new_market(0.03, 0.02, 0.02, 0.01, 0.5)
+    empty.update({"split_fetch_failed": [], "pending_split_step": []})
+    split = _new_market(None, 0.01, None, None, None)
+    split.update({"split_fetch_failed": ["7203", "9984"], "pending_split_step": ["6758"]})
+    nulls = _new_market(0.01, 0.0, 0.01, 0.01, 0.4)
+    nulls.update({"split_fetch_failed": None, "pending_split_step": None})
+    _write(tmp_path / "2026-W44.json", "2026-W44", "2026-10-26", "2026-10-30", {"jp": legacy})
+    _write(tmp_path / "2026-W45.json", "2026-W45", "2026-11-02", "2026-11-06", {"jp": empty})
+    _write(tmp_path / "2026-W46.json", "2026-W46", "2026-11-09", "2026-11-13", {"jp": split})
+    _write(tmp_path / "2026-W47.json", "2026-W47", "2026-11-16", "2026-11-20", {"jp": nulls})
+
+    df = load_paper_weekly_trend(str(tmp_path))
+    assert list(df.columns[-2:]) == _SPLIT_COUNT_COLUMNS
+    legacy_row, empty_row, split_row, null_row = (df.iloc[i] for i in range(4))
+    for column in _SPLIT_COUNT_COLUMNS:
+        assert math.isnan(legacy_row[column])
+        assert empty_row[column] == 0
+        assert math.isnan(null_row[column])
+    assert split_row["split_fetch_failed_count"] == 2
+    assert split_row["pending_split_step_count"] == 1
+    # 累計の計算には使わない（分割の欠けの週は騰落率が空のまま、前後の週だけを掛ける）
+    assert math.isnan(split_row[CUM_WEEKLY_COLUMN])
+    assert null_row[CUM_WEEKLY_COLUMN] == pytest.approx(1.02 * 1.03 * 1.01 - 1)
+
+    markdown = format_paper_weekly_markdown(df)
+    columns = [c.strip() for c in markdown.splitlines()[0].strip("|").split("|")]
+    lines = markdown.splitlines()
+    legacy_cells = [c.strip() for c in lines[2].strip("|").split("|")]
+    split_cells = [c.strip() for c in lines[4].strip("|").split("|")]
+    assert legacy_cells[columns.index("split_fetch_failed_count")] == ""
+    assert split_cells[columns.index("split_fetch_failed_count")] == "2.000000"
+    assert split_cells[columns.index("pending_split_step_count")] == "1.000000"
 
 
 _DRAWDOWN_KEYS = [
@@ -269,7 +309,7 @@ def test_drawdown_columns_from_weekly_files(tmp_path):
         assert valued_row[key] == pytest.approx(valued[key])
 
     # 今の列の並びは変えない（累計の2列と銘柄の数の2列は右端のまま）
-    assert list(df.columns[-4:]) == [
+    assert list(df.columns[-6:-2]) == [
         CUM_WEEKLY_COLUMN,
         CUM_EXCESS_COLUMN,
         "valued_at_fill_price_count",
