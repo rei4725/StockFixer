@@ -158,3 +158,75 @@ def test_report_trend_ignores_new_section(tmp_path):
     assert parse_monthly_market_rows(text, "2026-11") == parse_monthly_market_rows(
         without, "2026-11"
     )
+
+
+def _with_close_days(equity: pd.Series, close_days: list[str]) -> pd.Series:
+    """build_allocation_equity_series と同じく、実際の終値のあった日を attrs に置く（#3791）。"""
+    equity.attrs["close_days"] = pd.DatetimeIndex(pd.to_datetime(close_days))
+    return equity
+
+
+def _filled_month_end() -> pd.Series:
+    """2026-12-31（木、米国の営業日）の終値がまだ無く、前の日の値で埋めた評価額。"""
+    equity = pd.Series(
+        [1_000_000.0, 1_100_000.0, 1_050_000.0, 1_050_000.0, 1_050_000.0],
+        index=pd.to_datetime(
+            ["2026-11-30", "2026-12-01", "2026-12-30", "2026-12-31", "2027-01-01"]
+        ),
+    )
+    return _with_close_days(equity, ["2026-11-30", "2026-12-01", "2026-12-30"])
+
+
+def test_close_days_key_matches_equity_builder():
+    from src.reporting.monthly_allocation import _CLOSE_DAYS_ATTR
+    from src.trading.allocation_strategy.equity import CLOSE_DAYS_ATTR
+
+    assert _CLOSE_DAYS_ATTR == CLOSE_DAYS_ATTR
+
+
+def test_lines_blank_month_end_when_last_business_day_has_no_close():
+    with patch("src.reporting.monthly_allocation.logger") as logger:
+        lines = allocation_lines("2026-12", _filled_month_end)
+
+    # 埋めた 12-31 の 1,050,000 を月末の評価額として騰落と落ち込みに使わない
+    assert lines[:6] == [_SECTION, "", _LABEL, "", _HEADER, _SEPARATOR]
+    assert lines[6] == "| 2026-12-01 | 1,100,000 | 2026-12-31 | N/A | N/A | 2026-12-01 | N/A |"
+    assert lines[7] == (
+        "※ 月の最後の営業日 2026-12-31 に TQQQ か短期債の実際の終値が無いため、"
+        "月末の評価額・月の騰落・最高値からの落ち込みを欠け（N/A）にした"
+    )
+    assert lines[8] == ""
+    assert len(lines) == 9
+    logger.warning.assert_called_once()
+
+
+def test_lines_unchanged_when_month_end_has_close():
+    close_days = [
+        "2026-10-01",
+        "2026-10-15",
+        "2026-10-30",
+        "2026-11-02",
+        "2026-11-16",
+        "2026-11-30",
+    ]
+    with patch("src.reporting.monthly_allocation.logger") as logger:
+        # 11-30（月）は11月の最後の米国の営業日で、終値がある
+        assert allocation_lines("2026-11", lambda: _with_close_days(_equity(), close_days)) == (
+            allocation_lines("2026-11", _equity)
+        )
+        # 10-31 は土曜。最後の営業日 10-30 に終値があれば欠けにしない
+        assert allocation_lines("2026-10", lambda: _with_close_days(_equity(), close_days)) == (
+            allocation_lines("2026-10", _equity)
+        )
+    logger.warning.assert_not_called()
+
+
+def test_lines_missing_when_no_close_day_until_month_end():
+    def loader() -> pd.Series:
+        return _with_close_days(pd.Series([1_000_000.0], index=pd.to_datetime(["2026-11-30"])), [])
+
+    with patch("src.reporting.monthly_allocation.logger") as logger:
+        lines = allocation_lines("2026-11", loader)
+
+    assert lines[6] == "| 2026-11-30 | 1,000,000 | 2026-11-30 | N/A | N/A | 2026-11-30 | N/A |"
+    logger.warning.assert_called_once()
