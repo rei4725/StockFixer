@@ -11,6 +11,8 @@ allocation は paper_orders に約定を書かず、allocation_rebalance_log に
   約定の数は週の中のスナップショット（初めの建てと釣り合わせ）の数
 - 落ち込みと年率は paper_drawdown.drawdown_fields。ベンチマークは us と同じ ^GSPC の終値
 - 記録の始まりより前の週は null
+- 週の終わり（米国の暦で week_end 以前の最後の営業日）に TQQQ か短期債の実際の終値が無い週は、
+  評価額が前の終値で埋まっているので、週の騰落と落ち込みの欄を null にして WARNING を出す（#3787）
 """
 
 from __future__ import annotations
@@ -18,13 +20,16 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any, Callable, Optional, Sequence
 
 import pandas as pd
 
 from config.settings import ALLOCATION_STRATEGY_INITIAL_CAPITAL
+from src.domain.business_days import count_us_business_days_behind
 from src.domain.ports import MarketDataPort
+from src.trading.allocation_strategy.equity import CLOSE_DAYS_ATTR
 from src.trading.paper_drawdown import BenchmarkCloseLoader, benchmark_closes, drawdown_fields
 from src.trading.paper_weekly_backfill import ALLOCATION_KEY, CORES_KEY, write_week_file
 from src.trading.paper_weekly_regime import RegimeCoreSeries, regime_core_week
@@ -48,10 +53,21 @@ def _day(value: Any) -> pd.Timestamp:
     return stamp.normalize()
 
 
+@dataclass(frozen=True)
+class AllocationCoreSeries(RegimeCoreSeries):
+    """allocation の系列。close_days は TQQQ と短期債の両方に実際の終値があった日（#3787）。
+
+    None は終値の日が分からない（評価額の attrs に無い）ことを表し、週の終わりを確かめない。
+    """
+
+    close_days: Optional[pd.DatetimeIndex] = None
+
+
 def build_allocation_core_series(
     snapshots: Sequence[Any], equity: pd.Series
-) -> Optional[RegimeCoreSeries]:
+) -> Optional[AllocationCoreSeries]:
     """スナップショットと日次の評価額から、評価額と持ち高の時価の系列を作る。無ければ None。"""
+    close_days = equity.attrs.get(CLOSE_DAYS_ATTR)
     equity = equity.dropna()
     if not snapshots or equity.empty:
         return None
@@ -62,11 +78,31 @@ def build_allocation_core_series(
     cash = cash[~cash.index.duplicated(keep="last")]
     cash_on_days = cash.reindex(cash.index.union(equity.index)).ffill().reindex(equity.index)
     gross = (equity - cash_on_days).abs()
-    return RegimeCoreSeries(equity=equity, gross=gross, trade_days=tuple(days))
+    return AllocationCoreSeries(
+        equity=equity,
+        gross=gross,
+        trade_days=tuple(days),
+        close_days=pd.DatetimeIndex(close_days) if close_days is not None else None,
+    )
 
 
 def _rounded(value: Optional[float]) -> Optional[float]:
     return None if value is None else round(value, 6)
+
+
+def _missing_week_end_close(core: RegimeCoreSeries, week_end: pd.Timestamp) -> bool:
+    """週の終わり（米国の暦で week_end 以前の最後の営業日）に実際の終値が無ければ True（#3787）。
+
+    week_end 以前の最後の終値の日から week_end までに米国の営業日が残っていれば、
+    その営業日の終値が欠けている。終値の日が分からない系列は確かめない。
+    """
+    close_days = getattr(core, "close_days", None)
+    if close_days is None:
+        return False
+    before = close_days[close_days <= week_end]
+    if before.empty:
+        return True
+    return count_us_business_days_behind(before.max().date(), week_end.date()) > 0
 
 
 def allocation_week(
@@ -80,18 +116,26 @@ def allocation_week(
     week = regime_core_week(core, base_day, week_start, week_end)
     if week is None:
         return None
+    missing = _missing_week_end_close(core, week_end)
+    if missing:
+        logger.warning(
+            "核の allocation: 週の終わり %s に TQQQ か短期債の実際の終値が無いため、"
+            "週の騰落と落ち込みを null にする",
+            week_end.date().isoformat(),
+        )
+    fields = drawdown_fields(
+        None if missing else week.curve,
+        benchmark_closes(benchmark_close_loader, ALLOCATION_BENCHMARK, week.curve.index),
+    )
     return {
         "source": ALLOCATION_SOURCE,
         "initial_capital": float(ALLOCATION_STRATEGY_INITIAL_CAPITAL),
-        "weekly_return": _rounded(week.weekly_return),
+        "weekly_return": None if missing else _rounded(week.weekly_return),
         "exposure": _rounded(week.exposure),
         "max_exposure": _rounded(week.max_exposure),
         "fills": week.fills,
         "benchmark_ticker": ALLOCATION_BENCHMARK,
-        **drawdown_fields(
-            week.curve,
-            benchmark_closes(benchmark_close_loader, ALLOCATION_BENCHMARK, week.curve.index),
-        ),
+        **fields,
     }
 
 

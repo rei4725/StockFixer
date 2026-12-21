@@ -20,6 +20,10 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# 評価額の Series の attrs に置く、TQQQ と短期債の両方に実際の終値があった日の DatetimeIndex の鍵。
+# 評価額は前の終値で埋めるので、週の終わりの終値が無い週を読み手が見分けるのに使う（#3787）
+CLOSE_DAYS_ATTR = "close_days"
+
 
 def _factor(splits: Optional[pd.Series], since: datetime) -> float:
     """since より後の分割の比の積。記録が None なら分割なしとして 1.0"""
@@ -51,11 +55,16 @@ def build_allocation_equity_series(
     実際の株数（分割の日から増える）× 実際の値段（分割の日まで高い）と同じ値である。
 
     Returns:
-        index に沿った評価額 Series（snapshots か index が空なら空 Series）
+        index に沿った評価額 Series（snapshots か index が空なら空 Series）。
+        attrs[CLOSE_DAYS_ATTR] に、両方の実際の終値があった日を持つ（空 Series には無い）
     """
     if not snapshots or index.empty:
         return pd.Series(dtype=float)
 
+    # 前の終値で埋める前に、TQQQ と短期債の両方に実際の終値があった日を残す（#3787）
+    close_days = index[
+        tqqq_prices.reindex(index).notna().to_numpy() & shy_prices.reindex(index).notna().to_numpy()
+    ]
     tqqq_aligned = tqqq_prices.reindex(index).ffill().bfill()
     shy_aligned = shy_prices.reindex(index).ffill().bfill()
 
@@ -78,6 +87,7 @@ def build_allocation_equity_series(
             + snapshots[active].cash_after
         )
 
+    equity.attrs[CLOSE_DAYS_ATTR] = close_days
     return equity
 
 
