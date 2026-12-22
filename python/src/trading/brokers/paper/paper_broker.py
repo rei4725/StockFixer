@@ -17,8 +17,6 @@ from typing import Any, Optional
 import pandas as pd
 
 from config.settings import PAPER_INITIAL_BALANCE
-from src.domain.business_days import count_business_days_behind, previous_jp_business_day
-from src.domain.market_close import MARKET_CLOSE
 from src.domain.ports import MarketDataPort, TradeDiffSink
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper import settle_outcome as so
@@ -26,7 +24,6 @@ from src.trading.brokers.paper import split_adjust as sa
 from src.trading.brokers.paper.bar_timing import HELD_SETTLE_PERIOD
 from src.trading.brokers.paper.bar_timing import bar_close_utc as _bar_close_utc
 from src.trading.brokers.paper.bar_timing import bar_closed as _bar_closed
-from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
 from src.trading.brokers.paper.bar_timing import choose_settle_bar as _choose_settle_bar
 from src.trading.brokers.paper.bar_timing import created_after_bar_close as _created_after_bar_close
 from src.trading.brokers.paper.fill import (
@@ -39,6 +36,7 @@ from src.trading.brokers.paper.fill import (
     reject_if_short_of_cash,
 )
 from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit, split_adjusted_limit
+from src.trading.brokers.paper.latest_close import latest_close as read_latest_close
 from src.trading.brokers.paper.order_queries import (
     read_pending_buy_order_id,
     read_pending_buy_symbols,
@@ -66,8 +64,6 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 _INITIAL_BALANCE = PAPER_INITIAL_BALANCE
-# 保有の評価に使う最後の足の古さの上限（暦日）。連休の前の営業日の足は使い、売買停止の足は使わない
-_PRICE_MAX_AGE_DAYS = 7
 
 
 def _today_jst() -> date:
@@ -78,18 +74,6 @@ def _today_jst() -> date:
 def _now_jst() -> datetime:
     """約定のジョブを回した時刻（JST、tz つき）。足が引けたかの判定に使う。テストで差し替える"""
     return now_jst()
-
-
-def _jp_days_behind_close(bar_date: date) -> int:
-    """足の日が、引けた最後の東証の営業日から何営業日遅れているか（#3773）
-
-    今が引けの後なら今日まで、前なら前の営業日までを数える。土日と休場日は数えない。
-    日付は _today_jst（7暦日の上限と同じ「今日」）、時刻は _now_jst で見る。
-    """
-    today = _today_jst()
-    after_close = _now_jst().time() >= MARKET_CLOSE["jp"][1]
-    base = today if after_close else previous_jp_business_day(today)
-    return count_business_days_behind(bar_date, base, "jp")
 
 
 def _settled_at_utc() -> datetime:
@@ -424,50 +408,12 @@ class PaperBroker(BrokerBase):
     # ------------------------------------------------------------------
 
     def _latest_close(self, sym: str) -> float:
-        """保有の評価に使う最新の終値。取れない・NaN・最後の足が古いときは NaN（#844）
+        """保有の評価に使う最新の終値。取れない・NaN・最後の足が古いときは NaN（#844、#3773）
 
-        取得元の値（買値・売値）で埋めると損益0に見え、SL/TP や DD の判定が黙って外れる。
+        本体は latest_close.py。「今日」と「今」はこのモジュールの _today_jst・_now_jst を
+        呼ぶたびに読む（テストの差し替えが届く）。WARNING はこのモジュールのロガーに出す。
         """
-        try:
-            hist = self._market_data.get_ohlcv(f"{sym}.T", "2d")
-        except Exception:
-            logger.warning("[paper] %s: 株価取得失敗（評価できない）", sym, exc_info=True)
-            return math.nan
-        if hist.empty:
-            logger.warning(f"[paper] {sym}: 株価が空（評価できない）")
-            return math.nan
-        close = float(hist["Close"].iloc[-1])
-        bar_date = _bar_date_jst(hist.index[-1])
-        if math.isnan(close) or (_today_jst() - bar_date).days > _PRICE_MAX_AGE_DAYS:
-            logger.warning(f"[paper] {sym}: 終値が NaN か古い（最後の足={bar_date}、評価できない）")
-            return math.nan
-        return self._refetch_if_behind(sym, close, bar_date)
-
-    def _refetch_if_behind(self, sym: str, close: float, bar_date: date) -> float:
-        """足が引けた最後の東証の営業日より古ければ1回だけ取り直し、日付の新しい方を返す（#3773）
-
-        取り直しが例外・空・NaN・古い日付なら1回目の値に戻る。まだ古ければ遅れの営業日数を
-        WARNING に出して値は使う（NaN にすると SL/TP の判定から外れ、損切りを確実に逃すため）。
-        """
-        behind = _jp_days_behind_close(bar_date)
-        if behind == 0:
-            return close
-        try:
-            hist = self._market_data.get_ohlcv(f"{sym}.T", "2d")
-            if not hist.empty:
-                new_close = float(hist["Close"].iloc[-1])
-                new_date = _bar_date_jst(hist.index[-1])
-                if not math.isnan(new_close) and new_date > bar_date:
-                    close, bar_date = new_close, new_date
-                    behind = _jp_days_behind_close(bar_date)
-        except Exception:
-            logger.warning("[paper] %s: 終値の取り直しに失敗", sym, exc_info=True)
-        if behind > 0:
-            logger.warning(
-                f"[paper] {sym}: 終値が引けた最後の営業日より古いまま使う"
-                f"（最後の足={bar_date}、{behind}営業日遅れ）"
-            )
-        return close
+        return read_latest_close(self._market_data, sym, _today_jst, _now_jst, logger)
 
     def get_short_positions(self) -> list[dict[str, Any]]:
         """保有中の空売りポジション一覧を返す。
