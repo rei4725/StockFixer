@@ -20,6 +20,7 @@ from src.domain.sentiment_sources import any_sentiment_source_configured, is_sen
 from src.prediction.constant_prediction import check_unified_training
 from src.prediction.db import load_excluded_features
 from src.prediction.ports import get_market_data_port
+from src.prediction.training_memory_log import log_training_memory
 from src.prediction.unified_feature_selection import _compute_and_save_unified_feature_selection
 from src.prediction.unified_frame import rows_without_nan, select_rows_and_columns
 from src.prediction.unified_split import is_trial_model as _is_trial_model
@@ -332,7 +333,9 @@ def train_unified_model(
     if horizon == 1:
         # 既存パス: stock_features の y 列（翌日変化率）を使用
         logger.info("1. データ読み込み中...")
+        log_training_memory("load_start")
         df = load_all_stock_data()
+        log_training_memory("load_done")
         if df.empty:
             # 読み込みの失敗も空で返るため、学習の失敗として投げ、呼び出し元に成功と見せない（#1243）
             raise RuntimeError("stock_features が空か読み込みに失敗したため学習できません")
@@ -341,7 +344,9 @@ def train_unified_model(
             if df.empty:
                 raise RuntimeError("締め日より前の行が無いため学習できません")
         logger.info("2. 特徴量準備中...")
+        log_training_memory("prepare_start")
         X, y = prepare_unified_features(df, apply_saved_exclusions=apply_saved_exclusions)
+        log_training_memory(f"prepare_done cols={len(X.columns)} rows={len(X)}")
         if "market" in df.columns:
             kept = pd.Series(df.index.isin(X.index), index=df.index)
             _raise_if_order_market_mostly_dropped(kept, df["market"])
@@ -367,6 +372,7 @@ def train_unified_model(
 
     # モデル作成・学習
     logger.info(f"3. モデル学習中 ({model_type})...")
+    log_training_memory("train_start")
     mm = ModelManager(model_dir=save_dir)
     model = mm.create_model(model_type, model_name)
     # challenger と夜間の候補は early stopping を使わず、決めた本数の木をすべて学ぶ。
@@ -386,6 +392,7 @@ def train_unified_model(
             )
 
     # 保存（unified/ディレクトリに保存）
+    log_training_memory("train_done")
     logger.info("4. モデル保存中...")
     if save_dir is None:
         save_dir = os.path.join(get_models_dir(), "unified")
