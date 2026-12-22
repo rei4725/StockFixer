@@ -18,12 +18,13 @@ from .test_order_corr_gate_pending import _make_broker, _row, _run, _sent
 _DAYS = np.arange(16)
 _A = np.where(_DAYS % 2 == 0, 0.01, -0.01)
 _B = np.where(_DAYS % 4 < 2, 0.01, -0.01)
-_C = np.where(_DAYS % 8 < 4, 0.01, -0.01)  # A・B・C は互いに相関 0
+_C = np.where(_DAYS % 8 < 4, 0.01, -0.01)
+_D = np.where(_DAYS < 8, 0.01, -0.01)  # A・B・C・D は互いに相関 0
 
 
 def _moves(symbols, market, window):
-    """7200・7201 は A、9001 は B、8000 は C の値動き"""
-    pick = {"9001": _B, "8000": _C}
+    """7200・7201 は A、9001 は B、8000 は C、9002 は D の値動き"""
+    pick = {"9001": _B, "8000": _C, "9002": _D}
     return pd.DataFrame({s: pick.get(s, _A) for s in symbols})
 
 
@@ -65,17 +66,26 @@ class TestGateIgnoresExits(unittest.TestCase):
 
 class TestCandidatesMeasuredEachBuy(unittest.TestCase):
     def test_correlated_second_candidate_is_skipped(self):
-        """保有1銘柄（9001）の朝、7200 を買った後、7200 と同じ値動きの 7201 は飛ばし、8000 は買う（#3599）
+        """保有2銘柄（9001・9002）の朝、7200 を買った後、7200 と同じ値動きの 7201 は飛ばし、8000 は買う（#3599）
 
-        9001 と 7200 は相関 0 で ENC=2.0（線ちょうどで通る）。7201 を足すと
-        3銘柄の ENC=3/(1+1/3*2)=1.8 で線を割る。8000 は相関 0 で、3銘柄の ENC=3.0 で通る。
+        3銘柄以下は平均相関 0.5 以下で通る（#3815）。9001・9002・7200 は相関 0 で通る。7201 を
+        足すと4銘柄の ENC=4/(1+1/6*3)=2.67 で線 3.0 を割る。8000 は相関 0 で ENC=4.0 で通る。
         """
-        positions = [{"symbol": "9001", "qty": 100, "avg_price": 1000.0, "current_price": 1000.0}]
+        positions = [
+            {"symbol": "9001", "qty": 100, "avg_price": 1000.0, "current_price": 1000.0},
+            {"symbol": "9002", "qty": 100, "avg_price": 1000.0, "current_price": 1000.0},
+        ]
         broker = _make_broker(positions)
         predictions = pd.DataFrame(
-            [_row("7200", 0.05), _row("7201", 0.04), _row("8000", 0.03), _row("9001", 0.0)]
+            [
+                _row("7200", 0.05),
+                _row("7201", 0.04),
+                _row("8000", 0.03),
+                _row("9001", 0.0),
+                _row("9002", 0.0),
+            ]
         )
-        with patch("src.trading.execution.runner.CORRELATION_ENC_THRESHOLD", 2.0):
+        with patch("src.trading.execution.runner.CORRELATION_ENC_THRESHOLD", 3.0):
             stats = _run(
                 broker,
                 predictions,

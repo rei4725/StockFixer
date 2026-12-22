@@ -24,6 +24,11 @@ from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
 
+# N=2 では平均相関が 0 より大きければ ENC が必ず 2.0 を下回るため、
+# 数えた銘柄が SMALL_N_MAX_COUNT 以下の日は平均相関をこの線と比べる（#3815）
+SMALL_N_MAX_COUNT = 3
+SMALL_N_MAX_AVG_CORRELATION = 0.5
+
 
 class CorrelationDataUnavailable(Exception):
     """相関の計算に使う終値を DB から読めなかった（SQL の誤り・DB の不調など）。
@@ -332,23 +337,25 @@ def evaluate_correlation_gate(
     n_counted = len(counted)
     dropped_note = f", 外した銘柄={dropped}" if dropped else ""
 
-    is_allowed = enc >= enc_threshold
+    small_n = n_counted <= SMALL_N_MAX_COUNT
+    if small_n:
+        is_allowed = avg_corr <= SMALL_N_MAX_AVG_CORRELATION
+    else:
+        is_allowed = enc >= enc_threshold
+    if small_n:
+        op = "<=" if is_allowed else ">"
+        line = f"平均相関={avg_corr:.2f} {op} 線={SMALL_N_MAX_AVG_CORRELATION:.2f}"
+        detail = f"銘柄数={n_counted}, ENC={enc:.2f}{dropped_note}"
+    else:
+        op = ">=" if is_allowed else "<"
+        line = f"ENC={enc:.2f} {op} 閾値={enc_threshold:.2f}"
+        detail = f"銘柄数={n_counted}, 平均相関={avg_corr:.2f}{dropped_note}"
     reason: Optional[str] = None
     if not is_allowed:
-        reason = (
-            f"ENC={enc:.2f} < 閾値={enc_threshold:.2f} "
-            f"(銘柄数={n_counted}, 平均相関={avg_corr:.2f}{dropped_note})"
-        )
+        reason = f"{line} ({detail})"
         logger.warning("[corr] 相関リスク上昇検知: %s → 新規エントリーをブロック", reason)
     else:
-        logger.info(
-            "[corr] 相関ゲート通過: ENC=%.2f >= 閾値=%.2f (avg_corr=%.2f, N=%d%s)",
-            enc,
-            enc_threshold,
-            avg_corr,
-            n_counted,
-            dropped_note,
-        )
+        logger.info("[corr] 相関ゲート通過: %s (%s)", line, detail)
 
     return CorrelationGateResult(
         is_allowed=is_allowed,

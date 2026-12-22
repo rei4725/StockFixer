@@ -52,7 +52,8 @@ def _equity() -> pd.Series:
 
 
 def test_lines_month_row_across_months():
-    # 月の騰落 = 1,125,000 / 1,100,000 - 1 = 0.022727… → 2.27%
+    # 月の騰落の起点は前の月の最後の 10-30 の 1,200,000（#3796）
+    # 月の騰落 = 1,125,000 / 1,200,000 - 1 = -0.0625 → -6.25%
     # 最高値は 10-15 の 1,250,000（12-01 の 2,000,000 は月末の後で外れる）
     # 落ち込み = 1 - 1,125,000 / 1,250,000 = 0.10 → 10.00%
     assert allocation_lines("2026-11", _equity) == [
@@ -62,7 +63,7 @@ def test_lines_month_row_across_months():
         "",
         _HEADER,
         _SEPARATOR,
-        "| 2026-11-02 | 1,100,000 | 2026-11-30 | 1,125,000 | 2.27% | 2026-10-15 | 10.00% |",
+        "| 2026-10-30 | 1,200,000 | 2026-11-30 | 1,125,000 | -6.25% | 2026-10-15 | 10.00% |",
         "",
     ]
 
@@ -71,6 +72,43 @@ def test_lines_peak_inside_month():
     # 10 月だけ: 騰落 = 1,200,000 / 1,000,000 - 1 = 20.00%、最高値 10-15、落ち込み 1 - 1.2/1.25 = 4.00%
     assert allocation_lines("2026-10", _equity)[6] == (
         "| 2026-10-01 | 1,000,000 | 2026-10-30 | 1,200,000 | 20.00% | 2026-10-15 | 4.00% |"
+    )
+
+
+def _cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip("|").split("|")]
+
+
+def _rate(cell: str) -> float:
+    return float(cell.rstrip("%")) / 100.0
+
+
+def _chain_equity() -> pd.Series:
+    """9 月の最後の値 1,000,000 から、10 月の最初の営業日に 1,100,000 へ上がる評価額。"""
+    return pd.Series(
+        [1_000_000.0, 1_100_000.0, 1_200_000.0, 1_320_000.0, 1_260_000.0],
+        index=pd.to_datetime(
+            ["2026-09-30", "2026-10-01", "2026-10-30", "2026-11-02", "2026-11-30"]
+        ),
+    )
+
+
+def test_month_changes_chain_to_period_change():
+    """#3796: 10 月と 11 月の騰落をつなぐと、9 月の最後の値から 11 月の最後の値までの騰落になる。"""
+    october = _cells(allocation_lines("2026-10", _chain_equity)[6])
+    november = _cells(allocation_lines("2026-11", _chain_equity)[6])
+
+    # 月初の欄は分母にした前の月の最後の日と値
+    assert october[:5] == ["2026-09-30", "1,000,000", "2026-10-30", "1,200,000", "20.00%"]
+    assert november[:5] == ["2026-10-30", "1,200,000", "2026-11-30", "1,260,000", "5.00%"]
+    chained = (1.0 + _rate(october[4])) * (1.0 + _rate(november[4])) - 1.0
+    assert abs(chained - (1_260_000.0 / 1_000_000.0 - 1.0)) < 1e-9
+
+
+def test_first_month_without_previous_uses_first_in_month():
+    # 前の月に評価額が無い 9 月は、月の中の最初の値を分母にする今までの形
+    assert allocation_lines("2026-09", _chain_equity)[6] == (
+        "| 2026-09-30 | 1,000,000 | 2026-09-30 | 1,000,000 | 0.00% | 2026-09-30 | 0.00% |"
     )
 
 
@@ -127,7 +165,7 @@ def test_report_places_section_between_regime_and_index(tmp_path):
     start = lines.index(_SECTION)
     end = lines.index(_INDEX_SECTION)
     assert (
-        "| 2026-11-02 | 1,100,000 | 2026-11-30 | 1,125,000 | 2.27% | 2026-10-15 | 10.00% |"
+        "| 2026-10-30 | 1,200,000 | 2026-11-30 | 1,125,000 | -6.25% | 2026-10-15 | 10.00% |"
         in lines[start:end]
     )
 
@@ -190,7 +228,7 @@ def test_lines_blank_month_end_when_last_business_day_has_no_close():
 
     # 埋めた 12-31 の 1,050,000 を月末の評価額として騰落と落ち込みに使わない
     assert lines[:6] == [_SECTION, "", _LABEL, "", _HEADER, _SEPARATOR]
-    assert lines[6] == "| 2026-12-01 | 1,100,000 | 2026-12-31 | N/A | N/A | 2026-12-01 | N/A |"
+    assert lines[6] == "| 2026-11-30 | 1,000,000 | 2026-12-31 | N/A | N/A | 2026-12-01 | N/A |"
     assert lines[7] == (
         "※ 月の最後の営業日 2026-12-31 に TQQQ か短期債の実際の終値が無いため、"
         "月末の評価額・月の騰落・最高値からの落ち込みを欠け（N/A）にした"
