@@ -16,6 +16,7 @@
 py -m sfr.extract        # 本番の DB の写し（5年）
 py -m sfr.fetch_long     # 指数 1960年代〜、JP 250 銘柄 2000年ごろ〜
 py -m sfr.index_trend    # 指数の流れの道
+py -m sfr.lab lab/<日付>-<名前>.toml   # 核の試験場。TOML は結果を見る前に commit する
 py -m pytest -q tests
 ```
 
@@ -25,3 +26,4 @@ py -m pytest -q tests
 |---|---|
 | ml_track / reversal_track / rules_backtest / pead_track | 銘柄の予想は4本とも合格の線に届かない（#2206 の証拠） |
 | index_trend | 流れで逃げると最大の落ち込みはほぼ半分。年率は上がらない。−25% に収まるのは US 1倍 + 200日線だけ |
+| lab（core-grid、2026-12-22） | 核の作り 405通りは不合格。一番良い組（mom12×荒さ0.20×月末）は 14.0% / −33.6% で買い持ち 11.3% を上回るが、^GSPC 1960〜88 で届かず、分けて採点すると上回るのは 74%（線は 80%）。今の核に近い組は 8.5% / −24.6% |
