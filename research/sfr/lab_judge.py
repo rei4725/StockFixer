@@ -4,7 +4,8 @@
 2. その年率が買い持ちより上
 3. 隣の組の決めた割合以上が、線を守り、年率が近い
 4. 選びに使っていない市場の全部で、落ち込みが買い持ちより浅く、年率が買い持ち − check_gap 以上
-5. 期間をかたまりに分け、半分で 1 の選びを行い、残りの半分で買い持ちを上回った割合が split_share 以上
+5. 期間をかたまりに分け、半分で 1 の選びを行い、残りの半分で買い持ちを上回った割合が split_share 以上。
+   前に試した組があれば、今回の組だけの割合と、前の組も候補に入れた割合の両方が届くこと
 
 腕の無い組（落ち込みの浅い買い持ちに乱数を足したもの 405本、38年分）を200回流すと、線2は200回とも通り、
 線5を通ったのは2回（2026-12-22）。よく見えるだけの組を落とすのは、ほぼ線5の役である。
@@ -139,7 +140,8 @@ class Verdict:
     bh_maxdd: float = float("nan")
     near_ok: int = 0
     near_all: int = 0
-    split_share: float = 0.0
+    split_share: float = 0.0  # 今回の組だけ
+    split_pool_share: float = 0.0  # 前に試した組も候補に入れたとき
     checks: tuple[Check, ...] = ()
     lines: dict[int, bool] = field(default_factory=lambda: {i: False for i in range(1, 6)})
 
@@ -171,10 +173,16 @@ def judge(
         s, h = stats(cr[[chosen]]).iloc[0], stats(cb.to_frame("bh")).iloc[0]
         good = bool(s.maxdd > h.maxdd and s.cagr >= h.cagr - lines.check_gap)
         done.append(Check(symbol, s.cagr, s.maxdd, h.cagr, h.maxdd, good))
-    pool = rets if prior is None or prior.empty else pd.concat([rets, prior], axis=1)
-    share = split_win_share(
-        pool, bh, lines.max_drawdown, lines.split_blocks, lines.split_draws, lines.split_seed
-    )
+
+    def share_of(pool: pd.DataFrame) -> float:
+        return split_win_share(
+            pool, bh, lines.max_drawdown, lines.split_blocks, lines.split_draws, lines.split_seed
+        )
+
+    share = share_of(rets)
+    pooled = share
+    if prior is not None and not prior.empty:
+        pooled = share_of(pd.concat([rets, prior], axis=1))
     return Verdict(
         chosen,
         me.cagr,
@@ -184,12 +192,13 @@ def judge(
         ok,
         near,
         share,
+        pooled,
         tuple(done),
         {
             1: True,
             2: bool(me.cagr > b.cagr),
             3: near > 0 and ok >= near * lines.neighbor_share,
             4: bool(done) and all(c.passed for c in done),
-            5: share >= lines.split_share,
+            5: min(share, pooled) >= lines.split_share,
         },
     )

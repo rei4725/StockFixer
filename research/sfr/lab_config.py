@@ -51,6 +51,11 @@ class LabConfig:
     references: tuple[Market, ...]
 
 
+# 設計の合格の線。TOML で変えられるが、変えた回は結果の頭に「標準の線と違う」と出す
+STANDARD = Lines(-0.35, 0.5, 0.01, 0.01, 0.8, 16, 1000, 20261222)
+# 中身がほぼ同じ値動きの市場。期間が重なれば「選びに使っていない市場」にならない
+SAME_INDEX = {"^SP500TR": "S&P500", "^GSPC": "S&P500", "SPY": "S&P500"}
+
 GRID_KEYS = {"trends", "fixed", "vol_targets", "intervals", "bands"}
 TOP_KEYS = {
     "question",
@@ -105,6 +110,15 @@ def _market(m: dict[str, Any]) -> Market:
     return Market(**m)
 
 
+def _check_markets(main: Market, checks: tuple[Market, ...], refs: tuple[Market, ...]) -> None:
+    symbols = [m.symbol for m in (main, *checks, *refs)]
+    _need(len(set(symbols)) == len(symbols), f"同じ銘柄が2度ある {symbols}")
+    for m in checks:
+        same = SAME_INDEX.get(m.symbol, m.symbol) == SAME_INDEX.get(main.symbol, main.symbol)
+        apart = (m.end or "9999") < main.start or (main.end or "9999") < m.start
+        _need(not same or apart, f"{m.symbol} は選びに使う {main.symbol} と期間が重なる")
+
+
 def load_config(path: str | Path) -> LabConfig:
     path = Path(path)
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -124,6 +138,10 @@ def load_config(path: str | Path) -> LabConfig:
     _need(all(c > 0 for c in capitals) and raw["usd_jpy"] > 0, "元手と為替は正にする")
     _need(raw["decide_capital_jpy"] in capitals, "decide_capital_jpy が capitals_jpy に無い")
     _need(bool(raw["checks"]), "checks: 確かめの市場が無い")
+    main = _market(raw["main"])
+    checks = tuple(_market(m) for m in raw["checks"])
+    references = tuple(_market(m) for m in raw["references"])
+    _check_markets(main, checks, references)
     return LabConfig(
         name=path.stem,
         path=path,
@@ -133,9 +151,9 @@ def load_config(path: str | Path) -> LabConfig:
         decide_capital_jpy=raw["decide_capital_jpy"],
         usd_jpy=float(raw["usd_jpy"]),
         lines=lines,
-        main=_market(raw["main"]),
-        checks=tuple(_market(m) for m in raw["checks"]),
-        references=tuple(_market(m) for m in raw["references"]),
+        main=main,
+        checks=checks,
+        references=references,
     )
 
 

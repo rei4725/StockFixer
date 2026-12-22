@@ -14,13 +14,14 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime as dt
+import hashlib
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import pandas as pd
 from sfr import index_trend as it
 from sfr.harness import HOLDOUT_START, ROOT
-from sfr.lab_config import LabConfig, Market, committed_sha, load_config
+from sfr.lab_config import STANDARD, LabConfig, Market, committed_sha, load_config
 from sfr.lab_judge import Verdict, groups, judge, stats
 from sfr.lab_sim import Combo, Costs, first_ready, simulate
 
@@ -28,6 +29,7 @@ LEDGER = ROOT / "lab" / "ledger.csv"
 RESULTS = ROOT / "results" / "lab"
 IRX = "^IRX"
 US = {"^SP500TR", "^GSPC", "SPY"}  # 現金の利回りの参考に ^IRX を使う市場
+SEEN_BEFORE_LAB = {"^GSPC": 20}  # 台帳より前に index_trend（6）と vol_target（14）で見た組の数
 TODAY_CORE = Combo("ma200", "fixed", 1.0, "week", 0.0)  # 今の本番の核に近い組
 LINE_NAMES = {
     1: "落ち込みの線を守る組から選ぶ",
@@ -124,31 +126,54 @@ def tried_so_far(path: Path) -> int:
     return sum(int(r["new"]) for r in _rows(path))
 
 
-def prior_combos(path: Path, cfg: LabConfig) -> list[Combo]:
-    """台帳にある TOML の組の全部（同じ主な市場で試したものだけ）。TOML が無い古い行は入らない。"""
-    seen: dict[Combo, None] = {}
-    for name in dict.fromkeys(r["toml"] for r in _rows(path) if r["toml"]):
-        old = load_config(ROOT / "lab" / name)
-        if old.main.symbol == cfg.main.symbol:
-            seen.update(dict.fromkeys(old.combos))
-    return list(seen)
+def toml_hash(path: Path) -> str:
+    """改行の違いをならした中身の hash（commit の番号と違い、rebase や squash で変わらない）。"""
+    return hashlib.sha256(path.read_text(encoding="utf-8").encode()).hexdigest()[:16]
+
+
+def prior_configs(path: Path) -> list[LabConfig]:
+    """台帳に載った TOML を読み直す。流した後に中身が変わったか消えていれば止まる。
+
+    書き換えを許すと、前に試した組が線5の候補と累計から黙って消えるため。TOML が無い古い行は入らない。
+    """
+    out = {}
+    for r in _rows(path):
+        name = r["toml"]
+        if not name:
+            continue
+        toml = path.parent / name
+        if not toml.exists() or toml_hash(toml) != r["toml_hash"]:
+            raise SystemExit(
+                f"{name} は台帳に載った後に変わったか消えている。元に戻し、新しい組は別の名前で書く"
+            )
+        out[name] = load_config(toml)
+    return list(out.values())
+
+
+def new_tries(path: Path, cfg: LabConfig) -> int:
+    """この回で増える試しの数。同じ TOML の流し直しだけを 0 にし、組が重なっても設定が違えば数える。"""
+    seen = {r["toml_hash"] for r in _rows(path)}
+    return 0 if toml_hash(cfg.path) in seen else len(cfg.combos)
 
 
 def append_ledger(
-    path: Path, cfg: LabConfig, sha: str, *, distinct: int, new: int, chosen: str, passed: bool
+    path: Path, cfg: LabConfig, sha: str, *, distinct: int, chosen: str, passed: bool
 ) -> None:
+    new = new_tries(path, cfg)
+    loose = "" if cfg.lines == STANDARD else "標準の線と違う"
     row = dict(
         date=f"{dt.date.today():%Y-%m-%d}",
         name=cfg.name,
         toml=cfg.path.name,
         toml_sha=sha,
+        toml_hash=toml_hash(cfg.path),
         written=len(cfg.combos),
         distinct=distinct,
         new=new,
         total=tried_so_far(path) + new,
         chosen=chosen,
         passed=passed,
-        note="",
+        note=loose,
     )
     with path.open("a", encoding="utf-8", newline="") as f:
         csv.DictWriter(f, list(row), lineterminator="\n").writerow(row)
@@ -178,7 +203,8 @@ def _verdict(v: Verdict) -> list[str]:
             f"（買い持ち {_pct(c.bh_cagr)} / {_pct(c.bh_maxdd)}）{'○' if c.passed else '×'}"
             for c in v.checks
         ),
-        5: f"残りの半分で買い持ちを上回った割合 {_pct(v.split_share)}",
+        5: f"残りの半分で買い持ちを上回った割合 {_pct(v.split_share)}"
+        f"（前に試した組も候補に入れると {_pct(v.split_pool_share)}）",
     }
     first4 = all(v.lines[i] for i in range(1, 5))
     word = "合格" if v.passed else "不合格"
@@ -215,7 +241,34 @@ def _top(cfg: LabConfig, res: RunResult, capital: int, n: int = 10) -> list[str]
     return [*out, f"| 買い持ち | {' | '.join(nums)} | 0倍 |", ""]
 
 
-def report(cfg: LabConfig, res: RunResult, sha: str, tried: int) -> str:
+def line_notes(cfg: LabConfig) -> list[str]:
+    v = cfg.lines
+    out = [
+        f"- 合格の線: 落ち込み {v.max_drawdown:.0%} より浅い、隣の {v.neighbor_share:.0%} 以上が年率の差"
+        f" {v.neighbor_gap * 100:g} ポイント以内、確かめの市場で買い持ち −{v.check_gap * 100:g} ポイント以上、"
+        f"残りの半分で上回る割合 {v.split_share:.0%} 以上"
+        f"（{v.split_blocks} かたまり、{v.split_draws} 通り、種 {v.split_seed}）"
+    ]
+    if v != STANDARD:
+        out.append("- **標準の線と違う**。この回の合格は、設計の合格ではない")
+    return out
+
+
+def seen_notes(cfg: LabConfig, prior: list[LabConfig]) -> list[str]:
+    """確かめの市場を、この回より前に何通りの組で見たか。見たほど、線4の確かめは弱くなる。"""
+    out = []
+    for m in cfg.checks:
+        runs = [p for p in prior if m.symbol in {x.symbol for x in (p.main, *p.checks)}]
+        n = SEEN_BEFORE_LAB.get(m.symbol, 0) + sum(len(p.combos) for p in runs)
+        out.append(
+            f"- 確かめの市場 {m.symbol}: これまでに {n}通りの組で見た（0 でなければ、まっさらでない）"
+        )
+    return out
+
+
+def report(
+    cfg: LabConfig, res: RunResult, sha: str, tried: int, prior: list[LabConfig] | None = None
+) -> str:
     decide = res.verdicts[cfg.decide_capital_jpy]
     out = [
         f"# 試験場 {cfg.name}",
@@ -230,8 +283,9 @@ def report(cfg: LabConfig, res: RunResult, sha: str, tried: int) -> str:
         f"（{HOLDOUT_START:%Y-%m-%d} 以後は使っていない）",
         "- 期間: " + "、".join(f"{s} {a}〜{b}" for s, (a, b) in res.periods.items()),
         "- 税は入れていない。売買の多い組ほど、実際より良く見える",
-        "- ^GSPC の 1960〜1988年は vol_target で一度見ているので、まっさらな確かめではない。^GSPC と"
-        " ^FTSE は配当を含まない",
+        *line_notes(cfg),
+        *seen_notes(cfg, prior or []),
+        f"- ^GSPC と ^FTSE は配当を含まない。{IRX} の参考の表でも、米国の外の市場の現金の利回りは 0",
         "",
     ]
     for capital, v in res.verdicts.items():
@@ -249,11 +303,10 @@ def main() -> None:
     if cfg.path.resolve().parent != LEDGER.parent.resolve():
         raise SystemExit("TOML は research/lab/ に置く（後の回が、前に試した組を読み直すため）")
     sha = committed_sha(cfg.path)
-    prior = prior_combos(LEDGER, cfg)
-    new = len(set(cfg.combos) - set(prior))
-    res = run(cfg, it.load(), prior)
+    prior = [p for p in prior_configs(LEDGER) if p.name != cfg.name]
+    res = run(cfg, it.load(), [c for p in prior for c in p.combos])
     RESULTS.mkdir(parents=True, exist_ok=True)
-    text = report(cfg, res, sha, tried_so_far(LEDGER) + new)
+    text = report(cfg, res, sha, tried_so_far(LEDGER) + new_tries(LEDGER, cfg), prior)
     (RESULTS / f"{cfg.name}.md").write_text(text, encoding="utf-8", newline="\n")
     res.table.round(6).to_csv(RESULTS / f"{cfg.name}.csv", index=False, lineterminator="\n")
     v = res.verdicts[cfg.decide_capital_jpy]
@@ -262,7 +315,6 @@ def main() -> None:
         cfg,
         sha,
         distinct=res.distinct,
-        new=new,
         chosen=v.chosen.label() if v.chosen else "",
         passed=v.passed,
     )

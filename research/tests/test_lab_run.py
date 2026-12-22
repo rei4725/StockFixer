@@ -75,18 +75,78 @@ def test_prior_combos_join_the_split():
     assert not (res.table.trend == "mom12").any()
 
 
-def test_ledger_counts_same_toml_once(tmp_path):
-    p = tmp_path / "ledger.csv"
-    p.write_text(
-        "date,name,toml,toml_sha,written,distinct,new,total,chosen,passed,note\n"
-        "2026-11-30,index_trend,,,6,6,6,6,,False,\n",
-        encoding="utf-8",
-    )
-    cfg = load_config(FIRST)
-    assert lab.prior_combos(p, cfg) == []
-    assert lab.tried_so_far(p) == 6
-    lab.append_ledger(p, cfg, "s", distinct=300, new=405, chosen="a", passed=False)
-    lab.append_ledger(p, cfg, "s", distinct=300, new=0, chosen="a", passed=False)
-    rows = list(csv.DictReader(p.open(encoding="utf-8")))
+HEAD = (
+    "date,name,toml,toml_sha,toml_hash,written,distinct,new,total,chosen,passed,note\n"
+    "2026-11-30,index_trend,,,,6,6,6,6,,False,\n"
+)
+
+
+@pytest.fixture
+def desk(tmp_path):
+    """台帳と TOML の写しを置いた場所。"""
+    (tmp_path / "ledger.csv").write_text(HEAD, encoding="utf-8")
+    toml = tmp_path / FIRST.name
+    toml.write_text(FIRST.read_text(encoding="utf-8"), encoding="utf-8")
+    return tmp_path / "ledger.csv", toml
+
+
+def _log(ledger, cfg):
+    lab.append_ledger(ledger, cfg, "s", distinct=300, chosen="a", passed=False)
+
+
+def test_ledger_counts_same_toml_once(desk):
+    ledger, toml = desk
+    cfg = load_config(toml)
+    assert lab.prior_configs(ledger) == []
+    _log(ledger, cfg)
+    _log(ledger, cfg)
+    rows = list(csv.DictReader(ledger.open(encoding="utf-8")))
     assert [r["total"] for r in rows] == ["6", "411", "411"]
-    assert len(lab.prior_combos(p, cfg)) == 405
+    assert [len(c.combos) for c in lab.prior_configs(ledger)] == [405]
+
+
+def test_other_settings_count_as_new_tries(desk):
+    ledger, toml = desk
+    _log(ledger, load_config(toml))
+    other = toml.with_name("b.toml")
+    text = toml.read_text(encoding="utf-8").replace('"1989-01-01"', '"1995-01-01"')
+    other.write_text(text, encoding="utf-8")
+    _log(ledger, load_config(other))
+    assert lab.tried_so_far(ledger) == 6 + 405 * 2
+
+
+@pytest.mark.parametrize("how", ["edit", "delete"])
+def test_toml_in_ledger_cannot_change(desk, how):
+    ledger, toml = desk
+    _log(ledger, load_config(toml))
+    if how == "edit":
+        text = toml.read_text(encoding="utf-8")
+        toml.write_text(text.replace('"ma200", "ma10m", ', ""), encoding="utf-8")
+    else:
+        toml.unlink()
+    with pytest.raises(SystemExit, match="別の名前"):
+        lab.prior_configs(ledger)
+
+
+def test_newlines_do_not_change_the_hash(desk):
+    ledger, toml = desk
+    _log(ledger, load_config(toml))
+    toml.write_bytes(toml.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    assert len(lab.prior_configs(ledger)) == 1
+
+
+def test_report_shows_lines_and_flags_loose_ones():
+    cfg = load_config(FIRST)
+    head = "\n".join(lab.line_notes(cfg))
+    assert "80%" in head and "-35%" in head and "標準" not in head
+    loose = replace(cfg, lines=replace(cfg.lines, split_share=0.7))
+    head = "\n".join(lab.line_notes(loose))
+    assert "70%" in head and "標準の線と違う" in head
+
+
+def test_report_counts_how_often_checks_were_seen():
+    cfg = load_config(FIRST)
+    first = "\n".join(lab.seen_notes(cfg, []))
+    assert "^GSPC: これまでに 20通り" in first and "^GDAXI: これまでに 0通り" in first
+    again = "\n".join(lab.seen_notes(cfg, [cfg]))
+    assert "^GSPC: これまでに 425通り" in again and "^GDAXI: これまでに 405通り" in again

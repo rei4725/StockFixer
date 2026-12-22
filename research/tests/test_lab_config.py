@@ -40,6 +40,11 @@ def test_first_grid():
         ("max_drawdown = -0.35", "max_drawdown = 0.35"),
         ("decide_capital_jpy = 10_000_000", "decide_capital_jpy = 5_000_000"),
         ("split_blocks = 16", "split_blocks = 15"),
+        # 同じ銘柄を2度書くと片方が消える。主と同じ指数で期間が重なれば、確かめにならない
+        ('symbol = "^GDAXI"', 'symbol = "^GSPC"'),
+        ('symbol = "^FTSE"', 'symbol = "^SP500TR"'),
+        ('end = "1988-12-31"', 'end = "1990-12-31"'),
+        ('symbol = "^GDAXI"', 'symbol = "SPY"'),
     ],
 )
 def test_bad_values_stop(tmp_path, old, new):

@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 from sfr.index_trend import metrics
-from sfr.lab_judge import groups, judge_neighbors, neighbors, pick, split_win_share, stats
+from sfr.lab_config import Lines
+from sfr.lab_judge import groups, judge, judge_neighbors, neighbors, pick, split_win_share, stats
 from sfr.lab_sim import Combo
 
 DD = -0.35
@@ -122,3 +123,16 @@ def test_no_skill_fails_split():
         r, bh = _noise(seed, centered=True)
         assert pick(stats(r), DD) is not None
         assert split_win_share(r, bh, DD, draws=300) < 0.8
+
+
+def test_strong_prior_does_not_carry_a_weak_grid():
+    # 前に試した強い組が候補に入っても、今回の組だけの割合が線に届かなければ落ちる
+    r, bh = _noise(0, centered=True, m=20)
+    strong = pd.DataFrame(
+        {Combo("mom12", "fixed", 1.0, "day", 0.0): bh.to_numpy() + 0.0003}, index=r.index
+    )
+    bh.index = r.index
+    lines = Lines(DD, 0.5, 0.01, 0.01, 0.8, 16, 200, 0)
+    v = judge(lines, (r, bh), {"x": (r, bh)}, strong)
+    assert v.split_pool_share >= 0.8 > v.split_share
+    assert not v.lines[5]
