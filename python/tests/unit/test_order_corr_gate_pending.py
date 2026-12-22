@@ -118,15 +118,16 @@ class TestCorrelationGateCountsPendingBuys(unittest.TestCase):
             pd.DataFrame([_row("7200", 0.03)]),
             patch("src.trading.execution.runner.evaluate_correlation_gate", gate),
         )
-        self.assertEqual(gate.call_args.args[0], ["9000", "P001", "P002"])
+        # 1回目が保有の判定。2回目は候補を足した測り直し（#3599）
+        self.assertEqual(gate.call_args_list[0].args[0], ["9000", "P001", "P002"])
         self.assertEqual(stats["n_held_symbols"], 1)
         self.assertEqual(stats["held_symbols_list"], ["9000"])
 
     def test_pending_same_moves_blocks_new_buy_but_exits_run(self):
         """約定待ちが保有と同じ値動きで ENC が線を下回れば新規は出さず、決済は出す
 
-        保有の 9000 と 9001 は相関 0 で ENC=2.0（線ちょうどで通る）。約定待ちの P001・P002 が
-        9000 と同じ値動きなので、4銘柄の ENC=4/(1+0.5*3)=1.6 で線を下回る。
+        保有の 9000（SL）と 9001（売りシグナル）は同じ回に全株を売るので数えない（#2396）。
+        約定待ちの P001・P002 は同じ値動きなので、2銘柄の ENC=1.0 で線を下回る。
         """
         positions = [
             {"symbol": "9000", "qty": 100, "avg_price": 1000.0, "current_price": 900.0},
@@ -141,7 +142,8 @@ class TestCorrelationGateCountsPendingBuys(unittest.TestCase):
                 predictions,
                 patch("src.trading.correlation_risk._load_recent_returns", side_effect=_same_moves),
             )
-        self.assertAlmostEqual(stats["enc"], 1.6)
+        self.assertAlmostEqual(stats["enc"], 1.0)
+        self.assertEqual(stats["correlation_symbols"], ["P001", "P002"])
         sent = _sent(broker)
         self.assertIn(("9000", OrderSide.SELL), sent)  # SL
         self.assertIn(("9001", OrderSide.SELL), sent)  # 売りシグナル
@@ -159,7 +161,7 @@ class TestCorrelationGateCountsPendingBuys(unittest.TestCase):
             pd.DataFrame([_row("7200", 0.03)]),
             patch("src.trading.execution.runner.evaluate_correlation_gate", gate),
         )
-        self.assertEqual(gate.call_args.args[0], ["9000", "9001"])
+        self.assertEqual(gate.call_args_list[0].args[0], ["9000", "9001"])
 
     def test_reader_failure_blocks_new_buy_but_exits_run_then_raises(self):
         """約定待ちを読めない日は新規の BUY を止め、売りシグナルと SL の決済は出して失敗にする（#1465）"""

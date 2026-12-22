@@ -16,6 +16,7 @@ from src.trading.risk_manager import RiskManager
 from src.trading.types import CorrelationGateResult, TradingGateStatus
 from src.utils.logger import get_logger
 
+from .corr_exits import exclude_exiting
 from .entry_gates import _stopped_buy_key
 from .entry_sizing import _sized_entry_qty, _skip_small_change
 from .params import _SPLIT_LOW_CONFIDENCE, _calc_split_ratio
@@ -61,8 +62,12 @@ def run_exit_sells(
     sl_tp_triggered: set[str],
     exit_model: Any,
     load_pending: Callable[[], PendingExits],
+    exited: set[str],
 ) -> PendingExits:
-    """保有株で売りシグナル・ML エグジットのシグナルが出ているものをクローズし、約定待ちを返す。"""
+    """保有株で売りシグナル・ML エグジットのシグナルが出ているものをクローズし、約定待ちを返す。
+
+    全株の売りを出した銘柄を exited に足す（相関ゲートで数えない、#2396）。
+    """
     predictions, held_symbols = inputs.predictions, inputs.held_symbols
     held_predictions = predictions[predictions["symbol"].isin(held_symbols)]
     ml_exit_symbols: set[str] = (
@@ -114,6 +119,7 @@ def run_exit_sells(
             )
             note_order(stats, symbol, OrderSide.SELL, qty, order_type, order_price)
             stats["total_turnover"] += float(row.get("current_price") or 0.0) * qty
+            exited.add(symbol)  # 拘束の無い全株を売った（拘束分は既に決済の注文がある）
         except Exception as e:
             logger.error(f"[exec] 売り注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1
@@ -129,8 +135,14 @@ def run_new_buys(
     short_held_symbols: set[str],
     market: str,
     max_positions: int,
+    kept: list[str],
+    corr_allows: Callable[[list[str]], bool],
 ) -> int:
-    """新規買いを出し、ラン内で数えた建玉数を返す（前の回の約定待ちの BUY も数える、#1137）。"""
+    """新規買いを出し、ラン内で数えた建玉数を返す（前の回の約定待ちの BUY も数える、#1137）。
+
+    kept は同じ回に手放す保有を外した保有。候補を足して corr_allows で測り直し、線を割る候補
+    だけ飛ばし、買った銘柄は kept に足して次の候補で数える（#3599）。
+    """
     predictions, held_or_pending = inputs.predictions, inputs.held_or_pending
     gate_status, corr_gate = inputs.gate_status, inputs.corr_gate
     buy_candidates = predictions[
@@ -173,6 +185,12 @@ def run_new_buys(
             count_skip(stats, "no_price")
             continue
 
+        # 残る保有とこの回に買った銘柄に足して測り直し、線を割る候補だけ飛ばす（#3599）
+        if kept and not corr_allows(exclude_exiting([*kept, symbol], ())):
+            logger.info("[exec] %s: 足すと相関ゲートの線を割るためスキップ", symbol)
+            count_skip(stats, "correlation_gate")
+            continue
+
         confidence = float(row.get("confidence_ratio") or 1.0)
         split_ratio = _calc_split_ratio(confidence)
         if split_ratio == 0.0:
@@ -213,6 +231,7 @@ def run_new_buys(
             note_order(stats, symbol, OrderSide.BUY, qty, order_type, order_price)
             stats["total_turnover"] += current_price * qty
             position_count += 1
+            kept.append(symbol)  # 次の候補はこの銘柄も数えて測る（#3599）
         except Exception as e:
             logger.error(f"[exec] 買い注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1

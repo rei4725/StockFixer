@@ -116,6 +116,16 @@ def note_gate_values(
             "n_held_symbols": len(held_symbols),
             "held_symbols_list": sorted(held_symbols),
             "held_without_prediction_symbols": held_without_prediction(predictions, held_symbols),
+            "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
+        }
+    )
+    note_corr_values(stats, corr_gate)
+
+
+def note_corr_values(stats: OrderExecutionStats, corr_gate: CorrelationGateResult) -> None:
+    """相関ゲートの値だけを stats に写す（決済の後に測り直した値で上書きする、#3816）。"""
+    stats.update(
+        {
             # 評価しなかった朝（_block_entries の組、n_symbols が None）は None（#3100）
             "correlation_blocked": (
                 None if corr_gate.n_symbols is None else not corr_gate.is_allowed
@@ -127,7 +137,6 @@ def note_gate_values(
             "correlation_symbols": (
                 list(corr_gate.symbols) if corr_gate.symbols is not None else None
             ),
-            "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
         }
     )
 
