@@ -159,7 +159,7 @@ utils/            道具だけ（DB, logging, retry, path, 外部 API の薄い�
 ### Broker Abstraction
 
 `src/trading/brokers/base.py` defines `BrokerBase`. Two implementations:
-- `trading/brokers/paper/` — DuckDB-backed paper trading (default)
+- `trading/brokers/paper/` — PostgreSQL-backed paper trading (default; `paper_orders` / `paper_positions` / `paper_balance`)
 - `trading/brokers/kabu/` — Kabu Station API for real trades
 
 Brokers are injected into services; never referenced concretely from above layers.
@@ -167,7 +167,7 @@ Brokers are injected into services; never referenced concretely from above layer
 ### Pipelines
 
 各 BC 配下に配置:
-- `market_data/pipeline.py` — fetch → technical analysis → DuckDB
+- `market_data/pipeline.py` — fetch → technical analysis → PostgreSQL (`market_data_raw`, `stock_features`)
 - `prediction/training_pipeline/` — train per-symbol XGBoost/LightGBM
 - `prediction/unified_model_pipeline.py` — train ensemble across all symbols
 - `prediction/prediction_pipeline.py` — predict + rank top10/worst10
@@ -176,9 +176,9 @@ Brokers are injected into services; never referenced concretely from above layer
 
 ### Storage
 
-- **DuckDB**: `python/data/stockfixer.duckdb`
+- **PostgreSQL** (psycopg3 + connection pool, `src/utils/db/_connection.py`): URL from `DATABASE_URL` (`get_database_url()`; unset → the test-only DB on 127.0.0.1:5433). Tables are created by `run_migrations()` from `src/utils/db/migrations/NNNN_*_postgres.sql`; see `docs/DATABASE_SCHEMA.md`
   - `stock_features` — (market, symbol, row_num) → OHLCV + indicators + lags
-  - `prediction_results` — (run_timestamp, market, symbol) → predictions
+  - `prediction_results` — (market, symbol, predicted_at, model_version) → predictions
 - **Models**: `python/models/` — joblib files per symbol
 - **Logs**: `Logs/` — rotating INFO + ERROR logs
 - **Results**: `python/results/` — backtest CSVs, `optimal_params.json`
@@ -246,7 +246,7 @@ pip-audit -r requirements-dev.txt
 - **Types over dicts**: use dataclass types from each BC's `types.py`, not raw dicts.
 - **Logging**: all modules use `get_logger(__name__)` from the unified factory in `utils/`. Never use bare `except: pass` — always `logger.error("...", exc_info=True)`.
 - **Time**: UTC internally, display as `Asia/Tokyo`.
-- **DuckDB parallel writes are forbidden**: DB writes must be sequential. Use `get_readonly_connection()` for read-only access from separate processes.
+- **Keep batch DB writes sequential**: PostgreSQL itself accepts concurrent writers, but batch writes stay on one thread, as `write_batch_to_db()` in `market_data/batch_db_write.py` does. `upsert_stock_features()` may run `ALTER TABLE stock_features ADD COLUMN` inside its DELETE→INSERT transaction, so parallel writers block or deadlock on the table lock, and the pool gives each process at most 4 connections (`max_size=4`; waiting over 30 s raises `DbLockTimeoutError`). Connections autocommit each statement; wrap multi-statement writes in `con.transaction()`. Use `get_readonly_connection()` for a read-only connection outside the pool.
 - **Prohibited files** — never read or modify without explicit user confirmation: `.env`, `src/env/**`, `*/config/secrets.*`, `*.pem`, any file containing API keys or tokens.
 
 ---
