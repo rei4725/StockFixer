@@ -73,8 +73,8 @@ StockFixer/
     │   │
     │   ├── market_data/         # 市場データ BC
     │   │   ├── loader.py                # OHLCV データ取得（yfinance）
-    │   │   ├── saver.py                 # 生データ DuckDB 保存
-    │   │   ├── pipeline.py              # fetch → 特徴量生成 → DuckDB 保存
+    │   │   ├── saver.py                 # 生データ PostgreSQL 保存
+    │   │   ├── pipeline.py              # fetch → 特徴量生成 → PostgreSQL 保存
     │   │   ├── yf_client.py             # yfinance ラッパー（BC 内）
     │   │   └── quality_check.py         # データ品質チェック
     │   │
@@ -104,7 +104,7 @@ StockFixer/
     │   ├── trading/             # 取引実行 BC
     │   │   └── brokers/
     │   │       ├── base.py              # BrokerBase 抽象基底クラス（OrderSide / OrderType）
-    │   │       ├── paper/               # PaperBroker（DuckDB バック仮想売買）
+    │   │       ├── paper/               # PaperBroker（PostgreSQL バック仮想売買）
     │   │       └── kabu/                # KabuBroker（kabu STATION® API）
     │   │
     │   ├── watchlist/           # ウォッチリスト BC
@@ -123,7 +123,10 @@ StockFixer/
     │   │
     │   └── utils/               # ユーティリティ層
     │       ├── logger.py                # 統一ロガーファクトリー
-    │       ├── db/                      # DuckDB 接続・CRUD パッケージ
+    │       ├── db/                      # PostgreSQL 接続・CRUD パッケージ
+    │       │   ├── _connection.py       # psycopg3 コネクションプール・初回の migration
+    │       │   ├── migration_runner.py  # migrations/*_postgres.sql の適用
+    │       │   ├── migrations/          # 連番の SQL（テーブル定義の正本）
     │       │   ├── stock_features.py    # stock_features テーブル CRUD
     │       │   ├── market_data.py       # 市場データテーブル CRUD
     │       │   ├── experiment.py        # 実験ログテーブル CRUD
@@ -137,8 +140,7 @@ StockFixer/
     │       ├── run_context.py           # 実行コンテキスト管理
     │       └── sector_constraints.py    # セクター制約定義
     │
-    ├── data/                    # 株価データ保存先
-    │   └── stockfixer.duckdb    # DuckDBデータベースファイル
+    ├── data/                    # データ保存先（DB は別の PostgreSQL サーバー。接続先は DATABASE_URL）
     │
     ├── logs/                    # ログファイル保存先（.gitignore 対象）
     │   ├── stockfixer.log       # 全ログ（INFO以上・RotatingFile 10MB×5世代）
@@ -256,7 +258,7 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 |----|------|------|
 | `backtest/` | `src/backtest/` | バックテスト・Walk-Forward・ストレステスト・最適化 |
 | `prediction/` | `src/prediction/` | 全銘柄予測・統合モデル学習・モデル学習 |
-| `market_data/` | `src/market_data/` | データ取得・特徴量生成・DuckDB 保存 |
+| `market_data/` | `src/market_data/` | データ取得・特徴量生成・PostgreSQL 保存 |
 | `reporting/` | `src/reporting/` | 月次レポート・Discord Bot・クエリサービス |
 | `trading/` | `src/trading/` | 証券会社連携（BrokerBase DI） |
 | `watchlist/` | `src/watchlist/` | 銘柄リスト・SymbolTask 定義 |
@@ -306,7 +308,7 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 
 #### `brokers/paper/paper_broker.py`（PaperBroker）
 - `BrokerBase` を継承した**仮想売買ブローカー**
-- DuckDB に注文・ポジション・残高を永続化する
+- PostgreSQL（`paper_orders`・`paper_positions`・`paper_balance` など）に注文・ポジション・残高を永続化する
 - `settle_pending_orders()`: 未決済注文を yfinance 終値で自動約定
   - Phase 1（読み込み）と Phase 2（書き込み）に分割し、yfinance 取得中に接続を保持しない設計
 - 初期残高: `PAPER_INITIAL_BALANCE`（`config/settings.py` で管理、デフォルト 1,000,000 円）
@@ -322,7 +324,7 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 - **`get_raw_ohlcv_from_db()`**: DB から生の OHLCV を取得（無ければ `None`）
 
 #### `market_data/saver.py`
-- 生データの DuckDB 保存
+- 生データの PostgreSQL 保存（`market_data_raw`）
 
 ### utils層
 
@@ -337,18 +339,21 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 - **外部ライブラリ抑制**: yfinance / urllib3 / apscheduler のログを WARNING 以上に制限
 - **フォーマット**: `[YYYY-MM-DD HH:MM:SS.mmm] [LEVEL] [module] message`
 
-#### `db/`（DuckDB CRUD パッケージ）
+#### `db/`（PostgreSQL CRUD パッケージ）
+- `db/_connection.py`: psycopg3 のコネクションプール（`max_size=4`・autocommit）。プロセスで最初の接続のときに advisory lock を取って `run_migrations()` を流す
+- `db/migration_runner.py`: `db/migrations/NNNN_*_postgres.sql` を番号の順に適用し、`schema_migrations` に記録する
 - `db/stock_features.py`: `stock_features` テーブルの upsert / load
 - `db/market_data.py`: 市場データテーブルの CRUD
 - `db/experiment.py`: 実験ログテーブルの CRUD（A/B テスト等）
 - `db/index_membership.py`: 指数構成銘柄テーブルの CRUD
 - `db/quality_log.py`: データ品質ログテーブルの CRUD
-- DuckDB 並列書き込みは禁止。`get_readonly_connection()` を読み取り専用接続に使用する
+- バッチの書き込みは1つのスレッドで順に行う（`market_data/batch_db_write.py` の `write_batch_to_db()`）。`upsert_stock_features()` は DELETE→INSERT のトランザクションの中で `ALTER TABLE stock_features ADD COLUMN` を流すことがあり、並べて書くと表のロックで待つかデッドロックになる。プールの接続は1プロセス4本までで、30秒待つと `DbLockTimeoutError` になる
+- 接続は文ごとに確定する（autocommit）。複数の文をまとめて書くときは `con.transaction()` で囲む。`get_readonly_connection()` はプールの外の読み取り専用接続を返す
 
 #### `data_path_utils.py`
 - `get_data_subdir()` / `get_models_subdir()`: market/symbol別サブディレクトリ取得
 - `get_ticker()`: 市場別ティッカー補正（日本株は `.T` 付与）
-- `get_db_path()`: DuckDBファイルパス取得
+- `get_database_url()`: PostgreSQL の接続文字列取得（`DATABASE_URL`。未設定ならテスト専用の DB 127.0.0.1:5433）
 
 #### `yf_client.py`
 - yfinance の呼び出しラッパー（リトライ・エラーハンドリング統合）
@@ -381,9 +386,9 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 └──────────────┘    └──────────────────────┘    └──────────────┘    └──────────────┘
                             ↓
                     ┌──────────────┐    ┌──────────────┐
-                    │ 特徴量生成   │ → │ DuckDB 保存  │
-                    │（テクニカル）│    │(stockfixer   │
-                    └──────────────┘    │ .duckdb)     │
+                    │ 特徴量生成   │ → │ PostgreSQL   │
+                    │（テクニカル）│    │ 保存         │
+                    └──────────────┘    │(stock_feat.) │
                                         └──────────────┘
 ```
 
@@ -411,7 +416,7 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
                             ↓                   └──────────────┘
                     ┌──────────────┐    ┌──────────────┐
                     │ DB 保存      │    │ Discord/API  │
-                    │ (DuckDB)     │ → │ 通知出力     │
+                    │ (PostgreSQL) │ → │ 通知出力     │
                     └──────────────┘    └──────────────┘
 ```
 
@@ -448,7 +453,7 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 |-----------|------|
 | `yfinance` | 株価・為替データ取得 |
 | `pandas` | データ操作・分析 |
-| `duckdb` | 組み込みカラム型DB（株価・予測結果の永続化） |
+| `psycopg[binary,pool]` | PostgreSQL ドライバとコネクションプール（株価・予測結果の永続化） |
 | `ta` | テクニカル指標計算 |
 | `xgboost` | 勾配ブースティングモデル |
 | `lightgbm` | 勾配ブースティングモデル |
@@ -494,9 +499,9 @@ DDDフェーズ4完了により、共有型は各 BC の `types.py` に分散配
 - `register_model_type()` で動的にモデル登録
 
 ### 5. データ管理
-- 株価データ・特徴量・予測結果はDuckDBで一元管理
+- 株価データ・特徴量・予測結果はPostgreSQLで一元管理（テーブルの一覧と列は `docs/DATABASE_SCHEMA.md`）
 - `stock_features` テーブル: (market, symbol, row_num) を主キーとした株価・特徴量データ
-- `prediction_results` テーブル: (run_timestamp, market, symbol) を主キーとした予測結果
+- `prediction_results` テーブル: (market, symbol, predicted_at, model_version) を主キーとした予測結果
 - モデルファイルはjoblib形式でファイルシステムに保存
 - 設定用CSV（データ取得対象.csv等）はそのまま維持
 
@@ -584,7 +589,7 @@ graph TD
     subgraph "外部サービス"
         E1[yfinance API]
         E2[Discord]
-        E3[DuckDB]
+        E3[PostgreSQL]
     end
 
     R1 --> MD1

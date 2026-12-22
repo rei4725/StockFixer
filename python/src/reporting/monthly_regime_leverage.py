@@ -6,7 +6,9 @@
 決済した往復の表を並べる。値は reporting/regime_leverage_trend.py の部品で作り、変えない。
 
 - 行は日本時間の日付で対象の月の末日までに絞る（月報を作る日の行は入れない）
-- 月初・月末は、対象の月の中で評価額のある最初と最後の日
+- 月末は、対象の月の中で評価額のある最後の日。月初（月の騰落の起点）は、前の月までに評価額が
+  あればその最後の日（月の境の値動きを対象の月に入れ、月の騰落をつなぐと期間の騰落になる。
+  #3796）、無ければ対象の月の中で評価額のある最初の日
 - 最高値と最高値からの落ち込みは、月末までの全期間の日次の評価額で測る
 - 往復は、建てた日か決済した日が対象の月にあるもの。月末に決済の前の建玉は決済の欄を空にする
 
@@ -52,17 +54,22 @@ def _month_row(equity: pd.Series, target_month: str) -> Optional[str]:
     """月末までの日次の評価額から、対象の月の1行を作る。対象の月に評価額が無ければ None。"""
     if equity.empty:
         return None
-    in_month = equity[pd.DatetimeIndex(equity.index).strftime("%Y-%m") == target_month]
+    months = pd.DatetimeIndex(equity.index).strftime("%Y-%m")
+    in_month = equity[months == target_month]
     if in_month.empty:
         return None
-    first = float(in_month.iloc[0])
+    # 前の月までに評価額があれば、その最後の値を月の騰落の起点にする（#3796）
+    before = equity[months < target_month]
+    start = before if not before.empty else in_month
+    start_index = -1 if not before.empty else 0
+    first = float(start.iloc[start_index])
     last = float(in_month.iloc[-1])
     change = last / first - 1.0 if first != 0 else None
     empty_trips = build_regime_leverage_round_trips([])
     summary = build_regime_leverage_summary(equity, empty_trips, None, None, None).iloc[0]
     drawdown = summary["current_drawdown"]
     return (
-        f"| {in_month.index[0].date().isoformat()} | {_yen(first)} "
+        f"| {start.index[start_index].date().isoformat()} | {_yen(first)} "
         f"| {in_month.index[-1].date().isoformat()} | {_yen(last)} | {_pct(change)} "
         f"| {summary['peak_date']} | {_pct(None if drawdown is None else float(drawdown))} |"
     )

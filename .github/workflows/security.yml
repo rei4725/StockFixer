@@ -48,6 +48,26 @@ jobs:
         run: |
           python - << 'EOF'
           import json, sys, os
+          from datetime import date, datetime, timezone
+
+          # 直った版がまだ無い脆弱性だけを、包みと ID を名指しして期限まで見逃す。
+          # 直った版が出るか、期限（UTC の日付、その日まで有効）を過ぎると、また失敗する。
+          # 足すときは、うちの使い方で害が届かないことを確かめて理由を書く。
+          IGNORED = {
+              # 細工したモデルのファイルを読んで SHAP を計算すると範囲外へ書く。
+              # 読むのは自分で学習して python/models に置いた joblib だけ。
+              ("lightgbm", "CVE-2026-92786"): date(2027, 1, 31),
+              # ImageMath の割り算で落ちる。python/ は ImageMath も PIL も直接は使わない。
+              ("pillow", "CVE-2026-137940"): date(2027, 1, 31),
+          }
+
+          def is_ignored(v):
+              if v["fix_versions"]:
+                  return False
+              today = datetime.now(timezone.utc).date()
+              ids = [v["id"], *v["aliases"]]
+              limits = [IGNORED.get((v["name"].lower(), i)) for i in ids]
+              return any(limit is not None and today <= limit for limit in limits)
 
           def check_file(path, label):
               if not os.path.exists(path):
@@ -69,7 +89,9 @@ jobs:
 
           prod_vulns = check_file("pip-audit-prod.json", "requirements.txt")
           dev_vulns  = check_file("pip-audit-dev.json",  "requirements-dev.txt")
-          all_vulns  = prod_vulns + dev_vulns
+          found      = prod_vulns + dev_vulns
+          ignored    = [v for v in found if is_ignored(v)]
+          all_vulns  = [v for v in found if not is_ignored(v)]
 
           summary = os.environ.get("GITHUB_STEP_SUMMARY", "/dev/null")
           with open(summary, "a") as s:
@@ -83,12 +105,19 @@ jobs:
                           s.write(f"  - aliases: {', '.join(v['aliases'])}\n")
               else:
                   s.write(":white_check_mark: No vulnerabilities found.\n")
+              if ignored:
+                  s.write("\n### Ignored until the expiry date (no fix available)\n\n")
+                  for v in ignored:
+                      s.write(f"- {v['name']}=={v['version']} — {v['id']}\n")
+
+          for v in ignored:
+              print(f"::warning::pip-audit ignored {v['name']}=={v['version']} {v['id']} (no fix available)")
 
           if all_vulns:
               print(f"::error::pip-audit detected {len(all_vulns)} vulnerability(ies). Failing.")
               sys.exit(1)
           else:
-              print("No vulnerabilities found.")
+              print(f"No vulnerabilities to fail on ({len(ignored)} ignored).")
           EOF
 
   bandit:
