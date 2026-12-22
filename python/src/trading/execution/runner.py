@@ -35,27 +35,27 @@ from src.domain.ports import (
 from src.domain.trading_rules import get_lot_size
 from src.trading.brokers.base import BrokerBase, BrokerError, OrderSide, OrderType
 from src.trading.correlation_risk import evaluate_correlation_gate
-from src.trading.position_valuation import (
-    coverable_short_qty,
-    read_short_positions,
-    sellable_long_qty,
-)
+from src.trading.position_valuation import read_short_positions
 from src.trading.risk_manager import RiskManager
 from src.trading.signal_generator import apply_multi_horizon_score_column
 from src.utils.logger import get_logger
 
-from .entry_gates import _block_entries, _evaluate_entry_gate, _stopped_buy_key
-from .entry_sizing import _sized_entry_qty, _skip_small_change
+from .entry_gates import _block_entries, _evaluate_entry_gate
 from .freshness import _block_new_if_stale, _note_no_predictions
 from .gate_record import finish_order_run, note_gate_values
+from .order_stages import (
+    OrderRunInputs,
+    run_exit_sells,
+    run_new_buys,
+    run_short_covers,
+    run_short_entries,
+)
 from .params import (
-    _SPLIT_LOW_CONFIDENCE,
     _attach_dynamic_thresholds,
     _block_new_if_params_unreadable,
-    _calc_split_ratio,
     _choose_order_params,
 )
-from .pending import _load_pending_exits, note_pending_skips
+from .pending import _load_pending_exits
 from .recording import (
     _record_order,
     _recorder,
@@ -64,25 +64,14 @@ from .recording import (
 )
 from .rejected import note_if_rejected
 from .selection import (
-    _cap_per_run,
-    _compute_ml_exit_signals,
     _determine_entry_horizon,
     _drop_unreached_held_buys,
     _get_held_symbols,
     _get_pending_buy_symbols,
     _load_exit_model,
-    _select_buy_signals,
 )
-from .sl_tp import _cancel_pending_limit_sells, _check_sl_tp_exits, _sl_tp_exits_only
-from .stats import (
-    OrderExecutionStats,
-    count_skip,
-    note_exception,
-    note_order,
-    note_zero_qty_exit,
-    start_zero_qty,
-    start_zero_qty_exits,
-)
+from .sl_tp import _check_sl_tp_exits, _sl_tp_exits_only
+from .stats import OrderExecutionStats
 
 logger = get_logger(__name__)
 
@@ -136,58 +125,19 @@ def run_order_steps(
             )
         return finish_order_run(stats, market=market, mode=mode, token_error=e)  # #1533
 
-    risk = RiskManager(broker, market=market)
-    lot = get_lot_size(market)
-    # 新規にだけ使う手順が落ちたら、新規は止め決済は出してから投げ直す（#1281。#1221 と同じ形）
-    gate_status, entry_error = _evaluate_entry_gate(risk, stats)
-    risk_allowed = gate_status.is_allowed  # 後の止めで上書きする前の、リスクのゲートの判定
-    held_symbols: set[str] | None = None  # 予測が空の日は None のまま（#1049）
-    # 予測・保有が読めなければ、新規は止め SL/TP の決済だけ行い、ジョブは失敗にする（#932・#1179）
-    try:
-        predictions = prediction_repo.get_latest_by_market(market)
-        if not predictions.empty:
-            if "predicted_at" not in predictions.columns:
-                predictions = predictions.assign(predicted_at="")
-            predictions = _attach_dynamic_thresholds(predictions)
-            predictions = apply_multi_horizon_score_column(predictions)
-            held_symbols = _get_held_symbols(broker)
-    except Exception as exc:
-        logger.error("[exec] SL/TP より前の手順に失敗。SL/TP の決済だけ行う", exc_info=True)
-        _sl_tp_exits_only(broker, market, mode, market_data, stats, trade_diff_sink, gate_status)
-        return finish_order_run(stats, market=market, mode=mode, entry_error=exc)
-    if held_symbols is None:
-        # SL/TP は予測を使わないので決済だけは走らせ、新規と売りシグナルの決済は飛ばす（#1049）
-        _note_no_predictions(market, stats)
-        _sl_tp_exits_only(broker, market, mode, market_data, stats, trade_diff_sink, gate_status)
-        return finish_order_run(stats, market=market, mode=mode, entry_error=entry_error)
-    held_or_pending = held_symbols  # 約定待ちの BUY を読めない日は新規を止める（#1465）
-    # 相関ゲートを評価しない・評価が落ちた日も corr_gate に不合格の値が入るよう先に置く
-    blocked_status, corr_gate = _block_entries(gate_status)
-    if entry_error is None:
-        try:
-            # 前の回の約定待ちの BUY も、相関ゲート・保有・業種の上限に数える（#1137・#1320）
-            pending_buys = _get_pending_buy_symbols(broker)  # 届かない指値は消す（#3008）
-            held_or_pending = held_symbols | _drop_unreached_held_buys(broker, pending_buys)
-            corr_gate = evaluate_correlation_gate(
-                sorted(held_or_pending),
-                market,
-                window=CORRELATION_WINDOW_DAYS,
-                enc_threshold=CORRELATION_ENC_THRESHOLD,
-            )
-        except Exception as exc:
-            logger.error("[exec] 約定待ち・相関ゲートに失敗。新規を止め決済は出す", exc_info=True)
-            entry_error = exc
-    if entry_error is not None:
-        gate_status = blocked_status
-    gate_status = _block_new_if_params_unreadable(predictions, gate_status, stats)
-    gate_status = _block_new_if_stale(predictions, gate_status, prediction_saved_day, stats)
-    logger.info(
-        "[exec] 動的閾値適用: scale=%.3f buy_range=%.3f%%-%.3f%%",
-        float(predictions["threshold_scale"].iloc[0]),
-        predictions["effective_buy_threshold"].min() * 100,
-        predictions["effective_buy_threshold"].max() * 100,
+    inputs = _read_inputs(
+        stats,
+        broker,
+        prediction_repo=prediction_repo,
+        trade_diff_sink=trade_diff_sink,
+        market=market,
+        mode=mode,
+        market_data=market_data,
+        prediction_saved_day=prediction_saved_day,
     )
-    note_gate_values(stats, gate_status, corr_gate, predictions, held_symbols)
+    if not isinstance(inputs, OrderRunInputs):
+        return inputs  # 予測・保有が読めない日は SL/TP の決済だけ行い、終えてある
+    entry_error = inputs.entry_error
 
     # --- SL/TP チェック: 含み損益が閾値を超えたポジションを強制クローズ ---
     sl_tp_error: Exception | None = None  # 落ちても予想の売りまで出し、新規の前に投げ直す（#1731）
@@ -201,61 +151,8 @@ def run_order_steps(
 
     # --- 決済シグナル: 保有株で売りシグナル・ML エグジットのシグナルが出ているものを先にクローズ ---
     exit_model = _load_exit_model(market)
-    held_predictions = predictions[predictions["symbol"].isin(held_symbols)]
-    ml_exit_symbols: set[str] = (
-        _compute_ml_exit_signals(held_predictions, exit_model) if exit_model is not None else set()
-    )
-
-    sell_signals = predictions[
-        (predictions["symbol"].isin(held_symbols))
-        & (~predictions["symbol"].isin(sl_tp_triggered))
-        & (
-            (predictions["multi_horizon_score"] <= predictions["effective_sell_threshold"])
-            | (predictions["symbol"].isin(ml_exit_symbols))
-        )
-    ]
-    sell_positions: list[dict] | None = None
-    pending = _load_pending_exits(broker)  # 約定待ちの決済がある銘柄には2本目を出さない（#1117）
-    pending_skipped: list[str] = []
-    for _, row in sell_signals.iterrows():
-        symbol = row["symbol"]
-        # 前の朝の指値だけが残る保有は、紙なら取り消して今日の売りを出す（#2981）
-        if pending.has(symbol, OrderSide.SELL) and not _cancel_pending_limit_sells(
-            broker, symbol, pending, "予想の売り"
-        ):
-            pending_skipped.append(symbol)
-            continue
-        if _skip_small_change(row, symbol, stats, "sell_min_change", "スキップ"):
-            continue
-        try:
-            # 保有全数を成行売り。保有の一覧は銘柄によらず同じなので1回だけ読む（#1095）
-            if sell_positions is None:
-                sell_positions = broker.get_positions()
-                start_zero_qty_exits(stats)  # 保有を読めた朝だけ [] にする（#2901）
-            pos = next((p for p in sell_positions if p["symbol"].replace(".T", "") == symbol), None)
-            # 返済の注文で拘束された分は売らない（#1764）
-            qty = sellable_long_qty(pos) if pos is not None else 0
-            if qty <= 0:
-                if pos is not None:  # 全株が拘束された保有を記録に残す（#2901）
-                    note_zero_qty_exit(stats, symbol, "sell", pos, is_short=False)
-                continue
-            price = float(row.get("current_price") or 0.0)
-            sent = send(row, symbol, OrderSide.SELL, qty, price, "売り")
-            if sent is None:
-                continue
-            order_type, order_price, order_reason = sent
-            logger.info(
-                f"[exec] 売り発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
-                f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
-                f"閾値={row['effective_sell_threshold']:.3%})"
-            )
-            note_order(stats, symbol, OrderSide.SELL, qty, order_type, order_price)
-            stats["total_turnover"] += float(row.get("current_price") or 0.0) * qty
-        except Exception as e:
-            logger.error(f"[exec] 売り注文エラー ({symbol}): {e}", exc_info=True)
-            stats["errors"] += 1
-            note_exception(stats, symbol, "sell")
-    note_pending_skips(stats, "売りシグナル", "sell", pending_skipped)
+    load_pending = partial(_load_pending_exits, broker)
+    pending = run_exit_sells(inputs, broker, stats, send, sl_tp_triggered, exit_model, load_pending)
     if sl_tp_error is not None:
         raise sl_tp_error  # 新規（買い・ショート）は出さない（#1281・#1548 と同じ形）
 
@@ -264,193 +161,12 @@ def run_order_steps(
     short_held_symbols = {p["symbol"] for p in short_positions if p.get("qty", 0) > 0}
 
     # --- 新規買いシグナル（前の回の約定待ちの BUY も保有と業種の上限に数える、#1137） ---
-    buy_candidates = predictions[
-        (~predictions["symbol"].isin(held_or_pending))
-        & (~predictions["symbol"].isin(short_held_symbols))
-        & (predictions["multi_horizon_score"] >= predictions["effective_buy_threshold"])
-    ]
-    if gate_status.is_allowed and corr_gate.is_allowed:
-        start_zero_qty(stats)  # 新規買いの走査に入る朝だけ測る（#2870）
-        buy_signals = _select_buy_signals(buy_candidates, held_or_pending, market, stats)
-    else:
-        logger.warning(
-            "[exec] リスク・相関ゲートにより新規買いをスキップ: %s",
-            gate_status.reason or corr_gate.reason or "ENC閾値未満",
-        )
-        # 止めた候補も 16:30 と同じ鍵で数え、候補の無い朝と見分ける（#2248）
-        stopped_key = _stopped_buy_key(stats, risk_allowed, entry_error)
-        for _ in range(len(buy_candidates)):
-            count_skip(stats, stopped_key)
-        buy_signals = predictions.iloc[0:0]  # 空 DataFrame
-
-    # 1ラン内で増える建玉数を数え、ラン途中でも MAX_POSITIONS を超えないようにする（ゲートは
-    # ラン開始時の一度きりで、head だけでは上限を超えうるため）。空売りの保有も数える（#1146）
-    position_count = len(held_or_pending) + len(short_held_symbols)
-
-    for _, row in buy_signals.iterrows():
-        symbol = row["symbol"]
-        current_price = float(row.get("current_price") or 0)
-
-        if position_count >= MAX_POSITIONS:
-            logger.info("[exec] 保有上限 %d 到達のため以降の新規買いをスキップ", MAX_POSITIONS)
-            count_skip(stats, "max_positions")
-            continue
-
-        if _skip_small_change(row, symbol, stats, "min_change", "スキップ"):
-            continue
-
-        if current_price <= 0:
-            logger.warning(f"[exec] {symbol}: 現在値が取得できないためスキップ")
-            count_skip(stats, "no_price")
-            continue
-
-        confidence = float(row.get("confidence_ratio") or 1.0)
-        split_ratio = _calc_split_ratio(confidence)
-        if split_ratio == 0.0:
-            logger.info(
-                "[exec] %s: confidence_ratio=%.3f < %.2f → 見送り (R-308)",
-                symbol,
-                confidence,
-                _SPLIT_LOW_CONFIDENCE,
-            )
-            count_skip(stats, "low_confidence")
-            continue
-
-        try:
-            words = ("スキップ", "発注")
-            qty = _sized_entry_qty(
-                risk, row, symbol, current_price, confidence, split_ratio, lot, stats, words
-            )
-            if qty <= 0:
-                continue
-            sent = send(row, symbol, OrderSide.BUY, qty, current_price, "買い", split_ratio)
-            if sent is None:
-                continue  # 断り: 保有の上限の枠を使わず、後ろの候補を送る
-            order_type, order_price, order_reason = sent
-            logger.info(
-                f"[exec] 買い発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
-                f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
-                f"閾値={row['effective_buy_threshold']:.3%}, sector={row.get('sector', 'N/A')}, "
-                f"split={split_ratio:.0%})"
-            )
-            note_order(stats, symbol, OrderSide.BUY, qty, order_type, order_price)
-            stats["total_turnover"] += current_price * qty
-            position_count += 1
-        except Exception as e:
-            logger.error(f"[exec] 買い注文エラー ({symbol}): {e}", exc_info=True)
-            stats["errors"] += 1
-            note_exception(stats, symbol, "buy")
+    position_count = run_new_buys(inputs, stats, send, short_held_symbols, market, MAX_POSITIONS)
 
     # --- ショートサイド処理（R-215）: ENABLE_SHORT_SIDE=True かつ PaperBroker のみ ---
     if ENABLE_SHORT_SIDE and broker.broker_name == "paper":
-        # ショートポジション保有銘柄で買いシグナルが出ていれば SHORT_COVER
-        cover_signals = predictions[
-            (predictions["symbol"].isin(short_held_symbols))
-            & (predictions["multi_horizon_score"] >= predictions["effective_buy_threshold"])
-        ]
-        cover_skipped: list[str] = []
-        for _, row in cover_signals.iterrows():
-            symbol = row["symbol"]
-            if pending.has(symbol, OrderSide.SHORT_COVER):
-                cover_skipped.append(symbol)
-                continue
-            try:
-                pos = next((p for p in short_positions if p["symbol"] == symbol), None)
-                qty = coverable_short_qty(pos) if pos is not None else 0  # 約定待ちを除く
-                if qty <= 0:
-                    if pos is not None:  # 全株が約定待ちの空売りを記録に残す（#2901）
-                        note_zero_qty_exit(stats, symbol, "short_cover", pos, is_short=True)
-                    continue
-                current_price = float(row.get("current_price") or 0.0)
-                sent = send(row, symbol, OrderSide.SHORT_COVER, qty, current_price, "SHORT_COVER")
-                if sent is None:
-                    continue
-                order_type, order_price, order_reason = sent
-                logger.info(
-                    f"[exec] SHORT_COVER発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
-                    f"(統合スコア={row['multi_horizon_score']:.3%})"
-                )
-                note_order(stats, symbol, OrderSide.SHORT_COVER, qty, order_type, order_price)
-                stats["total_turnover"] += current_price * qty
-            except Exception as e:
-                logger.error(f"[exec] SHORT_COVER注文エラー ({symbol}): {e}", exc_info=True)
-                stats["errors"] += 1
-                note_exception(stats, symbol, "short_cover")
-        note_pending_skips(stats, "SHORT_COVER", "short_cover", cover_skipped)
-
-        # 非保有（約定待ちの BUY を含む、#1333）かつ売りシグナルの銘柄に新規ショート（ゲート不合格は 0 件、下げの見込みの大きい順、#1383）
-        short_entry_candidates = predictions[
-            (~predictions["symbol"].isin(held_or_pending))
-            & (~predictions["symbol"].isin(short_held_symbols))
-            & (predictions["multi_horizon_score"] <= predictions["effective_sell_threshold"])
-        ].sort_values("multi_horizon_score", kind="stable")
-        short_entry_candidates = _cap_per_run(short_entry_candidates, stats, gate_status.is_allowed)
-        if gate_status.is_allowed:
-            start_zero_qty(stats)  # 新規ショートの走査に入る朝だけ測る（#2870）
-
-        for _, row in short_entry_candidates.iterrows():
-            symbol = row["symbol"]
-            current_price = float(row.get("current_price") or 0)
-
-            if position_count >= MAX_POSITIONS:
-                logger.info("[exec] 保有上限 %d 到達で新規ショートをスキップ", MAX_POSITIONS)
-                count_skip(stats, "max_positions")
-                continue
-
-            if _skip_small_change(row, symbol, stats, "min_change", "ショートスキップ"):
-                continue
-
-            if current_price <= 0:
-                logger.warning(f"[exec] {symbol}: 現在値が取得できないためショートスキップ")
-                count_skip(stats, "no_price")
-                continue
-
-            confidence = float(row.get("confidence_ratio") or 1.0)
-            short_split_ratio = _calc_split_ratio(confidence)
-            if short_split_ratio == 0.0:
-                logger.info(
-                    "[exec] %s: confidence_ratio=%.3f < %.2f → ショート見送り (R-308)",
-                    symbol,
-                    confidence,
-                    _SPLIT_LOW_CONFIDENCE,
-                )
-                count_skip(stats, "low_confidence")
-                continue
-
-            try:
-                words = ("ショートせず", "ショート発注")
-                qty = _sized_entry_qty(
-                    risk,
-                    row,
-                    symbol,
-                    current_price,
-                    confidence,
-                    short_split_ratio,
-                    lot,
-                    stats,
-                    words,
-                    side="short",
-                )
-                if qty <= 0:
-                    continue
-                sent = send(
-                    row, symbol, OrderSide.SHORT, qty, current_price, "ショート", short_split_ratio
-                )
-                if sent is None:
-                    continue
-                order_type, order_price, order_reason = sent
-                logger.info(
-                    f"[exec] ショート発注: {symbol} {qty}株 @ {order_type.name}({order_reason}) "
-                    f"(1d変化率={row['diff_ratio']:.3%}, 統合スコア={row['multi_horizon_score']:.3%}, "
-                    f"閾値={row['effective_sell_threshold']:.3%}, split={short_split_ratio:.0%})"
-                )
-                note_order(stats, symbol, OrderSide.SHORT, qty, order_type, order_price)
-                stats["total_turnover"] += current_price * qty
-                position_count += 1
-            except Exception as e:
-                logger.error(f"[exec] ショート注文エラー ({symbol}): {e}", exc_info=True)
-                stats["errors"] += 1
-                note_exception(stats, symbol, "short")
+        run_short_covers(inputs, stats, send, pending, short_positions, short_held_symbols)
+        run_short_entries(inputs, stats, send, short_held_symbols, position_count, MAX_POSITIONS)
 
     logger.info(
         f"=== 自動発注完了: 買い={stats['buy_orders']} 売り={stats['sell_orders']} "
@@ -512,3 +228,83 @@ def _send_recorded(
     if note_if_rejected(stats, symbol, label, result):
         return None
     return order_type, order_price, order_reason
+
+
+def _read_inputs(
+    stats: OrderExecutionStats,
+    broker: BrokerBase,
+    *,
+    prediction_repo: PredictionResultRepository,
+    trade_diff_sink: TradeDiffSink,
+    market: str,
+    mode: str,
+    market_data: MarketDataPort | None,
+    prediction_saved_day: str | None,
+) -> OrderRunInputs | OrderExecutionStats:
+    """SL/TP より前の手順（ゲート・予測・保有・相関）を流し、段に渡す値を返す。
+
+    予測・保有が読めない日は、SL/TP の決済だけ行って回を終えた stats を返す（#932・#1049・#1179）。
+    """
+    risk = RiskManager(broker, market=market)
+    lot = get_lot_size(market)
+    # 新規にだけ使う手順が落ちたら、新規は止め決済は出してから投げ直す（#1281。#1221 と同じ形）
+    gate_status, entry_error = _evaluate_entry_gate(risk, stats)
+    risk_allowed = gate_status.is_allowed  # 後の止めで上書きする前の、リスクのゲートの判定
+    held_symbols: set[str] | None = None  # 予測が空の日は None のまま（#1049）
+    # 予測・保有が読めなければ、新規は止め SL/TP の決済だけ行い、ジョブは失敗にする（#932・#1179）
+    try:
+        predictions = prediction_repo.get_latest_by_market(market)
+        if not predictions.empty:
+            if "predicted_at" not in predictions.columns:
+                predictions = predictions.assign(predicted_at="")
+            predictions = _attach_dynamic_thresholds(predictions)
+            predictions = apply_multi_horizon_score_column(predictions)
+            held_symbols = _get_held_symbols(broker)
+    except Exception as exc:
+        logger.error("[exec] SL/TP より前の手順に失敗。SL/TP の決済だけ行う", exc_info=True)
+        _sl_tp_exits_only(broker, market, mode, market_data, stats, trade_diff_sink, gate_status)
+        return finish_order_run(stats, market=market, mode=mode, entry_error=exc)
+    if held_symbols is None:
+        # SL/TP は予測を使わないので決済だけは走らせ、新規と売りシグナルの決済は飛ばす（#1049）
+        _note_no_predictions(market, stats)
+        _sl_tp_exits_only(broker, market, mode, market_data, stats, trade_diff_sink, gate_status)
+        return finish_order_run(stats, market=market, mode=mode, entry_error=entry_error)
+    held_or_pending = held_symbols  # 約定待ちの BUY を読めない日は新規を止める（#1465）
+    # 相関ゲートを評価しない・評価が落ちた日も corr_gate に不合格の値が入るよう先に置く
+    blocked_status, corr_gate = _block_entries(gate_status)
+    if entry_error is None:
+        try:
+            # 前の回の約定待ちの BUY も、相関ゲート・保有・業種の上限に数える（#1137・#1320）
+            pending_buys = _get_pending_buy_symbols(broker)  # 届かない指値は消す（#3008）
+            held_or_pending = held_symbols | _drop_unreached_held_buys(broker, pending_buys)
+            corr_gate = evaluate_correlation_gate(
+                sorted(held_or_pending),
+                market,
+                window=CORRELATION_WINDOW_DAYS,
+                enc_threshold=CORRELATION_ENC_THRESHOLD,
+            )
+        except Exception as exc:
+            logger.error("[exec] 約定待ち・相関ゲートに失敗。新規を止め決済は出す", exc_info=True)
+            entry_error = exc
+    if entry_error is not None:
+        gate_status = blocked_status
+    gate_status = _block_new_if_params_unreadable(predictions, gate_status, stats)
+    gate_status = _block_new_if_stale(predictions, gate_status, prediction_saved_day, stats)
+    logger.info(
+        "[exec] 動的閾値適用: scale=%.3f buy_range=%.3f%%-%.3f%%",
+        float(predictions["threshold_scale"].iloc[0]),
+        predictions["effective_buy_threshold"].min() * 100,
+        predictions["effective_buy_threshold"].max() * 100,
+    )
+    note_gate_values(stats, gate_status, corr_gate, predictions, held_symbols)
+    return OrderRunInputs(
+        predictions=predictions,
+        held_symbols=held_symbols,
+        held_or_pending=held_or_pending,
+        gate_status=gate_status,
+        corr_gate=corr_gate,
+        risk=risk,
+        lot=lot,
+        risk_allowed=risk_allowed,
+        entry_error=entry_error,
+    )
