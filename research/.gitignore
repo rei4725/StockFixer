@@ -2,3 +2,6 @@ data/
 # 結果の表は残す（ルートの .gitignore の *.csv を打ち消す）
 !results/*.csv
 !results_*.csv
+# 試験場の入力の台帳と結果の表も残す
+!lab/*.csv
+!results/lab/*.csv
