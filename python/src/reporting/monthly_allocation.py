@@ -6,7 +6,9 @@
 月の騰落・最高値の日・最高値からの落ち込み）を並べる。
 
 - 評価額は対象の月の末日までに絞る（月報を作る日の行は入れない）
-- 月初・月末は、対象の月の中で評価額のある最初と最後の日
+- 月末は、対象の月の中で評価額のある最後の日。月初（月の騰落の起点）は、前の月までに評価額が
+  あればその最後の日（月の境の値動きを対象の月に入れ、月の騰落をつなぐと期間の騰落になる。
+  #3796）、無ければ対象の月の中で評価額のある最初の日
 - 最高値と最高値からの落ち込みは、読めた期間の全部（月末まで）の日次の評価額で測る。
   最高値の日は最高値を付けた日のうち最後の日、落ち込みは 1 - 月末の評価額 / 最高値
 - 月の最後の米国の営業日に TQQQ か短期債の実際の終値が無い月は、評価額が前の終値で埋まって
@@ -90,10 +92,15 @@ def _month_row(
     """
     if equity.empty:
         return None
-    in_month = equity[pd.DatetimeIndex(equity.index).strftime("%Y-%m") == target_month]
+    months = pd.DatetimeIndex(equity.index).strftime("%Y-%m")
+    in_month = equity[months == target_month]
     if in_month.empty:
         return None
-    first = float(in_month.iloc[0])
+    # 前の月までに評価額があれば、その最後の値を月の騰落の起点にする（#3796）
+    before = equity[months < target_month]
+    start = before if not before.empty else in_month
+    start_index = -1 if not before.empty else 0
+    first = float(start.iloc[start_index])
     last = float(in_month.iloc[-1])
     change = last / first - 1.0 if first != 0 else None
     peak = float(equity.max())
@@ -103,7 +110,7 @@ def _month_row(
     if missing_day is not None:
         last_text, change, drawdown = "N/A", None, None
     return (
-        f"| {in_month.index[0].date().isoformat()} | {_yen(first)} "
+        f"| {start.index[start_index].date().isoformat()} | {_yen(first)} "
         f"| {in_month.index[-1].date().isoformat()} | {last_text} | {_pct(change)} "
         f"| {peak_date.date().isoformat()} | {_pct(drawdown)} |"
     )
