@@ -44,10 +44,11 @@ from src.trading.risk_manager import RiskManager
 from src.trading.signal_generator import apply_multi_horizon_score_column
 from src.utils.logger import get_logger
 
+from .corr_exits import exclude_exiting
 from .entry_gates import _block_entries, _evaluate_entry_gate, _stopped_buy_key
 from .entry_sizing import _sized_entry_qty, _skip_small_change
 from .freshness import _block_new_if_stale, _note_no_predictions
-from .gate_record import finish_order_run, note_gate_values
+from .gate_record import finish_order_run, note_corr_values, note_gate_values
 from .params import (
     _SPLIT_LOW_CONFIDENCE,
     _attach_dynamic_thresholds,
@@ -168,14 +169,8 @@ def run_order_steps(
             # 前の回の約定待ちの BUY も、相関ゲート・保有・業種の上限に数える（#1137・#1320）
             pending_buys = _get_pending_buy_symbols(broker)  # 届かない指値は消す（#3008）
             held_or_pending = held_symbols | _drop_unreached_held_buys(broker, pending_buys)
-            corr_gate = evaluate_correlation_gate(
-                sorted(held_or_pending),
-                market,
-                window=CORRELATION_WINDOW_DAYS,
-                enc_threshold=CORRELATION_ENC_THRESHOLD,
-            )
         except Exception as exc:
-            logger.error("[exec] 約定待ち・相関ゲートに失敗。新規を止め決済は出す", exc_info=True)
+            logger.error("[exec] 約定待ちの BUY を読めない。新規を止め決済は出す", exc_info=True)
             entry_error = exc
     if entry_error is not None:
         gate_status = blocked_status
@@ -217,6 +212,7 @@ def run_order_steps(
     sell_positions: list[dict] | None = None
     pending = _load_pending_exits(broker)  # 約定待ちの決済がある銘柄には2本目を出さない（#1117）
     pending_skipped: list[str] = []
+    exited = set(sl_tp_triggered)  # 同じ回に全株の売りを出した保有（#2396）
     for _, row in sell_signals.iterrows():
         symbol = row["symbol"]
         # 前の朝の指値だけが残る保有は、紙なら取り消して今日の売りを出す（#2981）
@@ -251,6 +247,7 @@ def run_order_steps(
             )
             note_order(stats, symbol, OrderSide.SELL, qty, order_type, order_price)
             stats["total_turnover"] += float(row.get("current_price") or 0.0) * qty
+            exited.add(symbol)  # 拘束の無い全株を売った（拘束分は既に決済の注文がある）
         except Exception as e:
             logger.error(f"[exec] 売り注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1
@@ -258,6 +255,22 @@ def run_order_steps(
     note_pending_skips(stats, "売りシグナル", "sell", pending_skipped)
     if sl_tp_error is not None:
         raise sl_tp_error  # 新規（買い・ショート）は出さない（#1281・#1548 と同じ形）
+
+    # 同じ回に全株の売りを出した保有を外して相関を測る（#2396）。読めない日は今までどおり止める
+    kept = exclude_exiting(held_or_pending, exited)
+    if entry_error is None:
+        try:
+            corr_gate = evaluate_correlation_gate(
+                list(kept),
+                market,
+                window=CORRELATION_WINDOW_DAYS,
+                enc_threshold=CORRELATION_ENC_THRESHOLD,
+            )
+        except Exception as exc:
+            logger.error("[exec] 相関ゲートに失敗。新規を止める", exc_info=True)
+            entry_error = exc
+            gate_status = _block_entries(gate_status)[0]
+    note_corr_values(stats, corr_gate)
 
     # 空売りの保有（約定待ちの SHORT の仮登録を含む）。新規買いの候補から外す（#1348）
     short_positions = read_short_positions(broker)
@@ -304,6 +317,20 @@ def run_order_steps(
             count_skip(stats, "no_price")
             continue
 
+        # 残る保有とこの回に買った銘柄に足して測り直し、線を割る候補だけ飛ばす（#3599）
+        if (
+            kept
+            and not evaluate_correlation_gate(
+                exclude_exiting([*kept, symbol], ()),
+                market,
+                window=CORRELATION_WINDOW_DAYS,
+                enc_threshold=CORRELATION_ENC_THRESHOLD,
+            ).is_allowed
+        ):
+            logger.info("[exec] %s: 足すと相関ゲートの線を割るためスキップ", symbol)
+            count_skip(stats, "correlation_gate")
+            continue
+
         confidence = float(row.get("confidence_ratio") or 1.0)
         split_ratio = _calc_split_ratio(confidence)
         if split_ratio == 0.0:
@@ -336,6 +363,7 @@ def run_order_steps(
             note_order(stats, symbol, OrderSide.BUY, qty, order_type, order_price)
             stats["total_turnover"] += current_price * qty
             position_count += 1
+            kept.append(symbol)  # 次の候補はこの銘柄も数えて測る（#3599）
         except Exception as e:
             logger.error(f"[exec] 買い注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1
