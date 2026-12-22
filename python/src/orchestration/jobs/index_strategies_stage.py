@@ -27,10 +27,16 @@ RECORD_SUBDIR = "index_strategies_stage"
 
 
 def _fetch_daily(ticker: str, start: str, end: str) -> pd.DataFrame:
-    """yfinance から日次の OHLC を取る（取れなければ空の表）。"""
-    from src.market_data import yf_client
+    """yfinance から日次の OHLC を取る（取れなければ空の表）。
 
-    return yf_client.download(ticker, start=start, end=end, auto_adjust=True)
+    米国の引けより前に取ったときは、当日の場中の足を最後の終値にしないよう落とす（#3805）。
+    """
+    from src.market_data import yf_client
+    from src.market_data.bar_close import drop_unclosed_bars
+
+    frame = yf_client.download(ticker, start=start, end=end, auto_adjust=True)
+    closed = drop_unclosed_bars(frame, "us")
+    return frame if closed is None else closed
 
 
 def _default_params():
