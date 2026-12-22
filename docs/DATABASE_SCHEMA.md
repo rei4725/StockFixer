@@ -1,25 +1,76 @@
-# DuckDB テーブル定義
+# PostgreSQL テーブル定義
 
-StockFixer が使用する DuckDB データベース（`python/data/stockfixer.duckdb`）のテーブル定義を記載する。
+StockFixer が使用する PostgreSQL データベースのテーブル定義を記載する。
+接続先は環境変数 `DATABASE_URL`（`src/utils/data_path_utils.py` の `get_database_url()`）で決まる。
+本番は compose の `stockfixer` サービスが設定し、未設定のときはテスト専用の DB（127.0.0.1:5433）を指す。
 
-テーブルの初期化は `src/utils/db.py` の `_init_tables()` で行われる。
+テーブルは `src/utils/db/migration_runner.py` の `run_migrations()` が作る。
+`src/utils/db/migrations/` の `NNNN_<説明>_postgres.sql` を番号の順に流し、適用済みの番号を `schema_migrations` に記録する。
+`src/utils/db/_connection.py` の `_db_connection()` が、プロセスで最初に接続したときに advisory lock（`pg_advisory_lock`）を取って1回だけ呼ぶ。
+列の正本は migration の SQL であり、この文書と食い違うときは SQL を正とする。
 
 ---
 
 ## テーブル一覧
 
-| テーブル名 | 用途 | レコード単位 |
-|-----------|------|-------------|
-| `stock_features` | 特徴量データ（テクニカル指標＋ラグ特徴量＋ターゲット） | 銘柄×日付行 |
-| `prediction_results` | 予測結果 | 銘柄×予測実行日時 |
-| `market_data_raw` | 生OHLCVデータ | 銘柄×日付×時間軸 |
-| `experiment_runs` | 実験トラッキング（モデル学習・WF実行の記録） | 実験ラン単位（run_id） |
+### migration が作るテーブル
+
+| テーブル名 | 用途 | 主キー | 定義 |
+|-----------|------|--------|------|
+| `stock_features` | 特徴量データ（テクニカル指標＋ラグ特徴量＋ターゲット） | `(market, symbol, row_num)` | 0001 |
+| `prediction_results` | 予測結果 | `(market, symbol, predicted_at, model_version)` | 0001 |
+| `market_data_raw` | 生OHLCVデータ | `(market, symbol, timeframe, ts)` | 0001 |
+| `index_membership_history` | 指数の構成銘柄の履歴 | `(market, symbol, snapshot_date)` | 0001 |
+| `model_metrics` | モデルの学習の指標 | `(market, symbol, model_name, trained_at)` | 0001 |
+| `prediction_accuracy` | 予測と実績の突き合わせ | `(market, symbol, model_name, predicted_at, horizon)` | 0001 |
+| `paper_balance` | 紙の売買の現金残高（1行） | なし | 0001 |
+| `paper_cash_events` | 紙の売買の現金の入出の記録 | `id` | 0010 |
+| `paper_orders` | 紙の売買の注文 | `order_id` | 0001・0002・0014 |
+| `paper_positions` | 紙の売買の買いの保有 | `symbol` | 0001 |
+| `paper_short_positions` | 紙の売買の空売りの保有 | `symbol` | 0001 |
+| `paper_real_diff` | 紙と実口座の約定の差 | `(market, symbol, predicted_at, side)` | 0001 |
+| `order_run_summary` | 発注の回ごとの集計 | `run_id` | 0001 |
+| `dd_state` | ドローダウンの基準（Broker ごとに1行。`broker_name` に一意の索引） | `id` | 0001・0008 |
+| `shap_values` | SHAP 値 | `(market, symbol, model_name, trained_at, feature)` | 0001 |
+| `feature_selection_log` | 特徴量の選択の記録 | `(market, symbol, model_name, trained_at, feature)` | 0001 |
+| `experiment_runs` | 実験トラッキング（モデル学習・WF実行の記録） | `run_id` | 0001 |
+| `data_quality_log` | データの品質の検査の記録 | なし | 0001 |
+| `system_config` | キーと値の設定 | `key` | 0001 |
+| `accuracy_weekly_snapshots` | 予測の精度の週ごとの記録 | `(week_start, market, symbol)` | 0001・0003 |
+| `earnings_calendar` | 決算日 | `(market, symbol, event_date)` | 0001 |
+| `stock_fundamentals` | 財務の値 | `(market, symbol)` | 0001・0004 |
+| `strategy_promotions` | 戦略ファクトリーの昇格の記録 | `pr_number` | 0001 |
+| `factory_runs` | 戦略ファクトリーの評価の結果 | `hypothesis_hash` | 0001 |
+| `claude_reasoning` | Claude の推論のログ | `run_id` | 0001 |
+| `rule_best_by_symbol` | 銘柄ごとの最優秀ルール | `(market, symbol)` | 0001・0009 |
+| `rule_daily_signals` | ルールの日次シグナル | `(signal_date, market, symbol)` | 0001 |
+| `allocation_rebalance_log` | 配分のリバランスの記録 | `id` | 0005 |
+| `regime_leverage_log` | レジームのレバレッジの記録 | `id` | 0006 |
+| `symbol_master` | 銘柄名・セクター | `(market, symbol)` | 0007 |
+| `morning_view_log` | 朝の見通しと判定 | `day` | 0012 |
+| `schema_migrations` | 適用済みの migration の番号 | `version` | `migration_runner.py` の `_ensure_schema_migrations()` |
+
+### migration の外で作るテーブル
+
+採点の表は `src/scoring/db.py` の `ensure_scoring_tables()` が `CREATE TABLE IF NOT EXISTS` で作る。
+migration の 0011・0013 は、この表が無い DB でも流れるよう `ALTER TABLE IF EXISTS` で列を足す。
+
+| テーブル名 | 用途 | 定義 |
+|-----------|------|------|
+| `rule_signal_outcomes` | ルールのシグナルの採点の結果 | `src/scoring/db.py`（0013 で `signed_excess_return` を追加） |
+| `rule_signal_versions` | シグナルを出した版の記録 | `src/scoring/db.py` |
+| `prediction_history` | 予測の履歴の写し | `src/scoring/db.py` |
+| `rule_best_history` | 最優秀ルールの履歴 | `src/scoring/db.py`（0011 で `sell_only` を追加） |
+
+`claude_reasoning`・`factory_runs`・`strategy_promotions`・`rule_best_by_symbol`・`rule_daily_signals` は、migration 0001 に加えて各モジュールにも同じ `CREATE TABLE IF NOT EXISTS` が残る（`src/trading/claude_reasoning_log.py`・`src/utils/db/factory_runs.py`・`src/utils/db/strategy_promotions.py`・`src/utils/db/rule_results.py`）。
+
+以下では、予想の流れの中心の4つの表の列を記載する。
 
 ---
 
 ## stock_features
 
-特徴量生成済みの株価データを格納するテーブル。銘柄ごとに DELETE → INSERT で全行入れ替えする。
+特徴量生成済みの株価データを格納するテーブル。銘柄ごとに DELETE → INSERT で全行入れ替えする（1つのトランザクションで行い、落ちたら前の行を残す）。
 
 ### 固定列（CREATE TABLE で定義）
 
@@ -33,12 +84,12 @@ StockFixer が使用する DuckDB データベース（`python/data/stockfixer.d
 
 ### 動的列（ALTER TABLE ADD COLUMN で自動追加）
 
-DataFrame の列に応じて `_ensure_columns()` が自動的に列を追加する。型はpandas dtypeから推定される。
+DataFrame の列に応じて `src/utils/db/stock_features.py` の `_ensure_columns()` が `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` で列を追加する（migration に一本化する原則の例外）。型はpandas dtypeから推定される。
 
 | pandas dtype | → SQL型 |
 |-------------|---------|
 | int系 | BIGINT |
-| float系 | DOUBLE |
+| float系 | DOUBLE PRECISION |
 | bool | BOOLEAN |
 | datetime64 | TIMESTAMP |
 | その他 | VARCHAR |
@@ -65,8 +116,8 @@ DataFrame の列に応じて `_ensure_columns()` が自動的に列を追加す�
 | `y` | DOUBLE | ターゲット変数（翌営業日終値） |
 | `market_encoded` | BIGINT | マーケットの数値エンコード（us=0, jp=1） |
 
-> **注意**: 実際の列は特徴量生成パイプラインの実装に依存し、上記は代表例。
-> 列の完全な一覧は `py python/tools/check_data.py` で確認できる。
+> **注意**: 実際の列は特徴量生成パイプラインの実装に依存し、上記は代表例（型は DOUBLE PRECISION などの PostgreSQL の型になる）。
+> 列の完全な一覧は `information_schema.columns`（`table_name = 'stock_features'`）で確認できる。
 
 ### CRUD操作
 
@@ -82,7 +133,8 @@ DataFrame の列に応じて `_ensure_columns()` が自動的に列を追加す�
 
 ## prediction_results
 
-予測結果を格納するテーブル。予測実行のたびに対象銘柄の既存データを DELETE してから INSERT する。
+予測結果を格納するテーブル。予測実行のたびに対象銘柄の既存データを DELETE してから INSERT する（1つのトランザクション）。
+関数は `src/prediction/db/prediction_results.py` にある。
 
 ### 列定義
 
@@ -91,19 +143,22 @@ DataFrame の列に応じて `_ensure_columns()` が自動的に列を追加す�
 | `market` | VARCHAR | NOT NULL | マーケット識別子（`jp`, `us`） |
 | `symbol` | VARCHAR | NOT NULL | 銘柄コード（`7203`, `AAPL`） |
 | `predicted_at` | VARCHAR | NOT NULL | 予測実行日時（`YYYYMMDD_HHMMSS` 形式） |
-| `current_price` | DOUBLE | NULL可 | 現在値（直近終値） |
-| `avg_pred_price` | DOUBLE | NULL可 | 予想終値（複数モデルの平均） |
-| `diff_ratio` | DOUBLE | NULL可 | 予想変化率 `(avg_pred_price - current_price) / current_price` |
+| `model_version` | VARCHAR | NOT NULL（既定 `'production'`） | 予測したモデルの区分（本番と challenger を分ける） |
+| `run_id` | VARCHAR | NULL可 | 予測の回の ID |
+| `current_price` | DOUBLE PRECISION | NULL可 | 現在値（直近終値） |
+| `avg_pred_price` | DOUBLE PRECISION | NULL可 | 予想終値（複数モデルの平均） |
+| `diff_ratio` | DOUBLE PRECISION | NULL可 | 予想変化率 `(avg_pred_price - current_price) / current_price` |
 | `model_count` | INTEGER | NULL可 | 予測に使用したモデル数 |
-| `avg_pred_price_3d` | DOUBLE | NULL可 | 3日後予想終値（多ホライズン時） |
-| `avg_pred_price_5d` | DOUBLE | NULL可 | 5日後予想終値 |
-| `avg_pred_price_10d` | DOUBLE | NULL可 | 10日後予想終値 |
-| `diff_ratio_3d` | DOUBLE | NULL可 | 3日後予想変化率 |
-| `diff_ratio_5d` | DOUBLE | NULL可 | 5日後予想変化率 |
-| `diff_ratio_10d` | DOUBLE | NULL可 | 10日後予想変化率 |
+| `confidence_ratio` | DOUBLE PRECISION | NULL可 | モデル間のばらつきから出す確信度 `1 / (1 + model_std)`（`src/prediction/predict_single.py`） |
+| `avg_pred_price_3d` | DOUBLE PRECISION | NULL可 | 3日後予想終値（多ホライズン時） |
+| `avg_pred_price_5d` | DOUBLE PRECISION | NULL可 | 5日後予想終値 |
+| `avg_pred_price_10d` | DOUBLE PRECISION | NULL可 | 10日後予想終値 |
+| `diff_ratio_3d` | DOUBLE PRECISION | NULL可 | 3日後予想変化率 |
+| `diff_ratio_5d` | DOUBLE PRECISION | NULL可 | 5日後予想変化率 |
+| `diff_ratio_10d` | DOUBLE PRECISION | NULL可 | 10日後予想変化率 |
 | `confluence_score` | INTEGER | NULL可 | 1d予測と同方向のホライズン数（多ホライズン時） |
 
-**主キー**: `(market, symbol, predicted_at)`
+**主キー**: `(market, symbol, predicted_at, model_version)`
 
 ### CRUD操作
 
@@ -118,7 +173,7 @@ DataFrame の列に応じて `_ensure_columns()` が自動的に列を追加す�
 
 ## market_data_raw
 
-yfinance から取得した生の OHLCV データを格納するテーブル。`INSERT OR REPLACE` でべき等保存される。
+yfinance から取得した生の OHLCV データを格納するテーブル。`src/utils/db/market_data.py` の `upsert_raw_ohlcv()` が `bulk_upsert()`（`src/utils/db/_bulk.py`）で主キーごとに上書きし、べき等に保存する。
 
 ### 列定義
 
@@ -129,12 +184,12 @@ yfinance から取得した生の OHLCV データを格納するテーブル。`
 | `ticker` | VARCHAR | NOT NULL | — | yfinance向けティッカー（`7203.T`, `AAPL`） |
 | `timeframe` | VARCHAR | NOT NULL | — | 時間軸（`1d` 等） |
 | `ts` | TIMESTAMP | NOT NULL | — | タイムスタンプ（日足の場合は日付） |
-| `open` | DOUBLE | NULL可 | — | 始値 |
-| `high` | DOUBLE | NULL可 | — | 高値 |
-| `low` | DOUBLE | NULL可 | — | 安値 |
-| `close` | DOUBLE | NULL可 | — | 終値 |
+| `open` | DOUBLE PRECISION | NULL可 | — | 始値 |
+| `high` | DOUBLE PRECISION | NULL可 | — | 高値 |
+| `low` | DOUBLE PRECISION | NULL可 | — | 安値 |
+| `close` | DOUBLE PRECISION | NULL可 | — | 終値 |
 | `volume` | BIGINT | NULL可 | — | 出来高 |
-| `adj_close` | DOUBLE | NULL可 | — | 調整後終値 |
+| `adj_close` | DOUBLE PRECISION | NULL可 | — | 調整後終値 |
 | `source` | VARCHAR | NOT NULL | `'yfinance'` | データソース |
 | `ingested_at` | TIMESTAMP | NOT NULL | `CURRENT_TIMESTAMP` | データ取り込み日時 |
 
@@ -144,7 +199,7 @@ yfinance から取得した生の OHLCV データを格納するテーブル。`
 
 | 操作 | 関数 | 説明 |
 |------|------|------|
-| UPSERT | `upsert_raw_ohlcv(rows: list[dict])` | `INSERT OR REPLACE`（べき等）。保存行数を返却 |
+| UPSERT | `upsert_raw_ohlcv(rows: list[dict])` | 主キーで上書き（べき等）。保存行数を返却 |
 | SELECT | `load_raw_ohlcv(market, symbol, start_date, end_date, timeframe)` | インデックス=Date、列名はyfinance形式（先頭大文字） |
 
 ### 読み出し時の列名変換
@@ -166,7 +221,7 @@ yfinance から取得した生の OHLCV データを格納するテーブル。`
 
 モデル学習・Walk-Forward 実行ごとに実験メタデータを記録するテーブル（R-211 実験トラッキング基盤）。  
 R-206（Optuna ハイパーパラメータ最適化）・R-207（A/B テスト）のインフラ共有テーブルとして機能する。  
-`INSERT OR REPLACE` により同一 `run_id` の再実行時は上書きされる。
+`src/utils/db/experiment.py` の `save_experiment_run()` が `INSERT ... ON CONFLICT (run_id) DO UPDATE` で書くため、同一 `run_id` の再実行時は上書きされる。
 
 ### 列定義
 
@@ -178,8 +233,8 @@ R-206（Optuna ハイパーパラメータ最適化）・R-207（A/B テスト�
 | `model_name` | VARCHAR | NOT NULL | — | モデル名（`StockXGBoostModel`, `StockLightGBMModel` 等） |
 | `trained_at` | VARCHAR | NOT NULL | — | 学習日時文字列（`YYYYMMDD_HHMMSS` 形式） |
 | `horizon` | INTEGER | NOT NULL | `1` | 予測ホライズン（営業日） |
-| `rmse` | DOUBLE | NULL可 | — | 学習データでの RMSE |
-| `directional_accuracy` | DOUBLE | NULL可 | — | 方向正解率（0.0〜1.0）。WF実行時は `win_rate` を格納 |
+| `rmse` | DOUBLE PRECISION | NULL可 | — | 学習データでの RMSE |
+| `directional_accuracy` | DOUBLE PRECISION | NULL可 | — | 方向正解率（0.0〜1.0）。WF実行時は `win_rate` を格納 |
 | `n_samples` | INTEGER | NULL可 | — | 学習サンプル数 |
 | `n_features` | INTEGER | NULL可 | — | 使用特徴量数 |
 | `feature_hash` | VARCHAR | NULL可 | — | 特徴量セットのハッシュ（SHA-256 先頭16文字）。特徴量来歴トラッキング用 |
@@ -192,7 +247,7 @@ R-206（Optuna ハイパーパラメータ最適化）・R-207（A/B テスト�
 
 | 操作 | 関数 | 説明 |
 |------|------|------|
-| INSERT | `save_experiment_run(run_id, market, symbol, model_name, trained_at, ...)` | `INSERT OR REPLACE`（べき等） |
+| INSERT | `save_experiment_run(run_id, market, symbol, model_name, trained_at, ...)` | `ON CONFLICT (run_id) DO UPDATE`（べき等） |
 | SELECT | `load_experiment_runs(market, symbol, model_name, limit)` | created_at 降順。フィルタは全て省略可 |
 | 最良ラン取得 | `load_best_run(market, symbol, model_name, metric)` | `directional_accuracy`（大きい順）または `rmse`（小さい順）で1件取得 |
 | ID生成 | `generate_run_id()` | UUID v4 文字列を返す |
@@ -245,32 +300,28 @@ market_data_raw
 
 ## 接続管理
 
+接続は `src/utils/db/_connection.py` が psycopg3 で管理する。
+
 | 関数 | 用途 | 接続モード | ライフサイクル |
 |------|------|-----------|---------------|
-| `get_connection()` | 通常の読み書き | 読み書き可 | シングルトン（アプリ全体で1接続） |
-| `get_readonly_connection()` | 別プロセスからの読み取り | 読み取り専用 | 呼出側で `close()` 必要 |
-| `close_connection()` | 接続終了 | — | シングルトン接続を閉じる |
+| `_db_connection()`（公開別名 `db_connection`） | 通常の読み書き | 読み書き可・autocommit | プロセスごとのコネクションプールから借りて返す。初回に `run_migrations()` を流す |
+| `get_readonly_connection()` | 読み取り専用の単発接続 | 読み取り専用・autocommit | プールを介さない。呼出側で `close()` 必要 |
+| `close_connection()` | 状態リセット | — | プールを閉じ、テーブル初期化の印を戻す |
+| `set_test_connection()` | テスト専用 | — | 以降の `_db_connection()` を1つの共有接続に固定する |
 
 ### 接続設定
 
 ```python
-duckdb.connect(db_path, threads=4, memory_limit='2GB')
+ConnectionPool(get_database_url(), min_size=1, max_size=4, kwargs={"autocommit": True})
 ```
 
 | パラメータ | 値 | 説明 |
 |-----------|-----|------|
-| `threads` | 4 | CPU並列処理スレッド数 |
-| `memory_limit` | 2GB | メモリ使用上限 |
+| `min_size` | 1 | プールが持つ最小の接続数 |
+| `max_size` | 4 | プロセスあたりの最大の接続数 |
+| `autocommit` | True | 各文が独立に確定する。複数の文をまとめるときは `con.transaction()` を使う |
+| 借りるときの待ち | 30秒 | 空きが無いまま過ぎると `DbLockTimeoutError` |
 
 ---
 
-## ツール
-
-| ツール | コマンド | 説明 |
-|-------|---------|------|
-| データ確認 | `py python/tools/check_data.py` | 列一覧・行数・銘柄数・y列有無を表示 |
-| CSV→DB移行 | `py python/tools/migrate_csv_to_duckdb.py` | CSV → DuckDB 一括インポート＋検証 |
-
----
-
-*Last updated: 2026-03-01*
+*Last updated: 2026-12-22*

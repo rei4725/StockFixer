@@ -6,11 +6,12 @@ allocation_rebalance_log の各スナップショットは保有数量が変化�
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import pandas as pd
 
+from src.domain.market_close import MARKET_CLOSE
 from src.domain.ports import MarketDataPort
 from src.trading.allocation_strategy.repository import list_snapshots
 from src.trading.allocation_strategy.split_check import fetch_us_splits, unrecorded_steps
@@ -32,6 +33,26 @@ def _factor(splits: Optional[pd.Series], since: datetime) -> float:
     return split_factor_since(splits, since) or 1.0
 
 
+def _utcnow() -> datetime:
+    """取得の時刻（UTC）。テストで差し替える時計"""
+    return datetime.now(timezone.utc)
+
+
+def _drop_unclosed_days(days: pd.DatetimeIndex, fetched_at: Optional[datetime]) -> pd.DatetimeIndex:
+    """取得の時点で米国の引けを過ぎていない日（東部の当日以降）を終値の日から外す（#3800）。
+
+    場中に取った当日の足は終値ではないので、前の終値で埋めた日と同じく欠けの日に数える。
+    fetched_at が None か引けの後なら days をそのまま返す。
+    """
+    if fetched_at is None:
+        return days
+    tz, close_time = MARKET_CLOSE["us"]
+    local = fetched_at.astimezone(tz)
+    if local.time() >= close_time:
+        return days
+    return days[days < pd.Timestamp(local.date())]
+
+
 def build_allocation_equity_series(
     snapshots: list[AllocationSnapshot],
     tqqq_prices: pd.Series,
@@ -39,6 +60,7 @@ def build_allocation_equity_series(
     index: pd.DatetimeIndex,
     tqqq_splits: Optional[pd.Series] = None,
     shy_splits: Optional[pd.Series] = None,
+    fetched_at: Optional[datetime] = None,
 ) -> pd.Series:
     """スナップショット履歴と日次終値から日次エクイティ系列を構成する（純粋ロジック）。
 
@@ -49,6 +71,8 @@ def build_allocation_equity_series(
         index: 評価日付の DatetimeIndex（昇順・正規化済み）
         tqqq_splits: TQQQ の分割の記録（index=権利落ちの日、値=比）。None は分割なし
         shy_splits: SHY の分割の記録。None は分割なし
+        fetched_at: 値を取った時刻（タイムゾーン付き）。米国東部の引けの前なら、東部の当日以降の
+            日を close_days から外す（#3800）。None は外さない
 
     終値は記録の入った分割で過去の足まで調整された値段で来るので、各スナップショットの株数に
     その executed_at より後の分割の比を掛けると、区間の全部の日で建てた株数の評価になる（#3346）。
@@ -65,6 +89,7 @@ def build_allocation_equity_series(
     close_days = index[
         tqqq_prices.reindex(index).notna().to_numpy() & shy_prices.reindex(index).notna().to_numpy()
     ]
+    close_days = _drop_unclosed_days(close_days, fetched_at)
     tqqq_aligned = tqqq_prices.reindex(index).ffill().bfill()
     shy_aligned = shy_prices.reindex(index).ffill().bfill()
 
@@ -134,6 +159,8 @@ def get_allocation_equity_curve(market_data_port: MarketDataPort, days: int = 18
     start = max(first, end - timedelta(days=days))
     index = pd.bdate_range(start=start, end=end)
 
+    # 取得の前の時刻で引けを見る。取得の途中で引けをまたいでも、場中の足を終値に数えない（#3800）
+    fetched_at = _utcnow()
     tqqq_prices = _load_price_series(market_data_port, ALLOCATION_STRATEGY_TQQQ_SYMBOL, start, end)
     shy_prices = _load_price_series(market_data_port, ALLOCATION_STRATEGY_BOND_SYMBOL, start, end)
     if tqqq_prices is None or shy_prices is None:
@@ -167,4 +194,5 @@ def get_allocation_equity_curve(market_data_port: MarketDataPort, days: int = 18
         index,
         tqqq_splits=splits[ALLOCATION_STRATEGY_TQQQ_SYMBOL],
         shy_splits=splits[ALLOCATION_STRATEGY_BOND_SYMBOL],
+        fetched_at=fetched_at,
     )
