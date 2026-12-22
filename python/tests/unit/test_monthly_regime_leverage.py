@@ -96,7 +96,8 @@ def test_lines_month_row_and_trips():
         "",
         _MONTH_HEADER,
         _MONTH_SEPARATOR,
-        "| 2026-11-04 | 1,100,000 | 2026-11-27 | 1,155,000 | 5.00% | 2026-11-16 | 7.60% |",
+        # 月初の欄と騰落の起点は前の月の最後の 10-30 の 1,050,000（#3796）
+        "| 2026-10-30 | 1,050,000 | 2026-11-27 | 1,155,000 | 10.00% | 2026-11-16 | 7.60% |",
         "",
         "対象の月に建てたか決済した往復:",
         "",
@@ -120,7 +121,7 @@ def test_lines_no_trips_in_month():
 
     # 最高値は 10 月から並ぶ 1,000,000 で、最高値の日はそのうち最後の日
     assert lines[6] == (
-        "| 2026-11-05 | 1,000,000 | 2026-11-05 | 1,000,000 | 0.00% | 2026-11-05 | 0.00% |"
+        "| 2026-10-10 | 1,000,000 | 2026-11-05 | 1,000,000 | 0.00% | 2026-11-05 | 0.00% |"
     )
     assert lines[-4:] == [
         "対象の月に建てたか決済した往復:",
@@ -128,6 +129,44 @@ def test_lines_no_trips_in_month():
         "対象の月に建てたか決済した往復なし",
         "",
     ]
+
+
+def _cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip("|").split("|")]
+
+
+def _rate(cell: str) -> float:
+    return float(cell.rstrip("%")) / 100.0
+
+
+def _chain_rows() -> list[_Row]:
+    # 9 月の最後の値 1,000,000 → 10 月の最初の行で 1,100,000 に上がる（月の境の値動き）
+    return [
+        _row(1, "2026-09-30", "entry", "regime_entry", 1_000_000.0, 1_000_000.0),
+        _row(2, "2026-10-01", "hold", "daily_noop", 1_100_000.0, 1_000_000.0),
+        _row(3, "2026-10-30", "hold", "daily_noop", 1_200_000.0, 1_000_000.0),
+        _row(4, "2026-11-02", "hold", "daily_noop", 1_320_000.0, 1_000_000.0),
+        _row(5, "2026-11-27", "hold", "daily_noop", 1_260_000.0, 1_000_000.0),
+    ]
+
+
+def test_month_changes_chain_to_period_change():
+    """#3796: 10 月と 11 月の騰落をつなぐと、9 月の最後の値から 11 月の最後の値までの騰落になる。"""
+    october = _cells(regime_leverage_lines("2026-10", _chain_rows)[6])
+    november = _cells(regime_leverage_lines("2026-11", _chain_rows)[6])
+
+    # 月初の欄は分母にした前の月の最後の日と値
+    assert october[:5] == ["2026-09-30", "1,000,000", "2026-10-30", "1,200,000", "20.00%"]
+    assert november[:5] == ["2026-10-30", "1,200,000", "2026-11-27", "1,260,000", "5.00%"]
+    chained = (1.0 + _rate(october[4])) * (1.0 + _rate(november[4])) - 1.0
+    assert abs(chained - (1_260_000.0 / 1_000_000.0 - 1.0)) < 1e-9
+
+
+def test_first_month_without_previous_uses_first_in_month():
+    # 前の月に評価額が無い 9 月は、月の中の最初の値を分母にする今までの形
+    assert regime_leverage_lines("2026-09", _chain_rows)[6] == (
+        "| 2026-09-30 | 1,000,000 | 2026-09-30 | 1,000,000 | 0.00% | 2026-09-30 | 0.00% |"
+    )
 
 
 def test_lines_no_data_when_no_rows_in_month():
@@ -184,7 +223,7 @@ def test_report_appends_section_after_paper_roundtrips(tmp_path):
 
     assert text.index(_ROUNDTRIP_SECTION) < text.index(_SECTION)
     start = lines.index(_SECTION)
-    assert "| 2026-11-04 | 1,100,000 | 2026-11-27 | 1,155,000 | 5.00% | 2026-11-16 | 7.60% |" in (
+    assert "| 2026-10-30 | 1,050,000 | 2026-11-27 | 1,155,000 | 10.00% | 2026-11-16 | 7.60% |" in (
         lines[start:]
     )
 
