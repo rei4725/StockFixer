@@ -103,7 +103,8 @@ def simulate(
     if lag not in (1, 2):
         raise ValueError(f"lag は 1 か 2（{lag}）")
     tgt, decide = targets(close, combos)
-    if not hold_shares:
+    if not hold_shares:  # 最後に判定した倍率に、毎日戻す
+        tgt = pd.DataFrame(tgt).where(decide).ffill().to_numpy()
         decide = np.ones_like(decide)
     decide &= np.isfinite(tgt)
     band = np.array([c.band if hold_shares else 0.0 for c in combos])

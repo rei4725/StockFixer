@@ -121,3 +121,14 @@ def test_week_and_month_decide_only_at_ends():
     week, month = (c.index[decide[:, i]] for i in range(2))
     assert set(week[:-1].dayofweek) == {4}
     assert all(d.month != (d + pd.offsets.BDay(1)).month for d in month[:-1])
+
+
+@pytest.mark.parametrize("hold_shares", [True, False])
+def test_weekly_decision_holds_until_next_week(hold_shares):
+    c = _c()
+    combo = Combo("ma200", "fixed", 1.0, "week", 0.0)
+    got = simulate(c, [combo], Costs.flat(0.001, 0.0), hold_shares=hold_shares)[combo]
+    sig = it.sig_ma200(c)
+    weekly = sig.where(pd.Series(c.index.dayofweek == 4, index=c.index)).ffill()
+    exp = it.strat_returns(c, weekly.shift(2), 0.0 * c, 10.0).iloc[220:]
+    np.testing.assert_allclose(got.loc[exp.index], exp, atol=1e-12)
