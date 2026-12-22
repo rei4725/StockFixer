@@ -1,0 +1,40 @@
+# 試験場の最初の組。結果を見る前に commit し、見てから変えない
+# 設計: docs/superpowers/specs/2026-12-22-index-lab-design.md
+question = "年率が指数の買い持ちより上で、最大の落ち込みが −35% より浅い核の作りはあるか"
+capitals_jpy = [1_000_000, 10_000_000]
+decide_capital_jpy = 10_000_000 # 2026-12-22 の人間の決め
+usd_jpy = 160.0
+
+[grid]
+trends = ["ma200", "ma10m", "mom12"]
+fixed = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
+vol_targets = [0.08, 0.10, 0.12, 0.14, 0.16, 0.18, 0.20]
+intervals = ["day", "week", "month"]
+bands = [0.0, 0.10, 0.25]
+
+[lines]
+max_drawdown = -0.35
+neighbor_share = 0.5  # 隣のうち、落ち込みの線を守り年率が近い組の割合
+neighbor_gap = 0.01   # 選んだ組の年率からの差
+check_gap = 0.01      # 確かめの市場で、買い持ちの年率に負けてよい幅
+split_share = 0.8     # 選びに使わない側で買い持ちを上回る割合
+split_blocks = 16
+split_draws = 1000
+split_seed = 20261222
+
+[main]
+symbol = "^SP500TR"
+start = "1989-01-01"
+
+[[checks]]
+symbol = "^GSPC"
+start = "1960-01-01"
+end = "1988-12-31"
+
+[[checks]]
+symbol = "^GDAXI"
+start = "1960-01-01"
+
+[[references]]
+symbol = "^FTSE"
+start = "1960-01-01"
