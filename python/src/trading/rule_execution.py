@@ -20,7 +20,7 @@ from src.domain.trading_rules import get_lot_size
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper.paper_broker import PaperBroker
 from src.trading.correlation_risk import evaluate_correlation_gate
-from src.trading.execution.corr_exits import exclude_exiting
+from src.trading.execution.corr_exits import exclude_exiting, pending_market_exits
 from src.trading.execution.entry_gates import _dd_values, _vix_values
 from src.trading.execution.gate_record import (
     RuleGateRecord,
@@ -102,6 +102,8 @@ class _RuleRun:
     pending_skipped: list[str] = field(default_factory=list)
     # 同じ回に全株の売りを出した保有の銘柄コード（相関ゲートで数えない、#2752）
     exited: set[str] = field(default_factory=set)
+    # 回の初めに読んだ約定待ちの決済（相関ゲートで成行の売りの保有を外す、#3836）
+    pending: PendingExits | None = None
 
 
 def _read_positions(
@@ -170,14 +172,20 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
     # 業種の枠の初めの数は 8:50 の道（#3824）と同じく、同じ回に全株を売る保有だけを外す
     horizon = due_horizon_exit_codes(run.broker) & set(held_codes)
     sold = run.exited & set(held_codes)
+    # 全株に約定待ちの成行 SELL が付いた紙の保有も外す（#3836。8:50 の #3831 と同じ選び方）
+    pending_sells = pending_market_exits(run.broker, run.pending) & set(held_codes)
     record.correlation_excluded_sells = sorted(sold)
     record.correlation_excluded_horizon_exits = sorted(horizon)
-    if sold or horizon:
+    record.correlation_excluded_pending_sells = sorted(pending_sells)
+    if sold or horizon or pending_sells:
         logger.info(
-            "[rule] 相関ゲートから外す保有: 売り=%s 翌朝の決済=%s", sorted(sold), sorted(horizon)
+            "[rule] 相関ゲートから外す保有: 売り=%s 翌朝の決済=%s 約定待ちの成行の売り=%s",
+            sorted(sold),
+            sorted(horizon),
+            sorted(pending_sells),
         )
     corr_gate = evaluate_correlation_gate(
-        exclude_exiting(held_codes, sold | horizon),
+        exclude_exiting(held_codes, sold | horizon | pending_sells),
         market,
         window=CORRELATION_WINDOW_DAYS,
         enc_threshold=CORRELATION_ENC_THRESHOLD,
@@ -565,7 +573,7 @@ def execute_rule_paper_trades(
     if not allow_new_buys:
         logger.warning("[rule] 呼び出し元の指定で新規買いを停止し、保有の決済だけ出す")
     # 朝の約定で据え置かれた SELL がある銘柄には2本目を出さない（#1169。8:50 の道と同じ確かめ）
-    pending = _load_pending_exits(broker)
+    pending = run.pending = _load_pending_exits(broker)
     # 保有の売りを先に出し、全株を売った保有を相関ゲートで数えない（#2752。8:50 の #2396 と同じ順）
     _process_signals(run, signals, pending, sells=True)
     _prepare_new_buys(run, signals)
