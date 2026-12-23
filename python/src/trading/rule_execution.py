@@ -20,6 +20,7 @@ from src.domain.trading_rules import get_lot_size
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.brokers.paper.paper_broker import PaperBroker
 from src.trading.correlation_risk import evaluate_correlation_gate
+from src.trading.execution.corr_exits import exclude_exiting
 from src.trading.execution.entry_gates import _dd_values, _vix_values
 from src.trading.execution.gate_record import (
     RuleGateRecord,
@@ -28,6 +29,7 @@ from src.trading.execution.gate_record import (
     _int_or_none,
     save_rule_gate_record,
 )
+from src.trading.execution.horizon_held import due_horizon_exit_codes
 from src.trading.execution.limit_reach import cancel_unreached_limit_sells
 from src.trading.execution.pending import (
     PendingExits,
@@ -98,6 +100,8 @@ class _RuleRun:
     errors: int = 0
     skip_reasons: Counter[str] = field(default_factory=Counter)
     pending_skipped: list[str] = field(default_factory=list)
+    # 同じ回に全株の売りを出した保有の銘柄コード（相関ゲートで数えない、#2752）
+    exited: set[str] = field(default_factory=set)
 
 
 def _read_positions(
@@ -162,8 +166,18 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
     record = run.record
     market = run.market
     held_codes = sorted({s.replace(".T", "") for s in run.held_or_pending})
+    # 同じ回に全株を売る保有と翌朝のホライズン決済で手放す紙の保有を外して測る（#3817）。
+    # 業種の枠の初めの数は 8:50 の道と同じく外さない
+    horizon = due_horizon_exit_codes(run.broker) & set(held_codes)
+    sold = run.exited & set(held_codes)
+    record.correlation_excluded_sells = sorted(sold)
+    record.correlation_excluded_horizon_exits = sorted(horizon)
+    if sold or horizon:
+        logger.info(
+            "[rule] 相関ゲートから外す保有: 売り=%s 翌朝の決済=%s", sorted(sold), sorted(horizon)
+        )
     corr_gate = evaluate_correlation_gate(
-        held_codes,
+        exclude_exiting(held_codes, sold | horizon),
         market,
         window=CORRELATION_WINDOW_DAYS,
         enc_threshold=CORRELATION_ENC_THRESHOLD,
@@ -336,8 +350,11 @@ def _place_buy(run: _RuleRun, symbol: str, price: float) -> None:
     logger.info(f"  BUY 注文: {symbol}  {qty}株  現在値={price:.0f}円")
 
 
-def _place_sell(run: _RuleRun, symbol: str, price: float, pending: PendingExits) -> None:
-    """保有の1銘柄の売りを出す。約定待ちの売りや売れる株数0なら飛ばす。"""
+def _place_sell(run: _RuleRun, symbol: str, price: float, pending: PendingExits) -> bool:
+    """保有の1銘柄の売りを出す。約定待ちの売りや売れる株数0なら飛ばす。
+
+    拘束の無い全株の売りを出して断られなかったときだけ True を返す（#2752）。
+    """
     broker = run.broker
     # 紙で引けた足に届かなかった朝の指値だけなら取り消して売る（#2993）
     if pending.has(symbol, OrderSide.SELL) and not cancel_unreached_limit_sells(
@@ -346,7 +363,7 @@ def _place_sell(run: _RuleRun, symbol: str, price: float, pending: PendingExits)
         run.pending_skipped.append(symbol)
         run.skip_reasons["pending_sell"] += 1
         run.skipped += 1
-        return
+        return False
     pos = next((p for p in run.positions if p["symbol"] == symbol), None)
     # 返済の注文で拘束された分は売らない（#2935。ほかの売りの道の #1764 と同じ）
     qty = sellable_long_qty(pos) if pos is not None else 0
@@ -354,7 +371,7 @@ def _place_sell(run: _RuleRun, symbol: str, price: float, pending: PendingExits)
         logger.info("[rule] %s: 売れる株数 0 → 売りスキップ", symbol)
         run.skip_reasons["sell_zero_qty"] += 1
         run.skipped += 1
-        return
+        return False
     ticker = get_ticker(run.market, symbol)
     result = broker.send_order(
         symbol=ticker,
@@ -366,23 +383,33 @@ def _place_sell(run: _RuleRun, symbol: str, price: float, pending: PendingExits)
         logger.error("  %s SELL 注文が断られた: %s", symbol, result)
         run.errors += 1
         run.record.add_failed(str(symbol), "SELL", "rejected")
-        return
+        return False
     run.sell_orders += 1
     logger.info(f"  SELL 注文: {symbol}  {qty}株  現在値={price:.0f}円")
+    return True
 
 
-def _process_signals(run: _RuleRun, signals: list[dict[str, Any]], pending: PendingExits) -> None:
-    """シグナルを順に見て、新規買い・保有の売り・飛ばしに分ける。"""
+def _process_signals(
+    run: _RuleRun, signals: list[dict[str, Any]], pending: PendingExits, *, sells: bool
+) -> None:
+    """シグナルを順に見る。sells=True は保有の売りだけ、False は新規買いと飛ばしだけを扱う。
+
+    売りを新規買いの判定より先に出し、全株を売った保有を相関ゲートで数えない（#2752）。
+    """
     for item in signals:
         symbol = item["symbol"]
         signal = item["signal"]
         price = item.get("price") or 0.0
+        is_sell = signal == -1 and symbol in run.held_symbols
+        if is_sell != sells:
+            continue
 
         try:
-            if signal == 1 and symbol not in run.held_or_pending:
+            if is_sell:
+                if _place_sell(run, symbol, price, pending):
+                    run.exited.add(str(symbol).replace(".T", ""))
+            elif signal == 1 and symbol not in run.held_or_pending:
                 _place_buy(run, symbol, price)
-            elif signal == -1 and symbol in run.held_symbols:
-                _place_sell(run, symbol, price, pending)
             else:
                 # 保有中の BUY・保有の無い SELL は止めた理由と分け、シグナルの無い銘柄とも分ける
                 if signal == 1:
@@ -535,15 +562,17 @@ def execute_rule_paper_trades(
 
     if not allow_new_buys:
         logger.warning("[rule] 呼び出し元の指定で新規買いを停止し、保有の決済だけ出す")
+    # 朝の約定で据え置かれた SELL がある銘柄には2本目を出さない（#1169。8:50 の道と同じ確かめ）
+    pending = _load_pending_exits(broker)
+    # 保有の売りを先に出し、全株を売った保有を相関ゲートで数えない（#2752。8:50 の #2396 と同じ順）
+    _process_signals(run, signals, pending, sells=True)
     _prepare_new_buys(run, signals)
     # 株数の計算に入る日だけ株数0の一覧を [] で始め、止めた日の null と分ける（#2858）
     if run.buys_allowed and record.correlation_gate_allowed is not False:
         record.zero_qty_symbols = []
         record.placed_buy_symbols = []
-    # 朝の約定で据え置かれた SELL がある銘柄には2本目を出さない（#1169。8:50 の道と同じ確かめ）
-    pending = _load_pending_exits(broker)
 
-    _process_signals(run, signals, pending)
+    _process_signals(run, signals, pending, sells=False)
     return _finish_run(
         run,
         record_gate=record_gate,
