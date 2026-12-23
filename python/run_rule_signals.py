@@ -58,8 +58,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--budget-per-trade",
         type=float,
-        default=100_000,
-        help="1銘柄あたり最大投資額（円）（default: 100000）",
+        default=None,
+        help="1銘柄あたり最大投資額（円）。省略時は 残高 × MAX_POSITION_RATE だけで切る",
     )
     return p.parse_args()
 

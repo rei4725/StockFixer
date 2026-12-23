@@ -128,6 +128,16 @@ class TestSectorCapIgnoresExits(unittest.TestCase):
         self.assertNotIn(("8000", OrderSide.BUY), sent)
         self.assertEqual(stats["skip_reasons"].get("sector_cap"), 1)
 
+    def test_pending_market_sell_frees_sector_slot(self):
+        """全株に約定待ちの成行 SELL が付いた保有の業種は数えず、同じ業種の 8000 を買う（#3831）"""
+        from .test_order_corr_gate_pending_market_sells import _MARKET, _order, _pending_rows
+
+        broker = _make_broker(_positions())
+        pending = _pending_rows([_order(_HELD[1], "h1", _MARKET, 100)])
+        stats, sent = self._check(broker, _predictions(), pending)
+        self.assertIn(("8000", OrderSide.BUY), sent)
+        self.assertNotIn("sector_cap", stats["skip_reasons"])
+
     def test_zero_sellable_qty_still_counts_sector(self):
         """返済の拘束で売れる株数が0だった保有は業種の枠に数え、8000 を落とす"""
         broker = _make_broker(_positions(hold_symbol=_HELD[1]))

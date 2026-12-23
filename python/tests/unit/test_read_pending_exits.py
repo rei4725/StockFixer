@@ -107,6 +107,22 @@ def test_market_or_untyped_sell_drops_symbol_from_limit_only():
     assert exits.sells == frozenset({"7203", "6758", "9984"})
 
 
+def test_market_sell_qty_sums_market_sells_only():
+    """成行の SELL の株数だけを銘柄ごとに足す。指値・型の無い行・SHORT_COVER は数えない（#3831）"""
+    exits, fake = _read(
+        [
+            (*_row("7203", _SELL, "o1", _MARKET), 100),
+            (*_row("7203", _SELL, "o2", _MARKET), 50),
+            (*_row("6758", _SELL, "o3", _LIMIT), 100),
+            (*_row("8306", _SELL, "o4", None), 100),
+            (*_row("9984", _COVER, "o5", _MARKET), 100),
+            _row("4502", _SELL, "o6", _MARKET),
+        ]
+    )
+    assert exits.market_sell_qty == {"7203": 150}
+    assert "qty FROM paper_orders" in fake.calls[0][0]
+
+
 def test_short_cover_limit_not_in_limit_only():
     exits, _ = _read([_row("6758", _COVER, "c1", _LIMIT)])
     assert exits.covers == frozenset({"6758"})
