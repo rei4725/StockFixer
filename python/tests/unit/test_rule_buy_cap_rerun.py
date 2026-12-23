@@ -143,13 +143,15 @@ class TestDailyRuleBuyCapOnRerun:
 
     def test_rerun_after_cap_was_reached_still_places_sells(self):
         """消えた回が上限まで BUY を出していても、流し直しの SELL は出ること"""
+        # 売りは新規買いより先に出す（#3817）ので、消えた回が出した上限までの BUY だけを
+        # 今日の 16:35 の約定待ちとして置き、保有は後で置く
+        self._place_buys([s["symbol"] for s in _buy_signals(_CAP)], _TODAY_1635_JST)
         with _db_connection() as con:
             con.execute(
                 "INSERT INTO paper_positions (symbol, qty, avg_price, updated_at) "
                 "VALUES ('1000', 100, 1000.0, CURRENT_TIMESTAMP)"
             )
         signals = _buy_signals(6) + [{"symbol": "1000", "signal": -1, "price": 1000.0}]
-        self._killed_run(signals, placed=_CAP)
 
         result, skip_reasons = _run(self._broker(), signals)
 
