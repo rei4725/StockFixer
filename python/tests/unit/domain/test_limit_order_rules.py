@@ -111,32 +111,31 @@ class TestPlanLimitOrder:
 class TestLimitOrderFills:
     def test_market_order_always_fills(self) -> None:
         plan = LimitOrderPlan(False, 0.0, (), "open")
-        assert limit_order_fills(plan, True, high=1.0, low=1.0, close=1.0) is True
-        assert limit_order_fills(plan, False, high=1.0, low=1.0, close=1.0) is True
+        assert limit_order_fills(plan, True, high=1.0, low=1.0) is True
+        assert limit_order_fills(plan, False, high=1.0, low=1.0) is True
 
-    def test_close_buy_judged_by_close_only(self) -> None:
+    def test_close_buy_judged_by_low(self) -> None:
+        """#1645: 引けの印は発注に渡らないので、紙と同じく安値で判定する"""
         plan = LimitOrderPlan(True, 100.0, ("low_volume=1",), "close")
-        assert limit_order_fills(plan, True, high=110.0, low=90.0, close=100.0) is True
-        assert limit_order_fills(plan, True, high=110.0, low=90.0, close=99.0) is True
-        # 安値は届いていても、終値が指値より上なら約定しない
-        assert limit_order_fills(plan, True, high=110.0, low=90.0, close=100.5) is False
+        assert limit_order_fills(plan, True, high=110.0, low=100.0) is True
+        assert limit_order_fills(plan, True, high=110.0, low=90.0) is True
+        assert limit_order_fills(plan, True, high=110.0, low=100.5) is False
 
-    def test_close_sell_judged_by_close_only(self) -> None:
+    def test_close_sell_judged_by_high(self) -> None:
+        """#1645: 引けの印は発注に渡らないので、紙と同じく高値で判定する"""
         plan = LimitOrderPlan(True, 100.0, ("low_volume=1",), "close")
-        assert limit_order_fills(plan, False, high=110.0, low=90.0, close=100.0) is True
-        assert limit_order_fills(plan, False, high=110.0, low=90.0, close=101.0) is True
-        # 高値は届いていても、終値が指値より下なら約定しない
-        assert limit_order_fills(plan, False, high=110.0, low=90.0, close=99.5) is False
+        assert limit_order_fills(plan, False, high=100.0, low=90.0) is True
+        assert limit_order_fills(plan, False, high=110.0, low=90.0) is True
+        assert limit_order_fills(plan, False, high=99.5, low=90.0) is False
 
     def test_open_buy_judged_by_low(self) -> None:
         plan = LimitOrderPlan(True, 100.0, ("wide_range=5.000%",), "open")
-        assert limit_order_fills(plan, True, high=110.0, low=100.0, close=105.0) is True
-        assert limit_order_fills(plan, True, high=110.0, low=99.0, close=105.0) is True
-        # 終値が指値より下でも、安値が届かなければ約定しない（終値は使わない）
-        assert limit_order_fills(plan, True, high=110.0, low=100.5, close=100.5) is False
+        assert limit_order_fills(plan, True, high=110.0, low=100.0) is True
+        assert limit_order_fills(plan, True, high=110.0, low=99.0) is True
+        assert limit_order_fills(plan, True, high=110.0, low=100.5) is False
 
     def test_open_sell_judged_by_high(self) -> None:
         plan = LimitOrderPlan(True, 100.0, ("wide_range=5.000%",), "open")
-        assert limit_order_fills(plan, False, high=100.0, low=90.0, close=95.0) is True
-        assert limit_order_fills(plan, False, high=101.0, low=90.0, close=95.0) is True
-        assert limit_order_fills(plan, False, high=99.5, low=90.0, close=99.5) is False
+        assert limit_order_fills(plan, False, high=100.0, low=90.0) is True
+        assert limit_order_fills(plan, False, high=101.0, low=90.0) is True
+        assert limit_order_fills(plan, False, high=99.5, low=90.0) is False
