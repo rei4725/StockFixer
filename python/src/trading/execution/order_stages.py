@@ -140,7 +140,7 @@ def run_new_buys(
 ) -> int:
     """新規買いを出し、ラン内で数えた建玉数を返す（前の回の約定待ちの BUY も数える、#1137）。
 
-    kept は同じ回に手放す保有を外した保有。候補を足して corr_allows で測り直し、線を割る候補
+    kept は同じ回に手放す保有を外した保有。業種の枠の初めの数もこれで数える（#3824）。候補を足して corr_allows で測り直し、線を割る候補
     だけ飛ばし、買った銘柄は kept に足して次の候補で数える（#3599）。
     """
     predictions, held_or_pending = inputs.predictions, inputs.held_or_pending
@@ -152,7 +152,8 @@ def run_new_buys(
     ]
     if gate_status.is_allowed and corr_gate.is_allowed:
         start_zero_qty(stats)  # 新規買いの走査に入る朝だけ測る（#2870）
-        buy_signals = _select_buy_signals(buy_candidates, held_or_pending, market, stats)
+        # 業種の枠も、同じ回に手放す保有を外した kept で数える（#3824。相関ゲートと同じ集合）
+        buy_signals = _select_buy_signals(buy_candidates, list(kept), market, stats)
     else:
         logger.warning(
             "[exec] リスク・相関ゲートにより新規買いをスキップ: %s",
