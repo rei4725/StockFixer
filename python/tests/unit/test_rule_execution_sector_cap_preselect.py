@@ -64,6 +64,7 @@ class TestRuleSectorCapCountsCandidatesBeforeSizing(unittest.TestCase):
             result = execute_rule_paper_trades(
                 signals,
                 "jp",
+                initial_budget_per_trade=100_000,
                 trade_diff_sink=InMemoryTradeDiffSink(),
                 broker=broker,
                 record_gate=record_gate,
