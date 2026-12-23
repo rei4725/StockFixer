@@ -34,11 +34,16 @@ def _broker(positions: list[dict], *, name: str = "mock", rejected: set[str] = f
     return broker
 
 
+_CANDIDATES = {"1001", "4519"}
+
+
 def _corr(symbols, market, **_kwargs):
-    # 2銘柄以上で線を割る相関ゲート
+    # 保有が2銘柄以上で線を割る相関ゲート。新規買いの候補はどれとも相関が無い
+    # （候補ごとの測り直し #3845 で候補を足しても、保有の数え方だけを見る）
+    n_held = len([s for s in symbols if s not in _CANDIDATES])
     return MagicMock(
-        is_allowed=len(symbols) < 2,
-        reason=None if len(symbols) < 2 else "ENC閾値未満",
+        is_allowed=n_held < 2,
+        reason=None if n_held < 2 else "ENC閾値未満",
         enc=None,
         avg_correlation=None,
         n_symbols=len(symbols),
@@ -102,7 +107,7 @@ class TestRuleCorrelationGateExcludesExits(unittest.TestCase):
 
         result, saved, corr = self._run(broker, signals)
 
-        self.assertEqual(corr.call_args.args[0], ["2001"])
+        self.assertEqual(corr.call_args_list[0].args[0], ["2001"])
         self.assertEqual(self._bought(broker), ["1001.T"])
         self.assertEqual(result["sell_orders"], 1)
         self.assertEqual(saved[0].correlation_gate_allowed, True)
@@ -153,7 +158,7 @@ class TestRuleCorrelationGateExcludesExits(unittest.TestCase):
 
         _result, saved, corr = self._run(broker, signals, due={"285A", "5801"})
 
-        self.assertEqual(corr.call_args.args[0], ["6753"])
+        self.assertEqual(corr.call_args_list[0].args[0], ["6753"])
         self.assertEqual(self._bought(broker), ["4519.T"])
         self.assertEqual(saved[0].correlation_symbols, ["6753"])
         self.assertEqual(saved[0].correlation_excluded_horizon_exits, ["285A", "5801"])
