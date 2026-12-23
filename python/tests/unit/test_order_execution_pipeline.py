@@ -437,7 +437,18 @@ class TestRunDailyOrders(unittest.TestCase):
                 },
             ]
         )
+        # 7200 の直近の予想の散らばりが前より大きく、倍率が上限の 2.0 になる系列（#3854）
+        quiet = [0.001 if i % 2 else -0.001 for i in range(20)]
+        loud = [0.02 if i % 2 else -0.02 for i in range(19)]
+        history = pd.DataFrame(
+            {
+                "symbol": "7200",
+                "predicted_at": [f"202611{i:02d}_225000" for i in range(39)],
+                "diff_ratio": quiet + loud,
+            }
+        )
         patches = self._patch_pipeline(predictions)
+        patches.append(patch.object(_PREDICTIONS, "recent_h1_ratios", return_value=history))
         _, patch_list = self._start_patches(patches)
         try:
             stats = run_daily_orders(
@@ -448,6 +459,7 @@ class TestRunDailyOrders(unittest.TestCase):
                 market="jp",
                 mode="paper",
             )
+            self.assertEqual(stats["threshold_scale"], 1.0)  # 5銘柄の倍率の中央値
             self.assertEqual(stats["buy_orders"], 0)
             broker.send_order.assert_not_called()
         finally:

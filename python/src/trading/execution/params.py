@@ -14,7 +14,8 @@ from config.settings import (
 )
 from src.domain.limit_order_rules import plan_limit_order
 from src.domain.market_close import MARKET_CLOSE as _MARKET_CLOSE
-from src.domain.ports import MarketDataPort
+from src.domain.ports import MarketDataPort, PredictionResultRepository
+from src.domain.threshold_scale import NEUTRAL_SCALE, latest_threshold_scale
 from src.domain.trading_rules import THRESHOLD_SCALE_MAX as _THRESHOLD_SCALE_MAX
 from src.domain.trading_rules import THRESHOLD_SCALE_MIN as _THRESHOLD_SCALE_MIN
 from src.domain.trading_rules import THRESHOLD_SCALE_MIN_ROWS as _THRESHOLD_SCALE_MIN_ROWS
@@ -30,6 +31,9 @@ logger = get_logger(__name__)
 
 # 閾値の既定値を使った印。runner はこの印で新規を止め、エラーに数える（#932・#1214）
 _PARAMS_UNREADABLE_COL = "optimal_params_unreadable"
+
+# 閾値の倍率に読む予想の回の数。窓 20 の rolling std と、その前日までの基準を出せる長さ（#3854）
+_SCALE_HISTORY_RUNS = 60
 
 
 def _compute_market_threshold_scale(predictions: pd.DataFrame) -> float:
@@ -108,12 +112,78 @@ def _block_new_if_params_unreadable(
     return replace(gate_status, is_allowed=False, reason=gate_status.reason or reason)
 
 
+def _load_scale_history(prediction_repo: PredictionResultRepository, market: str) -> pd.DataFrame:
+    """閾値の倍率に使う、銘柄ごとの直近の h1 の予想の系列を読む（#3854）。
+
+    読めない日は空を返し、倍率を 1.0 にして発注は止めない。
+    """
+    try:
+        return prediction_repo.recent_h1_ratios(market, runs=_SCALE_HISTORY_RUNS)
+    except Exception:
+        logger.error("[exec] 予想の系列を読めない。閾値の倍率は 1.0 で続ける", exc_info=True)
+        return pd.DataFrame(columns=["symbol", "predicted_at", "diff_ratio"])
+
+
+def _symbol_scale(today: pd.Series, past: pd.DataFrame | None) -> float:
+    today_ratio = pd.to_numeric(pd.Series([today.get("diff_ratio")]), errors="coerce")
+    if today_ratio.isna().all():
+        return NEUTRAL_SCALE
+    if past is None or past.empty:
+        return latest_threshold_scale(today_ratio)
+    today_at = str(today.get("predicted_at") or "")
+    past = past[past["predicted_at"].astype(str) != today_at].sort_values("predicted_at")
+    pred = pd.concat(
+        [pd.to_numeric(past["diff_ratio"], errors="coerce"), today_ratio], ignore_index=True
+    ).dropna()
+    return latest_threshold_scale(pred.reset_index(drop=True))
+
+
+def _attach_threshold_scale(predictions: pd.DataFrame, history: pd.DataFrame) -> pd.DataFrame:
+    """銘柄ごとに、直近の h1 の予想の系列＋今日の予想から閾値の倍率を付ける（#3854）。
+
+    式はバックテストの make_signal と同じ domain の latest_threshold_scale。
+    系列が足りない・読めない銘柄は 1.0（バックテストの fillna(1.0) と同じ）。
+    """
+    enriched = predictions.copy()
+    if enriched.empty:
+        enriched["threshold_scale"] = pd.Series(dtype=float)
+        return enriched
+    groups: dict[str, pd.DataFrame] = {}
+    if not history.empty and {"symbol", "predicted_at", "diff_ratio"} <= set(history.columns):
+        groups = {str(k): g for k, g in history.groupby(history["symbol"].astype(str))}
+    scales = []
+    for _, row in enriched.iterrows():
+        try:
+            scales.append(_symbol_scale(row, groups.get(str(row["symbol"]))))
+        except Exception:
+            logger.error(
+                "[exec] %s: 閾値の倍率を出せない。1.0 で続ける", row["symbol"], exc_info=True
+            )
+            scales.append(NEUTRAL_SCALE)
+    enriched["threshold_scale"] = scales
+    return enriched
+
+
+def threshold_scale_summary(predictions: pd.DataFrame) -> float:
+    """記録に残す閾値の倍率の代表値（銘柄ごとの倍率の中央値、#3854）。"""
+    if predictions.empty or "threshold_scale" not in predictions.columns:
+        return NEUTRAL_SCALE
+    scales = pd.to_numeric(predictions["threshold_scale"], errors="coerce").dropna()
+    return float(scales.median()) if not scales.empty else NEUTRAL_SCALE
+
+
 def _attach_dynamic_thresholds(predictions: pd.DataFrame) -> pd.DataFrame:
-    """予測結果に実運用用の動的閾値列を付与する。"""
+    """予測結果に実運用用の動的閾値列を付与する。
+
+    倍率は _attach_threshold_scale が先に付けた threshold_scale 列を使い、無ければ 1.0（#3854）。
+    """
     if predictions.empty:
         return predictions.copy()
 
-    scale = _compute_market_threshold_scale(predictions)
+    if "threshold_scale" in predictions.columns:
+        scale = pd.to_numeric(predictions["threshold_scale"], errors="coerce").fillna(NEUTRAL_SCALE)
+    else:
+        scale = pd.Series(NEUTRAL_SCALE, index=predictions.index)
     threshold_cache: dict[tuple[str, str], tuple[float, bool]] = {}
 
     def _cached(row: pd.Series) -> tuple[float, bool]:

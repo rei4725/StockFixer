@@ -93,6 +93,13 @@ class PredictionResultRepository(ABC):
     def get_latest_by_market(self, market: str) -> pd.DataFrame:
         """マーケットごとに銘柄別最新予測を取得する（発注パイプライン用）"""
 
+    def recent_h1_ratios(self, market: str, runs: int = 60) -> pd.DataFrame:
+        """銘柄ごとの直近の回の h1 の予想変化率（symbol, predicted_at, diff_ratio）を返す。
+
+        閾値の倍率（#3854）に使う。既定は空で、倍率は 1.0 になる。
+        """
+        return pd.DataFrame(columns=["symbol", "predicted_at", "diff_ratio"])
+
 
 class OrderRunSink(ABC):
     """発注実行サマリーの書き込みポート。

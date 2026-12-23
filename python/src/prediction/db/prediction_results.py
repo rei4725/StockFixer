@@ -345,6 +345,39 @@ def load_latest_predictions_by_market(
     return df[~stale].reset_index(drop=True)
 
 
+def load_recent_h1_ratios(
+    market: str, runs: int = 60, model_name: str = "production"
+) -> pd.DataFrame:
+    """銘柄ごとの直近の回の h1 の予想変化率の系列を返す（閾値の倍率用、#3854）。
+
+    prediction_results は銘柄ごとに最新の回の行しか残さないので、過去の回の予想は
+    prediction_accuracy の predicted_ratio（diff_ratio と同じ式）から読む。
+
+    Returns:
+        columns: symbol, predicted_at, diff_ratio（predicted_at の昇順）
+    """
+    with _db_connection() as con:
+        return pd.read_sql(
+            """
+            WITH recent AS (
+                SELECT DISTINCT predicted_at
+                FROM prediction_accuracy
+                WHERE market = %s AND model_name = %s AND horizon = 1
+                ORDER BY predicted_at DESC
+                LIMIT %s
+            )
+            SELECT pa.symbol, pa.predicted_at, pa.predicted_ratio AS diff_ratio
+            FROM prediction_accuracy pa
+            JOIN recent r ON pa.predicted_at = r.predicted_at
+            WHERE pa.market = %s AND pa.model_name = %s AND pa.horizon = 1
+              AND pa.predicted_ratio IS NOT NULL
+            ORDER BY pa.predicted_at
+            """,
+            con,
+            params=[market, model_name, int(runs), market, model_name],
+        )
+
+
 def load_shadow_comparison(
     market: str = None,
     symbol: str = None,

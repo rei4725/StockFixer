@@ -13,7 +13,13 @@ import pandas as pd
 from src.domain.ports import PredictionResultRepository
 from src.trading.brokers.base import BrokerBase
 from src.trading.claude_buy_blocks import _PARAMS_UNREADABLE_REASON, _params_unreadable
-from src.trading.execution import _attach_dynamic_thresholds, _get_held_symbols
+from src.trading.execution import (
+    _attach_dynamic_thresholds,
+    _attach_threshold_scale,
+    _get_held_symbols,
+    _load_scale_history,
+    threshold_scale_summary,
+)
 from src.trading.signal_generator import apply_multi_horizon_score_column
 from src.utils.logger import get_logger
 
@@ -38,7 +44,9 @@ def _handle_get_predictions(
         if predictions.empty:
             return {"candidates": [], "message": "予測結果なし"}
 
-        predictions = _attach_dynamic_thresholds(predictions)
+        # 8:50 の runner と同じ履歴から、銘柄ごとの閾値の倍率を付ける（#3854）
+        history = _load_scale_history(prediction_repo, market)
+        predictions = _attach_dynamic_thresholds(_attach_threshold_scale(predictions, history))
         predictions = apply_multi_horizon_score_column(predictions)
 
         held_symbols = _get_held_symbols(broker)
@@ -78,9 +86,7 @@ def _handle_get_predictions(
             "buy_candidates": _to_records(buy_candidates),
             "sell_candidates": _to_records(sell_candidates),
             "held_symbols": sorted(held_symbols),
-            "threshold_scale": (
-                float(predictions["threshold_scale"].iloc[0]) if not predictions.empty else 1.0
-            ),
+            "threshold_scale": threshold_scale_summary(predictions),
         }
         if buy_blocked:
             result["buy_blocked_reason"] = buy_block_reason or _PARAMS_UNREADABLE_REASON

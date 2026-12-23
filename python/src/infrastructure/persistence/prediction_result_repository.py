@@ -34,3 +34,6 @@ class PostgresPredictionResultRepository(PredictionResultRepository):
 
     def get_latest_by_market(self, market: str) -> pd.DataFrame:
         return _results.load_latest_predictions_by_market(market)
+
+    def recent_h1_ratios(self, market: str, runs: int = 60) -> pd.DataFrame:
+        return _results.load_recent_h1_ratios(market, runs=runs)
