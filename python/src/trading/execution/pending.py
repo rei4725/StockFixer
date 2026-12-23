@@ -38,6 +38,8 @@ class PendingExits:
     limit_only_sells: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
     # 指値だけの SELL の注文番号ごとの値（紙だけが埋める。#2992）
     limit_sell_orders: Mapping[str, PendingLimitSell] = field(default_factory=dict, hash=False)
+    # 約定待ちの成行の SELL の株数の合計（紙だけが埋める。相関ゲートで外す保有に使う、#3831）
+    market_sell_qty: Mapping[str, int] = field(default_factory=dict, hash=False)
 
     def has(self, symbol: str, side: OrderSide) -> bool:
         symbols = self.covers if side == OrderSide.SHORT_COVER else self.sells
@@ -78,7 +80,7 @@ def _read_pending_exits() -> PendingExits:
         with db_connection() as con:
             rows = con.execute(
                 "SELECT symbol, side, order_id, order_type, market, predicted_at, created_at, "
-                "price FROM paper_orders WHERE status = 'pending' AND side IN (%s, %s)",
+                "price, qty FROM paper_orders WHERE status = 'pending' AND side IN (%s, %s)",
                 [int(OrderSide.SELL), int(OrderSide.SHORT_COVER)],
             ).fetchall()
     except Exception:
@@ -100,8 +102,25 @@ def _read_pending_exits() -> PendingExits:
         if str(r[2]) in limit_ids
     }
     return PendingExits(
-        sells=sells, covers=covers, limit_only_sells=limit_only, limit_sell_orders=orders
+        sells=sells,
+        covers=covers,
+        limit_only_sells=limit_only,
+        limit_sell_orders=orders,
+        market_sell_qty=_market_sell_qty(rows),
     )
+
+
+def _market_sell_qty(rows: Sequence[Sequence[Any]]) -> dict[str, int]:
+    """約定待ちの成行の SELL の株数を銘柄ごとに足す。型か株数の無い行は数えない（#3831）。"""
+    totals: dict[str, int] = {}
+    for row in rows:
+        if len(row) < 9 or int(row[1]) != int(OrderSide.SELL):
+            continue
+        if row[3] is None or int(row[3]) != int(OrderType.MARKET):
+            continue
+        symbol = str(row[0])
+        totals[symbol] = totals.get(symbol, 0) + int(row[8] or 0)
+    return totals
 
 
 def _limit_only_sells(rows: Sequence[Sequence[Any]]) -> dict[str, tuple[str, ...]]:

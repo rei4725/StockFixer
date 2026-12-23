@@ -85,7 +85,7 @@ class _RuleRun:
     positions: list[dict[str, Any]]
     held_symbols: set[str]
     held_or_pending: set[str]
-    budget_per_trade: float
+    budget_per_trade: float | None
     market_data_port: Any
     allow_new_buys: bool
     short_codes: set[str] = field(default_factory=set)
@@ -167,7 +167,7 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
     market = run.market
     held_codes = sorted({s.replace(".T", "") for s in run.held_or_pending})
     # 同じ回に全株を売る保有と翌朝のホライズン決済で手放す紙の保有を外して測る（#3817）。
-    # 業種の枠の初めの数は 8:50 の道と同じく外さない
+    # 業種の枠の初めの数は 8:50 の道（#3824）と同じく、同じ回に全株を売る保有だけを外す
     horizon = due_horizon_exit_codes(run.broker) & set(held_codes)
     sold = run.exited & set(held_codes)
     record.correlation_excluded_sells = sorted(sold)
@@ -198,7 +198,9 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
             buy_candidates,
             max_sector_positions=MAX_SECTOR_POSITIONS,
             sector_getter=lambda it: get_symbol_sector(market, str(it["symbol"])),
-            initial_counts=Counter(get_symbol_sector(market, s) for s in held_codes),
+            initial_counts=Counter(
+                get_symbol_sector(market, s) for s in exclude_exiting(held_codes, sold)
+            ),
         )
         run.sector_allowed = {str(it["symbol"]) for it in selected}
     else:
@@ -291,16 +293,17 @@ def _place_buy(run: _RuleRun, symbol: str, price: float) -> None:
     lot = run.lot
     budget = run.budget_per_trade
     # 残高連動のハーフ Kelly 基準で株数を算出（残高不足時は 0 株 → スキップ）。
-    # initial_budget_per_trade は 1 銘柄あたりの投資上限として併用する（保守側）。
+    # initial_budget_per_trade を渡したときだけ 1 銘柄あたりの投資上限として併用する（保守側）。
+    # 渡さないときは calc_position_size の 残高 × MAX_POSITION_RATE だけで切り、元手に追従する（#1925）
     qty = risk.calc_position_size(symbol, price)
     sized_qty = qty
     budget_cap: int | None = None
-    if price > 0 and budget > 0:
+    if budget is not None and price > 0 and budget > 0:
         budget_cap = (int(budget / price) // lot) * lot
         qty = min(qty, budget_cap)
     if qty <= 0:
         # 株数0の理由を分けて数える（#1748）
-        if sized_qty > 0:
+        if sized_qty > 0 and budget is not None:
             zero_key = ZERO_QTY_BUDGET_CAP
             zero_text = (
                 f"1銘柄の予算の上限 予算={budget:.0f} "
@@ -482,7 +485,7 @@ def _finish_run(
 def execute_rule_paper_trades(
     signals: list[dict[str, Any]],
     market: str,
-    initial_budget_per_trade: float = 100_000,
+    initial_budget_per_trade: float | None = None,
     market_data_port=None,
     *,
     trade_diff_sink: TradeDiffSink,
@@ -501,7 +504,8 @@ def execute_rule_paper_trades(
     Args:
         signals: run_rule_signal_pipeline の返り値
         market: マーケット識別子
-        initial_budget_per_trade: 1銘柄あたりの最大投資額（概算）
+        initial_budget_per_trade: 1銘柄あたりの最大投資額（概算）。None（既定）なら固定の額で
+            切らず、calc_position_size の 残高 × MAX_POSITION_RATE の上限だけで切る（#1925）
         market_data_port: MarketDataPort 実装（呼び出し元から注入）
         trade_diff_sink: 約定乖離の記録先（TradeDiffSink 実装。合成ルートが必ず渡す）
         broker: 注文を出す先（省略時は PaperBroker。影の運用では ShadowBroker）
