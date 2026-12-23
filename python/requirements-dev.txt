@@ -11,7 +11,7 @@ hypothesis>=6.170.43
 jsonschema==4.26.0  # 口座アプリの約束のテスト（contracts/account-api.json）
 
 # 型チェック
-mypy==2.4.1
+mypy==2.5.0
 types-requests==2.33.0.20261030
 types-PyYAML==6.0.12.20261220
 types-tabulate==0.10.0.20261006
