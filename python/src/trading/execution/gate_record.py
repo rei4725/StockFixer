@@ -299,6 +299,8 @@ class RuleGateRecord:
     # ホライズン決済で手放す紙の保有。相関ゲートを評価しなかった日は None
     correlation_excluded_sells: Optional[list[str]] = None
     correlation_excluded_horizon_exits: Optional[list[str]] = None
+    # 拘束の無い全株に約定待ちの成行 SELL が付いた紙の保有（#3836。8:50 の #3831 と同じ選び方）
+    correlation_excluded_pending_sells: Optional[list[str]] = None
     new_buy_step_error: Optional[str] = None
     skip_reasons: dict[str, int] = field(default_factory=dict)
     buy_orders: int = 0
