@@ -199,7 +199,7 @@ class TestRerunOfInterruptedOrders:
         sent: list[str] = []
 
         def _send_then_die(symbol, *args, **kwargs):
-            if len(sent) == 2:
+            if len(sent) == 3:
                 raise _ProcessKilled
             sent.append(symbol)
             return real_send(symbol, *args, **kwargs)
@@ -207,7 +207,8 @@ class TestRerunOfInterruptedOrders:
         with patch.object(killed_broker, "send_order", side_effect=_send_then_die):
             with pytest.raises(_ProcessKilled):
                 self._run(killed_broker, signals)
-        assert sent == ["3000.T", "1000.T"]
+        # 保有の売りは新規買いより先に出す（#3817）
+        assert sent == ["1000.T", "2000.T", "3000.T"]
 
         result = self._run(self._broker(), signals)
 
@@ -219,7 +220,7 @@ class TestRerunOfInterruptedOrders:
             ("4000", buy),
         ]
         result.pop("skip_reasons")
-        assert result == {"buy_orders": 1, "sell_orders": 1, "skipped": 2, "errors": 0}
+        assert result == {"buy_orders": 1, "sell_orders": 0, "skipped": 3, "errors": 0}
 
     def test_rerun_after_all_orders_were_placed_adds_nothing(self):
         """全部の注文を出した後で消えた回の流し直しは、注文を1本も足さないこと"""

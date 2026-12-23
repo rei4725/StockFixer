@@ -91,6 +91,27 @@ def test_with_regime_appends_weekly_return_matched_by_week(tmp_path, monkeypatch
     assert list(df["regime_weekly_return"]) == pytest.approx([w46, w46, w47, w47])
 
 
+def test_with_regime_empties_week_without_weekend_row_while_holding(tmp_path, monkeypatch, capsys):
+    # W47 の次の土日（11-21・11-22）に週次の回の行が無く、金曜の行（持ち高あり）だけがある（#3797）
+    import run_paper_weekly_trend as cli
+
+    data = tmp_path / "paper"
+    data.mkdir()
+    _write_two_weeks(data)
+    rows = [
+        _log_row(1, "2026-11-08", 1000.0),
+        _log_row(2, "2026-11-15", 1100.0),
+        _log_row(3, "2026-11-20", 990.0),
+    ]
+    monkeypatch.setattr(cli, "load_regime_leverage_log", lambda: iter(rows))
+    _run(monkeypatch, "--dir", str(data), "--format", "csv", "--with-regime")
+
+    df = pd.read_csv(io.StringIO(capsys.readouterr().out))
+    w46 = 1100.0 / 1000.0 - 1.0
+    assert list(df["regime_weekly_return"].iloc[:2]) == pytest.approx([w46, w46])
+    assert df["regime_weekly_return"].iloc[2:].isna().all()
+
+
 def test_without_regime_does_not_read_log(tmp_path, monkeypatch, capsys):
     import run_paper_weekly_trend as cli
 

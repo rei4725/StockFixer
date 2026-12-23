@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Optional
 from unittest.mock import patch
@@ -96,7 +96,8 @@ def test_lines_month_row_and_trips():
         "",
         _MONTH_HEADER,
         _MONTH_SEPARATOR,
-        "| 2026-11-04 | 1,100,000 | 2026-11-27 | 1,155,000 | 5.00% | 2026-11-16 | 7.60% |",
+        # 月初の欄と騰落の起点は前の月の最後の 10-30 の 1,050,000（#3796）
+        "| 2026-10-30 | 1,050,000 | 2026-11-27 | 1,155,000 | 10.00% | 2026-11-16 | 7.60% |",
         "",
         "対象の月に建てたか決済した往復:",
         "",
@@ -120,7 +121,7 @@ def test_lines_no_trips_in_month():
 
     # 最高値は 10 月から並ぶ 1,000,000 で、最高値の日はそのうち最後の日
     assert lines[6] == (
-        "| 2026-11-05 | 1,000,000 | 2026-11-05 | 1,000,000 | 0.00% | 2026-11-05 | 0.00% |"
+        "| 2026-10-10 | 1,000,000 | 2026-11-05 | 1,000,000 | 0.00% | 2026-11-05 | 0.00% |"
     )
     assert lines[-4:] == [
         "対象の月に建てたか決済した往復:",
@@ -128,6 +129,107 @@ def test_lines_no_trips_in_month():
         "対象の月に建てたか決済した往復なし",
         "",
     ]
+
+
+_MIN_RATIO_LABEL = "月の最小の維持率（記録された値。日次の回はその日の安値で測った値）:"
+
+
+def _rows_with_ratios(ratios: dict[int, float]) -> list[_Row]:
+    return [replace(r, maintenance_ratio=ratios.get(r.id)) for r in _rows()]
+
+
+def test_lines_month_min_maintenance_ratio():
+    # 10 月の行（より小さい値）と 12 月の行は対象の月の外なので見ない
+    rows = _rows_with_ratios({4: 1.10, 5: 1.80, 7: 1.523, 8: 1.60, 10: 1.05})
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    # 月初の欄と騰落の起点は前の月の最後の 10-30 の 1,050,000（#3796）
+    assert lines[6] == (
+        "| 2026-10-30 | 1,050,000 | 2026-11-27 | 1,155,000 | 10.00% | 2026-11-16 | 7.60% |"
+    )
+    assert lines[7:11] == [
+        "",
+        f"{_MIN_RATIO_LABEL} 152.30%（2026-11-16）",
+        "",
+        "対象の月に建てたか決済した往復:",
+    ]
+
+
+def test_lines_month_min_maintenance_ratio_tie_takes_first_day():
+    rows = _rows_with_ratios({5: 1.60, 7: 1.40, 8: 1.40})
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    assert f"{_MIN_RATIO_LABEL} 140.00%（2026-11-16）" in lines
+
+
+def test_lines_month_min_maintenance_ratio_uses_jst_date():
+    # 2026-10-31 20:00 UTC は日本時間の 2026-11-01 05:00 なので 11 月の行
+    rows = [
+        _row(1, "2026-10-20", "entry", "regime_entry", 1_000_000.0, 1_000_000.0),
+        replace(
+            _row(2, "2026-10-31", "hold", "daily_noop", 1_000_000.0, 1_000_000.0),
+            executed_at=datetime.fromisoformat("2026-10-31 20:00"),
+            maintenance_ratio=1.25,
+        ),
+        replace(
+            _row(3, "2026-10-30", "hold", "daily_noop", 1_000_000.0, 1_000_000.0),
+            maintenance_ratio=1.10,
+        ),
+    ]
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    assert f"{_MIN_RATIO_LABEL} 125.00%（2026-11-01）" in lines
+
+
+def test_lines_no_min_ratio_line_without_values_in_month():
+    # 値は対象の月の外（10 月）にしか無い
+    rows = _rows_with_ratios({4: 1.10})
+
+    lines = regime_leverage_lines("2026-11", lambda: rows)
+
+    assert not any(line.startswith(_MIN_RATIO_LABEL) for line in lines)
+    assert lines == regime_leverage_lines("2026-11", _rows)
+
+
+def _cells(line: str) -> list[str]:
+    return [cell.strip() for cell in line.strip("|").split("|")]
+
+
+def _rate(cell: str) -> float:
+    return float(cell.rstrip("%")) / 100.0
+
+
+def _chain_rows() -> list[_Row]:
+    # 9 月の最後の値 1,000,000 → 10 月の最初の行で 1,100,000 に上がる（月の境の値動き）
+    return [
+        _row(1, "2026-09-30", "entry", "regime_entry", 1_000_000.0, 1_000_000.0),
+        _row(2, "2026-10-01", "hold", "daily_noop", 1_100_000.0, 1_000_000.0),
+        _row(3, "2026-10-30", "hold", "daily_noop", 1_200_000.0, 1_000_000.0),
+        _row(4, "2026-11-02", "hold", "daily_noop", 1_320_000.0, 1_000_000.0),
+        _row(5, "2026-11-27", "hold", "daily_noop", 1_260_000.0, 1_000_000.0),
+    ]
+
+
+def test_month_changes_chain_to_period_change():
+    """#3796: 10 月と 11 月の騰落をつなぐと、9 月の最後の値から 11 月の最後の値までの騰落になる。"""
+    october = _cells(regime_leverage_lines("2026-10", _chain_rows)[6])
+    november = _cells(regime_leverage_lines("2026-11", _chain_rows)[6])
+
+    # 月初の欄は分母にした前の月の最後の日と値
+    assert october[:5] == ["2026-09-30", "1,000,000", "2026-10-30", "1,200,000", "20.00%"]
+    assert november[:5] == ["2026-10-30", "1,200,000", "2026-11-27", "1,260,000", "5.00%"]
+    chained = (1.0 + _rate(october[4])) * (1.0 + _rate(november[4])) - 1.0
+    assert abs(chained - (1_260_000.0 / 1_000_000.0 - 1.0)) < 1e-9
+
+
+def test_first_month_without_previous_uses_first_in_month():
+    # 前の月に評価額が無い 9 月は、月の中の最初の値を分母にする今までの形
+    assert regime_leverage_lines("2026-09", _chain_rows)[6] == (
+        "| 2026-09-30 | 1,000,000 | 2026-09-30 | 1,000,000 | 0.00% | 2026-09-30 | 0.00% |"
+    )
 
 
 def test_lines_no_data_when_no_rows_in_month():
@@ -184,7 +286,7 @@ def test_report_appends_section_after_paper_roundtrips(tmp_path):
 
     assert text.index(_ROUNDTRIP_SECTION) < text.index(_SECTION)
     start = lines.index(_SECTION)
-    assert "| 2026-11-04 | 1,100,000 | 2026-11-27 | 1,155,000 | 5.00% | 2026-11-16 | 7.60% |" in (
+    assert "| 2026-10-30 | 1,050,000 | 2026-11-27 | 1,155,000 | 10.00% | 2026-11-16 | 7.60% |" in (
         lines[start:]
     )
 

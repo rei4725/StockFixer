@@ -24,7 +24,6 @@ from src.trading.brokers.paper import split_adjust as sa
 from src.trading.brokers.paper.bar_timing import HELD_SETTLE_PERIOD
 from src.trading.brokers.paper.bar_timing import bar_close_utc as _bar_close_utc
 from src.trading.brokers.paper.bar_timing import bar_closed as _bar_closed
-from src.trading.brokers.paper.bar_timing import bar_date_jst as _bar_date_jst
 from src.trading.brokers.paper.bar_timing import choose_settle_bar as _choose_settle_bar
 from src.trading.brokers.paper.bar_timing import created_after_bar_close as _created_after_bar_close
 from src.trading.brokers.paper.fill import (
@@ -37,6 +36,7 @@ from src.trading.brokers.paper.fill import (
     reject_if_short_of_cash,
 )
 from src.trading.brokers.paper.held_limit import closed_bar_reaches_limit, split_adjusted_limit
+from src.trading.brokers.paper.latest_close import latest_close as read_latest_close
 from src.trading.brokers.paper.order_queries import (
     read_pending_buy_order_id,
     read_pending_buy_symbols,
@@ -64,8 +64,6 @@ from src.utils.logger import get_logger
 logger = get_logger(__name__)
 
 _INITIAL_BALANCE = PAPER_INITIAL_BALANCE
-# 保有の評価に使う最後の足の古さの上限（暦日）。連休の前の営業日の足は使い、売買停止の足は使わない
-_PRICE_MAX_AGE_DAYS = 7
 
 
 def _today_jst() -> date:
@@ -410,24 +408,12 @@ class PaperBroker(BrokerBase):
     # ------------------------------------------------------------------
 
     def _latest_close(self, sym: str) -> float:
-        """保有の評価に使う最新の終値。取れない・NaN・最後の足が古いときは NaN（#844）
+        """保有の評価に使う最新の終値。取れない・NaN・最後の足が古いときは NaN（#844、#3773）
 
-        取得元の値（買値・売値）で埋めると損益0に見え、SL/TP や DD の判定が黙って外れる。
+        本体は latest_close.py。「今日」と「今」はこのモジュールの _today_jst・_now_jst を
+        呼ぶたびに読む（テストの差し替えが届く）。WARNING はこのモジュールのロガーに出す。
         """
-        try:
-            hist = self._market_data.get_ohlcv(f"{sym}.T", "2d")
-        except Exception:
-            logger.warning("[paper] %s: 株価取得失敗（評価できない）", sym, exc_info=True)
-            return math.nan
-        if hist.empty:
-            logger.warning(f"[paper] {sym}: 株価が空（評価できない）")
-            return math.nan
-        close = float(hist["Close"].iloc[-1])
-        bar_date = _bar_date_jst(hist.index[-1])
-        if math.isnan(close) or (_today_jst() - bar_date).days > _PRICE_MAX_AGE_DAYS:
-            logger.warning(f"[paper] {sym}: 終値が NaN か古い（最後の足={bar_date}、評価できない）")
-            return math.nan
-        return close
+        return read_latest_close(self._market_data, sym, _today_jst, _now_jst, logger)
 
     def get_short_positions(self) -> list[dict[str, Any]]:
         """保有中の空売りポジション一覧を返す。

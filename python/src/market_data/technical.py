@@ -1,6 +1,9 @@
+from collections.abc import Sequence
+
 import pandas as pd
 import ta
 
+from src.domain.feature_names import SAME_DAY_FEATURE_SUFFIX
 from src.market_data.market_regime import get_market_regime
 
 _MULTI_TIMEFRAME_RULES = {
@@ -25,12 +28,46 @@ _DEFAULT_TA_PARAMS = {
 }
 
 
+# 行の日 t の値（lag0）も特徴量にする列（#2199）。銘柄自身の足から作り、t の引けの後に
+# 分かる列だけを載せる。米国の指数・VIX・金・為替などは日本の t の引けより後の値に
+# なりうるので載せない。暦の列（曜日・月・月末）は値動きではないので載せない。
+SAME_DAY_FEATURE_COLUMNS = (
+    "Open",
+    "High",
+    "Low",
+    "Close",
+    "Volume",
+    "macd",
+    "macd_signal",
+    "macd_diff",
+    "ema_fast",
+    "ema_slow",
+    "atr",
+    "rsi",
+    "bb_upper",
+    "bb_middle",
+    "bb_lower",
+    "bb_width",
+    "stoch_k",
+    "stoch_d",
+    "obv",
+    "volume_ratio",
+    "volume_price_trend",
+    "volume_ma_deviation",
+) + tuple(
+    f"{prefix}_{name}"
+    for prefix in _MULTI_TIMEFRAME_RULES
+    for name in ("close_vs_ema_fast", "close_vs_ema_slow", "ema_gap", "rsi", "macd_diff")
+)
+
+
 def create_basic_lag_features(
     df: pd.DataFrame,
     n_lags: int = 10,
     feature_cols=None,
     target_horizon: int = 1,
     drop_missing_target: bool = True,
+    same_day_cols: Sequence[str] = (),
 ):
     """
     指定した数値列（または全数値列）について、過去n日分のラグ特徴量を作成する
@@ -42,6 +79,8 @@ def create_basic_lag_features(
         target_horizon (int): 予測ホライズン（何営業日後の変化率を予測するか）。デフォルト=1（翌日）。
         drop_missing_target (bool): True（学習用）なら target が NaN の行も落とす。
             予測では False にし、target が未確定の最新の行を残す。
+        same_day_cols (Sequence[str]): 行の日の値も <列>_lag0 として足す列。df に無い列は飛ばす。
+            その日の引けの後に使う行にだけ渡す。省略時は足さない。
 
     Returns:
         X (pd.DataFrame): 特徴量データ
@@ -59,6 +98,8 @@ def create_basic_lag_features(
     for col in feature_cols:
         for lag in range(1, n_lags + 1):
             new_cols[f"{col}_lag{lag}"] = df[col].shift(lag)
+    same_day = {f"{c}{SAME_DAY_FEATURE_SUFFIX}": df[c] for c in same_day_cols if c in df.columns}
+    new_cols.update(same_day)
     # 予測ターゲットは target_horizon 日後の変化率（リターン）
     new_cols["target"] = (df["Close"].shift(-target_horizon) - df["Close"]) / df["Close"]
     df = pd.concat([df, pd.DataFrame(new_cols, index=df.index)], axis=1)
@@ -69,7 +110,7 @@ def create_basic_lag_features(
     if "earnings_flag" in df.columns:
         df = df[df["earnings_flag"] == 0]
     lag_feature_cols = [f"{col}_lag{lag}" for col in feature_cols for lag in range(1, n_lags + 1)]
-    X = df[lag_feature_cols]
+    X = df[lag_feature_cols + list(same_day)]
     y = df["target"]
     return X, y
 

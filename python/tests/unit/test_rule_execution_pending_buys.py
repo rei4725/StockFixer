@@ -231,7 +231,8 @@ class TestRuleExecutionCountsShortPositions(unittest.TestCase):
         result, _ = self._run(broker, signals)
 
         sent = [(c.kwargs["symbol"], c.kwargs["side"]) for c in broker.send_order.call_args_list]
-        self.assertEqual(sent, [("5001.T", OrderSide.BUY), ("1000.T", OrderSide.SELL)])
+        # 保有の売りは新規買いより先に出す（#3817）
+        self.assertEqual(sent, [("1000.T", OrderSide.SELL), ("5001.T", OrderSide.BUY)])
         self.assertEqual(result["buy_orders"], 1)
         self.assertEqual(result["sell_orders"], 1)
         self.assertEqual(result["skipped"], 1)
