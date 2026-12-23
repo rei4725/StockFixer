@@ -95,7 +95,9 @@ class TestRuleExecutionCountsPendingBuys(unittest.TestCase):
 
         bought = [c.kwargs["symbol"] for c in broker.send_order.call_args_list]
         self.assertEqual(bought, ["4000.T"])
-        self.assertEqual(corr.call_args.args[0], ["1000", "2000"])
+        self.assertEqual(corr.call_args_list[0].args[0], ["1000", "2000"])
+        # 候補ごとの測り直しでも約定待ちの BUY を数える（#3845）
+        self.assertEqual(corr.call_args.args[0], ["1000", "2000", "4000"])
 
     def test_broker_without_reader_keeps_held_only(self):
         held = [_long(str(1000 + i)) for i in range(9)]
