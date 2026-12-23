@@ -75,9 +75,10 @@ class TestRuleExecutionCaps(unittest.TestCase):
 
         result = self._run(broker, signals, max_orders=2)
 
+        # 保有の売りは新規買いより先に出す（#3817）
         self.assertEqual(
             self._sent(broker),
-            [("3000.T", OrderSide.BUY), ("3001.T", OrderSide.BUY), ("1000.T", OrderSide.SELL)],
+            [("1000.T", OrderSide.SELL), ("3000.T", OrderSide.BUY), ("3001.T", OrderSide.BUY)],
         )
         self.assertEqual(result["buy_orders"], 2)
         self.assertEqual(result["sell_orders"], 1)

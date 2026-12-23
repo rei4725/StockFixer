@@ -605,7 +605,8 @@ class TestExecuteRulePaperTrades(unittest.TestCase):
 
         mock_broker = MagicMock()
         mock_broker.get_positions.return_value = [{"symbol": "6758", "qty": 100}]
-        mock_broker.send_order.side_effect = [RuntimeError("order error"), None]
+        # 保有の売りは新規買いより先に出す（#3817）ので、2本目の買いの送りを落とす
+        mock_broker.send_order.side_effect = [None, RuntimeError("order error")]
 
         signals = [
             {"symbol": "7203", "signal": 1, "price": 1000.0},
@@ -707,7 +708,8 @@ class TestExecuteRulePaperTrades(unittest.TestCase):
         self.assertEqual(result["sell_orders"], 1)
         mock_broker.send_order.assert_called_once()
         self.assertEqual(mock_broker.send_order.call_args.kwargs["side"].name, "SELL")
-        self.assertEqual(self.mock_corr.call_args.args[0], ["6758", "9984"])
+        # 同じ回に全株を売った 6758 は相関ゲートで数えない（#3817）
+        self.assertEqual(self.mock_corr.call_args.args[0], ["9984"])
 
 
 if __name__ == "__main__":
