@@ -111,7 +111,8 @@ class TestRuleGateCorrelationSymbols(unittest.TestCase):
 
     def test_trend_readers_accept_record_with_new_key(self):
         """run_order_gate_trend と run_rule_zero_qty_trend の読み手が新しい鍵の入った記録で落ちない"""
-        _run(_ALLOWED, is_allowed=False)
+        # 同じ回に売る保有は相関ゲートで数えない（#3817）ので、売りの無い回で銘柄の入った記録を作る
+        _run(_ALLOWED, is_allowed=False, signals=[s for s in _SIGNALS if s["signal"] != -1])
         self.assertTrue(_read()[_COLUMN])
         orders_dir = os.path.join(get_results_dir(), "orders")
         df = load_order_gate_trend(orders_dir)
