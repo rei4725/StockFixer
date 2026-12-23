@@ -190,6 +190,12 @@ def save_order_gate_record(
         zero_qty = [dict(row) for row in zero_rows] if zero_rows is not None else None
         payload["zero_qty_symbols"] = zero_qty
         payload["zero_qty_count"] = None if zero_qty is None else len(zero_qty)
+        # ゲートで止めた新規買いの候補（#3821。16:30 の #2829 と同じ鍵と行の形）。
+        # 走査に入らなかった朝は一覧と数を null にする（skip_reasons の #2908 と同じ朝）
+        stopped_rows = None if unscanned else stats.get("stopped_buy_symbols")
+        stopped = [dict(row) for row in stopped_rows] if stopped_rows is not None else None
+        payload["stopped_buy_symbols"] = stopped
+        payload["stopped_buy_count"] = None if stopped is None else len(stopped)
         # SL/TP を評価できずに飛ばした保有（#1516）。判定はせず stats を写すだけ。
         # 走査に入らなかった朝は null にし、全部評価できた朝の [] と 0 と分ける（#2846）
         unevaluable = stats.get("sl_tp_unevaluable_symbols")
