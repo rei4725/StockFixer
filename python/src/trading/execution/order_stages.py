@@ -28,7 +28,9 @@ from .stats import (
     count_skip,
     note_exception,
     note_order,
+    note_stopped_buy,
     note_zero_qty_exit,
+    start_stopped_buys,
     start_zero_qty,
     start_zero_qty_exits,
 )
@@ -150,6 +152,7 @@ def run_new_buys(
         & (~predictions["symbol"].isin(short_held_symbols))
         & (predictions["multi_horizon_score"] >= predictions["effective_buy_threshold"])
     ]
+    start_stopped_buys(stats)  # 止めた候補が無い朝は [] で残す（#3821）
     if gate_status.is_allowed and corr_gate.is_allowed:
         start_zero_qty(stats)  # 新規買いの走査に入る朝だけ測る（#2870）
         buy_signals = _select_buy_signals(buy_candidates, held_or_pending, market, stats)
@@ -160,8 +163,9 @@ def run_new_buys(
         )
         # 止めた候補も 16:30 と同じ鍵で数え、候補の無い朝と見分ける（#2248）
         stopped_key = _stopped_buy_key(stats, inputs.risk_allowed, inputs.entry_error)
-        for _ in range(len(buy_candidates)):
-            count_skip(stats, stopped_key)
+        # 止めた銘柄も 16:30 の stopped_buy_symbols と同じ行で残す（#3821）
+        for symbol in buy_candidates["symbol"]:
+            note_stopped_buy(stats, symbol, stopped_key)
         buy_signals = predictions.iloc[0:0]  # 空 DataFrame
 
     # 1ラン内で増える建玉数を数え、ラン途中でも MAX_POSITIONS を超えないようにする（ゲートは
@@ -188,7 +192,7 @@ def run_new_buys(
         # 残る保有とこの回に買った銘柄に足して測り直し、線を割る候補だけ飛ばす（#3599）
         if kept and not corr_allows(exclude_exiting([*kept, symbol], ())):
             logger.info("[exec] %s: 足すと相関ゲートの線を割るためスキップ", symbol)
-            count_skip(stats, "correlation_gate")
+            note_stopped_buy(stats, symbol, "correlation_gate")
             continue
 
         confidence = float(row.get("confidence_ratio") or 1.0)
