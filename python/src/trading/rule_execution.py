@@ -49,6 +49,7 @@ from src.trading.position_valuation import (
     short_held_codes,
 )
 from src.trading.risk_manager import RiskManager
+from src.trading.rule_buy_checks import _stopped_buy_reason, _str_or_none, corr_blocks_candidate
 from src.utils.data_path_utils import get_ticker
 from src.utils.logger import get_logger
 from src.utils.sector_constraints import get_symbol_sector
@@ -57,20 +58,6 @@ logger = get_logger(__name__)
 
 # 例外で落ちた注文の向き。シグナルの値から決める（#2514）
 _SIGNAL_SIDES = {1: "BUY", -1: "SELL"}
-
-
-def _str_or_none(value: Any) -> str | None:
-    """判定の理由を記録に写す。文字列でない値（未設定など）は None にする。"""
-    return value if isinstance(value, str) else None
-
-
-def _stopped_buy_reason(record: RuleGateRecord) -> str:
-    """新規買いを手順の手前で止めた理由の名前（記録の skip_reasons の鍵）。"""
-    if record.new_buy_step_error is not None:
-        return "new_buy_step_error"
-    if record.risk_gate_allowed is False:
-        return "risk_gate"
-    return "allow_new_buys"
 
 
 @dataclass
@@ -104,6 +91,8 @@ class _RuleRun:
     exited: set[str] = field(default_factory=set)
     # 回の初めに読んだ約定待ちの決済（相関ゲートで成行の売りの保有を外す、#3836）
     pending: PendingExits | None = None
+    # 相関ゲートに渡した残る保有と、この回に買った銘柄。候補ごとの測り直しに使う（#3845）
+    corr_kept: list[str] = field(default_factory=list)
 
 
 def _read_positions(
@@ -184,8 +173,9 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
             sorted(horizon),
             sorted(pending_sells),
         )
+    kept = exclude_exiting(held_codes, sold | horizon | pending_sells)
     corr_gate = evaluate_correlation_gate(
-        exclude_exiting(held_codes, sold | horizon | pending_sells),
+        kept,
         market,
         window=CORRELATION_WINDOW_DAYS,
         enc_threshold=CORRELATION_ENC_THRESHOLD,
@@ -211,6 +201,7 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
             ),
         )
         run.sector_allowed = {str(it["symbol"]) for it in selected}
+        run.corr_kept = list(kept)
     else:
         logger.warning(
             "[rule] 相関ゲート不合格のため新規買いを停止: %s",
@@ -287,6 +278,10 @@ def _buy_blocked_reason(run: _RuleRun, symbol: str) -> str | None:
             MAX_ORDERS_PER_RUN,
         )
         return "max_orders_per_run"
+    # 残る保有とこの回に買った銘柄に足して測り直し、線を割る候補だけ飛ばす（#3845。8:50 の #3599）
+    if corr_blocks_candidate(run.corr_kept, symbol, run.market, evaluate_correlation_gate):
+        logger.info("[rule] %s: 足すと相関ゲートの線を割るため新規買いスキップ", symbol)
+        return "correlation_gate"
     return None
 
 
@@ -350,6 +345,7 @@ def _place_buy(run: _RuleRun, symbol: str, price: float) -> None:
     run.buy_orders += 1
     run.buy_orders_this_run += 1
     run.position_count += 1
+    run.corr_kept.append(str(symbol).replace(".T", ""))  # 次の候補はこの銘柄も数えて測る（#3845）
     # 株数を縮めと予算の上限のどれが決めたかを記録に写す（#3396）。判定には使わない
     run.record.add_placed_buy(
         str(symbol),

@@ -34,10 +34,12 @@ def _broker(positions: list[dict], *, name: str = "paper"):
 
 
 def _corr(symbols, market, **_kwargs):
-    # 2銘柄以上で線を割る相関ゲート
+    # 保有が2銘柄以上で線を割る相関ゲート。新規買いの候補 1001 はどれとも相関が無い
+    # （候補ごとの測り直し #3845 で候補を足しても、保有の数え方だけを見る）
+    n_held = len([s for s in symbols if s != "1001"])
     return MagicMock(
-        is_allowed=len(symbols) < 2,
-        reason=None if len(symbols) < 2 else "ENC閾値未満",
+        is_allowed=n_held < 2,
+        reason=None if n_held < 2 else "ENC閾値未満",
         enc=None,
         avg_correlation=None,
         n_symbols=len(symbols),
@@ -104,7 +106,7 @@ class TestRuleCorrelationGateExcludesPendingMarketSells(unittest.TestCase):
 
         result, record, corr = self._run(broker, _market_sell(100))
 
-        self.assertEqual(corr.call_args.args[0], ["2001"])
+        self.assertEqual(corr.call_args_list[0].args[0], ["2001"])
         self.assertEqual(self._bought(broker), ["1001.T"])
         self.assertEqual(record.correlation_excluded_pending_sells, ["2000"])
         self.assertEqual(record.correlation_symbols, ["2001"])
