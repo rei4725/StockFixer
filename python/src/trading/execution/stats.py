@@ -29,6 +29,9 @@ class OrderExecutionStats(TypedDict):
     # 株数0で飛ばした新規の候補。行は symbol・side（buy か short）・reason・price・lot_cost（#2610）
     # 新規の候補の走査に入らなかった朝は None（#2870）
     zero_qty_symbols: list[dict[str, Any]] | None
+    # ゲートで止めた新規買いの候補。行は symbol・reason（skip_reasons の鍵）。16:30 の
+    # stopped_buy_symbols（#2829）と同じ形。新規買いの段に入らなかった朝は None（#3821）
+    stopped_buy_symbols: list[dict[str, str]] | None
     errors: int
     trading_stopped: bool
     stop_reason: str | None
@@ -88,6 +91,7 @@ def _new_stats() -> OrderExecutionStats:
         "skip_reasons": {},
         "sector_cap_by_sector": None,  # 業種の上限を当てた朝だけ {} から数える（#2870）
         "zero_qty_symbols": None,  # 新規の候補の走査に入った朝だけ [] から足す（#2870）
+        "stopped_buy_symbols": None,  # 新規買いの段に入った朝だけ [] から足す（#3821）
         "errors": 0,
         "trading_stopped": False,
         "stop_reason": None,
@@ -205,6 +209,21 @@ def note_zero_qty(
             "lot_cost": float(price * lot),
         }
     )
+
+
+def start_stopped_buys(stats: OrderExecutionStats) -> list[dict[str, str]]:
+    """新規買いの段に入る朝に stopped_buy_symbols を [] で始め、その一覧を返す（#3821）。"""
+    rows = stats.get("stopped_buy_symbols")
+    if rows is None:
+        rows = []
+        stats["stopped_buy_symbols"] = rows
+    return rows
+
+
+def note_stopped_buy(stats: OrderExecutionStats, symbol: str, reason: str) -> None:
+    """ゲートで止めた新規買いの候補を数え、銘柄を1行足す（#3821。16:30 の add_stopped_buy の形）。"""
+    count_skip(stats, reason)
+    start_stopped_buys(stats).append({"symbol": str(symbol), "reason": reason})
 
 
 def start_zero_qty_exits(stats: OrderExecutionStats) -> list[dict[str, Any]]:
