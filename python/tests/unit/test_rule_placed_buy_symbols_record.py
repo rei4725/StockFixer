@@ -38,7 +38,16 @@ def _read() -> dict:
         return json.load(f)
 
 
-def _run(broker, *, size=4000, gate_ok=True, corr_ok=True, allow_new_buys=True, signals=None):
+def _run(
+    broker,
+    *,
+    size=4000,
+    gate_ok=True,
+    corr_ok=True,
+    allow_new_buys=True,
+    signals=None,
+    budget=100_000,
+):
     risk = MagicMock()
     risk.evaluate_trading_gate.return_value = MagicMock(is_allowed=gate_ok, reason="止め")
     risk.calc_position_size.return_value = size
@@ -57,10 +66,11 @@ def _run(broker, *, size=4000, gate_ok=True, corr_ok=True, allow_new_buys=True, 
         ),
         patch("src.trading.execution.gate_record.now_jst", return_value=_NOW),
     ):
-        # 予算は渡さず既定（100,000 円）で動かす。本番の 16:30 と同じ
+        # 予算は明示して渡す。None は渡さない既定（本番の 16:30 と同じ。#1925）
         return execute_rule_paper_trades(
             _SIGNALS if signals is None else signals,
             "jp",
+            initial_budget_per_trade=budget,
             trade_diff_sink=InMemoryTradeDiffSink(),
             broker=broker,
             allow_new_buys=allow_new_buys,
@@ -79,6 +89,18 @@ def test_budget_cap_decides_qty_row():
     ]
     assert result["buy_orders"] == 1
     assert broker.send_order.call_args.kwargs["qty"] == 400
+
+
+def test_default_budget_has_no_cap_row():
+    broker = _broker()
+
+    _run(broker, size=4000, budget=None)
+    record = _read()
+
+    assert record["placed_buy_symbols"] == [
+        {"symbol": "7201", "price": 232.0, "sized_qty": 4000, "budget_cap_qty": None, "qty": 4000}
+    ]
+    assert broker.send_order.call_args.kwargs["qty"] == 4000
 
 
 def test_sized_qty_under_budget_cap_is_placed_as_is():

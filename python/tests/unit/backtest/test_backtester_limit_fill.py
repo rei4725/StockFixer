@@ -3,6 +3,7 @@
 本番の発注（trading/execution/params.py の _choose_order_params）は、約定の前の日までの
 平均出来高が少なければ引けの指値、値幅が広いだけなら寄付の指値を出す。買いは現在値＋
 余裕の幅、売りは現在値−余裕の幅に置く。Backtester も同じ判定と定数で約定を決める。
+寄付・引けの印は発注に渡らないので、約定はどちらも翌バーの高値・安値で判定する（#1645）。
 """
 
 from __future__ import annotations
@@ -70,7 +71,7 @@ def _rows(result_df: pd.DataFrame, action: str) -> pd.DataFrame:
 
 
 class TestCloseLimitOnLowVolume:
-    """出来高が少ない銘柄は引けの指値。翌バーの終値で判定する"""
+    """出来高が少ない銘柄は引けの指値の印が付くが、約定は翌バーの高値・安値で判定する（#1645）"""
 
     def test_gap_up_beyond_buffer_does_not_fill_buy(self):
         df = _df(
@@ -89,13 +90,34 @@ class TestCloseLimitOnLowVolume:
         assert buys["price"].iloc[0] == pytest.approx(_BUY_LIMIT)
         assert buys["date"].iloc[0] == df.index[5]
 
-    def test_intraday_low_alone_does_not_fill_close_limit(self):
-        """引けの指値は終値で判定する。安値が指値に届いても、終値が上なら約定しない"""
+    def test_intraday_low_fills_buy_even_if_close_is_above_limit(self):
+        """#1645: session は発注に渡らず、紙も実口座も当日の指値。安値が届けば終値が上でも約定する"""
         df = _df(
             [(1000.0, 1060.0, 990.0, 1050.0), (1050.0, 1050.0, 1050.0, 1050.0)], _LOW_VOLUME, False
         )
         result_df, _ = _bt().simulate_trading(df, _signal(df, {4: 1}))
-        assert _rows(result_df, "buy").empty
+        buys = _rows(result_df, "buy")
+        assert len(buys) == 1
+        assert buys["price"].iloc[0] == pytest.approx(_BUY_LIMIT)
+        assert buys["date"].iloc[0] == df.index[5]
+
+    def test_intraday_high_fills_sell_even_if_close_is_below_limit(self):
+        """#1645: 高値が売りの指値に届けば、終値が指値より下でも指値で約定する"""
+        df = _df(
+            [
+                (1000.0, 1000.0, 1000.0, 1000.0),
+                (1000.0, 1010.0, 940.0, 950.0),
+                (950.0, 950.0, 950.0, 950.0),
+            ],
+            _LOW_VOLUME,
+            False,
+        )
+        result_df, _ = _bt().simulate_trading(df, _signal(df, {4: 1, 5: -1}))
+        assert len(_rows(result_df, "buy")) == 1
+        sells = _rows(result_df, "sell")
+        assert len(sells) == 1
+        assert sells["price"].iloc[0] == pytest.approx(_SELL_LIMIT)
+        assert sells["date"].iloc[0] == df.index[6]
 
     def test_gap_down_does_not_fill_sell_and_keeps_position(self):
         df = _df(

@@ -10,6 +10,7 @@ from typing import Optional
 
 import pandas as pd
 
+from config.settings import DEFAULT_STOP_LOSS_PCT
 from src.backtest.optimizer._pbo import _compute_pbo_from_fold_returns
 from src.backtest.pipeline import run_backtest_walk_forward
 from src.utils.logger import get_logger
@@ -113,7 +114,8 @@ def run_optimization(
         stop_losses = [None, 0.02, 0.03, 0.05, 0.07, 0.10]
         take_profits = [None, 0.03, 0.05, 0.07, 0.10, 0.15]
     else:
-        stop_losses = [None]
+        # 本番は損切りの線が無い保有に DEFAULT_STOP_LOSS_PCT を当てるので、同じ出口で測る（#2332）
+        stop_losses = [DEFAULT_STOP_LOSS_PCT if DEFAULT_STOP_LOSS_PCT > 0 else None]
         take_profits = [None]
 
     atr_risk_grid = _parse_grid_values(atr_risk_pcts, 0.02)

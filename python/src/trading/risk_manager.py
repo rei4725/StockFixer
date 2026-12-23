@@ -5,12 +5,13 @@ OrderExecutionPipeline が注文を送信する前にゲートチェックを行
 過大なリスクを伴う取引を自動的にブロックする。
 
 ルール:
-    1. 1日の最大損失額 = 口座残高の 2% まで
+    1. 1日の最大損失額 = 総資産（現金 + 保有の時価）の 2% まで（#2023）
     2. 1銘柄の最大ポジション = 口座残高の 10% まで
     3. 当日の連続損失 3 回でその日の取引停止
     4. 最大保有銘柄数 = 10 銘柄
 """
 
+import math
 from typing import Optional
 
 from config.settings import (
@@ -459,10 +460,23 @@ class RiskManager:
         return resolve_daily_loss_rate(MAX_DAILY_LOSS_RATE, DEFAULT_MAX_DAILY_LOSS_RATE, logger)
 
     def _resolve_daily_loss_limit(self, balance: float) -> float | None:
+        """日次損失の上限 = 総資産 × 率（#2023）。総資産を読めないときは今の現金で切る。"""
         rate = self._resolve_daily_loss_rate()
         if rate is None:
             return None
-        return balance * rate
+        return self._daily_loss_base(balance) * rate
+
+    def _daily_loss_base(self, balance: float) -> float:
+        # 現金だけを基準にすると、株に振り向けるほど上限が縮み、負けて現金が増えた日ほど緩む
+        try:
+            equity: Optional[float] = self.get_total_equity()
+        except Exception:  # pylint: disable=broad-exception-caught
+            logger.warning("[risk] 総資産を読めず、日次損失の上限を今の現金で切る", exc_info=True)
+            return balance
+        if equity is None or not math.isfinite(equity):
+            logger.warning(f"[risk] 総資産が {equity} のため、日次損失の上限を今の現金で切る")
+            return balance
+        return float(equity)
 
     def _get_daily_realized_loss(self) -> Optional[float]:
         """daily_loss_window_start() から今までの確定損失合計（プラスが損失）を返す（#941・#2234）
