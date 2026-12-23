@@ -53,8 +53,11 @@ from .order_stages import (
 )
 from .params import (
     _attach_dynamic_thresholds,
+    _attach_threshold_scale,
     _block_new_if_params_unreadable,
     _choose_order_params,
+    _load_scale_history,
+    threshold_scale_summary,
 )
 from .pending import _load_pending_exits
 from .recording import (
@@ -296,7 +299,9 @@ def _read_inputs(
         if not predictions.empty:
             if "predicted_at" not in predictions.columns:
                 predictions = predictions.assign(predicted_at="")
-            predictions = _attach_dynamic_thresholds(predictions)
+            # 閾値の倍率は銘柄ごとの予想の系列から、バックテストと同じ式で出す（#3854）
+            history = _load_scale_history(prediction_repo, market)
+            predictions = _attach_dynamic_thresholds(_attach_threshold_scale(predictions, history))
             predictions = apply_multi_horizon_score_column(predictions)
             held_symbols = _get_held_symbols(broker)
     except Exception as exc:
@@ -325,7 +330,7 @@ def _read_inputs(
     gate_status = _block_new_if_stale(predictions, gate_status, prediction_saved_day, stats)
     logger.info(
         "[exec] 動的閾値適用: scale=%.3f buy_range=%.3f%%-%.3f%%",
-        float(predictions["threshold_scale"].iloc[0]),
+        threshold_scale_summary(predictions),
         predictions["effective_buy_threshold"].min() * 100,
         predictions["effective_buy_threshold"].max() * 100,
     )

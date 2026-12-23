@@ -35,6 +35,7 @@ from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
+from .params import threshold_scale_summary
 from .stats import OrderExecutionStats, order_failure_count
 
 logger = get_logger(__name__)
@@ -116,7 +117,8 @@ def note_gate_values(
             "n_held_symbols": len(held_symbols),
             "held_symbols_list": sorted(held_symbols),
             "held_without_prediction_symbols": held_without_prediction(predictions, held_symbols),
-            "threshold_scale": float(predictions["threshold_scale"].iloc[0]),
+            # 銘柄ごとの倍率の中央値（#3854）
+            "threshold_scale": threshold_scale_summary(predictions),
         }
     )
     note_corr_values(stats, corr_gate)

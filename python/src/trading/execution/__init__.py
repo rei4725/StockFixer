@@ -16,12 +16,15 @@ from .order_run import order_run_stats, run_daily_orders  # noqa: F401
 from .params import (  # noqa: F401
     _apply_split_qty,
     _attach_dynamic_thresholds,
+    _attach_threshold_scale,
     _calc_split_ratio,
     _choose_order_params,
     _compute_market_threshold_scale,
     _load_execution_metrics,
+    _load_scale_history,
     _resolve_base_threshold,
     _resolve_kelly_params,
+    threshold_scale_summary,
 )
 from .recording import (  # noqa: F401
     _link_paper_order_metadata,
@@ -45,6 +48,9 @@ __all__ = [
     "_compute_market_threshold_scale",
     "_resolve_base_threshold",
     "_attach_dynamic_thresholds",
+    "_attach_threshold_scale",
+    "_load_scale_history",
+    "threshold_scale_summary",
     "_resolve_kelly_params",
     "_calc_split_ratio",
     "_apply_split_qty",

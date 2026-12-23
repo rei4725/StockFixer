@@ -46,9 +46,11 @@ from src.trading.claude_tools import TOOLS as _TOOLS
 from src.trading.claude_tools import build_system_prompt
 from src.trading.execution import (
     _attach_dynamic_thresholds,
+    _attach_threshold_scale,
     _choose_order_params,
     _determine_entry_horizon,
     _get_held_symbols,
+    _load_scale_history,
     _record_order,
     _resolve_kelly_params,
 )
@@ -397,7 +399,11 @@ def run_claude_trader(
     # 予測キャッシュ（place_order ハンドラーで参照）
     predictions_cache = prediction_repo.get_latest_by_market(market)
     if not predictions_cache.empty:
-        predictions_cache = _attach_dynamic_thresholds(predictions_cache)
+        # 8:50 の runner と同じ履歴から、銘柄ごとの閾値の倍率を付ける（#3854）
+        history = _load_scale_history(prediction_repo, market)
+        predictions_cache = _attach_dynamic_thresholds(
+            _attach_threshold_scale(predictions_cache, history)
+        )
         predictions_cache = apply_multi_horizon_score_column(predictions_cache)
 
     # optimal_params.json が読めない日は、既定の閾値・Kelly で新規を出さず、保有の sell だけ通す（#1227）
