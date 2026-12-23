@@ -40,7 +40,7 @@ from src.trading.risk_manager import RiskManager
 from src.trading.signal_generator import apply_multi_horizon_score_column
 from src.utils.logger import get_logger
 
-from .corr_exits import exclude_exiting
+from .corr_exits import exclude_exiting, pending_market_exits
 from .entry_gates import _block_entries, _evaluate_entry_gate
 from .freshness import _block_new_if_stale, _note_no_predictions
 from .gate_record import finish_order_run, note_corr_values, note_gate_values
@@ -160,8 +160,9 @@ def run_order_steps(
     if sl_tp_error is not None:
         raise sl_tp_error  # 新規（買い・ショート）は出さない（#1281・#1548 と同じ形）
 
-    # 同じ回に全株の売りを出した保有を外して相関を測る（#2396）。読めない日は今までどおり止める
-    kept = exclude_exiting(inputs.held_or_pending, exited)
+    # 同じ回に全株の売りを出した保有を外して相関を測る（#2396）。読めない日は今までどおり止める。
+    # 紙では全株に約定待ちの成行 SELL が付いた保有も外す（16:30 の道 #3817 とそろえる、#3831）
+    kept = exclude_exiting(inputs.held_or_pending, exited | pending_market_exits(broker, pending))
     if entry_error is None:
         try:
             inputs.corr_gate = evaluate_correlation_gate(
