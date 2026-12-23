@@ -2,8 +2,8 @@
 # fastapi/uvicorn は本体（requirements.txt）には含めない — サービスは別イメージで
 # デプロイするため。
 fastapi==0.167.0
-uvicorn==0.56.0
-opentelemetry-api>=1.45.3,!=1.46.0  # 1.46.0 だけ get_logger の任意の引数を位置で渡せず fastapi の計装が TypeError で落ちた（Issue #2608）。1.46.1 で直った。requirements.txt と同じ指定
+uvicorn==0.58.0
+opentelemetry-api!=1.46.0,>=1.46.2  # 1.46.0 だけ get_logger の任意の引数を位置で渡せず fastapi の計装が TypeError で落ちた（Issue #2608）。1.46.1 で直った。requirements.txt と同じ指定
 
 # --- モデル読み込み・推論に必要な依存 ---
 # joblib モデルは本体が保存しサービスが読むため、バージョンがずれると
