@@ -289,6 +289,10 @@ class RuleGateRecord:
     correlation_n_symbols: Optional[int] = None
     # 相関ゲートが ENC を数えた銘柄（#2595。8:50 の #2594 と同じ鍵）。評価しなかった日は None
     correlation_symbols: Optional[list[str]] = None
+    # 相関ゲートから外した保有（#3817）。同じ回に全株の売りを出した保有と、翌朝の
+    # ホライズン決済で手放す紙の保有。相関ゲートを評価しなかった日は None
+    correlation_excluded_sells: Optional[list[str]] = None
+    correlation_excluded_horizon_exits: Optional[list[str]] = None
     new_buy_step_error: Optional[str] = None
     skip_reasons: dict[str, int] = field(default_factory=dict)
     buy_orders: int = 0
