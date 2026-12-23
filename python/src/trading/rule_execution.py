@@ -158,7 +158,7 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
     market = run.market
     held_codes = sorted({s.replace(".T", "") for s in run.held_or_pending})
     # 同じ回に全株を売る保有と翌朝のホライズン決済で手放す紙の保有を外して測る（#3817）。
-    # 業種の枠の初めの数は 8:50 の道（#3824）と同じく、同じ回に全株を売る保有だけを外す
+    # 業種の枠の初めの数も同じ集合を外す（#3846。8:50 の道の #3824・#3831 と同じ）
     horizon = due_horizon_exit_codes(run.broker) & set(held_codes)
     sold = run.exited & set(held_codes)
     # 全株に約定待ちの成行 SELL が付いた紙の保有も外す（#3836。8:50 の #3831 と同じ選び方）
@@ -196,9 +196,7 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
             buy_candidates,
             max_sector_positions=MAX_SECTOR_POSITIONS,
             sector_getter=lambda it: get_symbol_sector(market, str(it["symbol"])),
-            initial_counts=Counter(
-                get_symbol_sector(market, s) for s in exclude_exiting(held_codes, sold)
-            ),
+            initial_counts=Counter(get_symbol_sector(market, s) for s in kept),
         )
         run.sector_allowed = {str(it["symbol"]) for it in selected}
         run.corr_kept = list(kept)
