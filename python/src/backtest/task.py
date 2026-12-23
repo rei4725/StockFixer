@@ -11,6 +11,8 @@ from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
+from src.domain.threshold_scale import threshold_scale_series
+
 
 def _build_threshold_series(
     pred: pd.Series,
@@ -29,12 +31,7 @@ def _build_threshold_series(
     if base_threshold <= 0:
         return threshold
 
-    min_periods = min(window, max(5, window // 2))
-    rolling_std = pred.rolling(window=window, min_periods=min_periods).std()
-    positive_std = rolling_std.where(rolling_std > 0)
-    baseline = positive_std.expanding().median().shift(1)
-
-    scale = (rolling_std / baseline).clip(lower=min_scale, upper=max_scale).fillna(1.0)
+    scale = threshold_scale_series(pred, window=window, min_scale=min_scale, max_scale=max_scale)
     return threshold * scale
 
 
