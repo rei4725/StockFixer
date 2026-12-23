@@ -43,6 +43,7 @@ class Backtester:
         limit_order_fill: bool = True,
         volatility_size_params: Optional[VolatilitySizingParams] = None,
         volatility_stop_params: Optional[VolatilitySizingParams] = None,
+        holding_horizon: Optional[int] = None,
     ):
         self.model_manager = model_manager
         self.signal_generator = signal_generator
@@ -79,6 +80,11 @@ class Backtester:
         # #1547: 値動きの見込みの量と損切りの線。既定は off（None か enabled=False）
         self.volatility_size_params = volatility_size_params
         self.volatility_stop_params = volatility_stop_params
+        # #2195: 買いの保有の期限（足の数）。紙の 8:50 の買いは期限の次の営業日の 8:50 に
+        # ホライズン決済で成行で売られる。None（既定）か 0 以下なら期限なしで今のまま持ち続ける
+        self.holding_horizon = (
+            int(holding_horizon) if holding_horizon is not None and holding_horizon > 0 else None
+        )
 
     def _get_slippage(self, qty: int, price: float, volume: float = 0.0) -> float:
         """有効スリッページ率を返す（#494）。
@@ -201,7 +207,8 @@ class Backtester:
             df, close_col, self.market, self.limit_order_fill and self.execution_lag > 0
         )
 
-        for date in df.index:
+        entry_bar = 0  # 今の買いを約定した足の番号（#2195 の保有の期限に使う）
+        for bar_idx, date in enumerate(df.index):
             price = df.loc[date, close_col]
             exec_price = df.loc[date, exec_col]
             vol = float(avg_vol.loc[date]) if date in avg_vol.index else 0.0
@@ -244,6 +251,26 @@ class Backtester:
                 )
                 continue
             pending_exit = None
+
+            # #2195: 期限に届いた買いは、紙のホライズン決済と同じくこの足の約定の値段で成行で売る。
+            # 8:50 は決済の後に新規を出すので、この足のシグナルはこの後も評価する
+            held_bars = bar_idx - entry_bar
+            if self.holding_horizon and position > 0 and held_bars >= self.holding_horizon:
+                cash += self.execution.sell_proceeds(position, exec_price, exec_vol)
+                cash_gross += position * exec_price
+                trade_log.append(
+                    {
+                        "date": date,
+                        "action": "sell",
+                        "price": exec_price,
+                        "qty": position,
+                        "cash": cash,
+                        "cash_gross": cash_gross,
+                        "exit_reason": "horizon",
+                    }
+                )
+                position = 0
+                position_price = 0.0
 
             # 同バー約定（execution_lag == 0）のストップロス / テイクプロフィット判定
             # （シグナルより先に評価）。execution_lag > 0 の判定はシグナルの後で行う（#1361）
@@ -345,6 +372,7 @@ class Backtester:
                     cash_gross -= cost_gross
                     position += qty
                     position_price = exec_price
+                    entry_bar = bar_idx
                     trade_log.append(
                         {
                             "date": date,

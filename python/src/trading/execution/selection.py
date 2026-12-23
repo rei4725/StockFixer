@@ -8,6 +8,7 @@ from typing import Any, Iterable
 import pandas as pd
 
 from config.settings import MAX_ORDERS_PER_RUN, MAX_SECTOR_POSITIONS
+from src.domain.entry_horizon import determine_entry_horizon
 from src.domain.sector_cap import filter_by_sector_cap
 from src.domain.trading_rules import ML_EXIT_PROB_THRESHOLD as _ML_EXIT_PROB_THRESHOLD
 from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
@@ -345,14 +346,9 @@ def _compute_ml_exit_signals(
 
 
 def _determine_entry_horizon(row: pd.Series) -> int:
-    """予測行の中で最大絶対変化率を持つホライズン（日数）を返す。"""
-    candidates: dict[int, float] = {1: abs(float(row.get("diff_ratio") or 0.0))}
-    for h, col in [(3, "diff_ratio_3d"), (5, "diff_ratio_5d"), (10, "diff_ratio_10d")]:
-        if col in row.index:
-            v = row[col]
-            if v is not None and not (isinstance(v, float) and pd.isna(v)):
-                try:
-                    candidates[h] = abs(float(v))
-                except (TypeError, ValueError):
-                    pass
-    return max(candidates, key=lambda k: candidates[k])
+    """予測行の中で最大絶対変化率を持つホライズン（日数）を返す。
+
+    決まりは domain の determine_entry_horizon にあり、バックテストの Walk-Forward も
+    同じ関数を読む（#2195）。
+    """
+    return determine_entry_horizon(row)

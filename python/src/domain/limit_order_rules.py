@@ -15,7 +15,8 @@ from src.domain.tick_size import round_limit_price, tick_size
 class LimitOrderPlan:
     """注文の種別の判定。is_limit が False なら成行（limit_price は 0）。
 
-    session: "open"（寄付）または "close"（引け）
+    session: "open"（寄付）または "close"（引け）。paper_real_diff への記録にだけ使い、
+    発注にも約定の判定（limit_order_fills）にも渡らない（#1645）
     """
 
     is_limit: bool
@@ -57,12 +58,12 @@ def plan_limit_order(
     return LimitOrderPlan(True, limit_price, tuple(reasons), session)
 
 
-def limit_order_fills(
-    plan: LimitOrderPlan, is_buy_side: bool, high: float, low: float, close: float
-) -> bool:
-    """約定の日のバーが指値に届いたか。引けの指値は終値、寄付の指値は高値・安値で判定する。"""
+def limit_order_fills(plan: LimitOrderPlan, is_buy_side: bool, high: float, low: float) -> bool:
+    """約定の日のバーが指値に届いたか。買いは安値、売りは高値で判定する。
+
+    session（寄付・引け）は発注に渡らず、紙も実口座も当日の通常の指値として出すので、
+    session によらず紙（PaperBroker）と同じ高値・安値で判定する（#1645）。
+    """
     if not plan.is_limit:
         return True
-    if plan.session == "close":
-        high = low = close
     return low <= plan.limit_price if is_buy_side else high >= plan.limit_price

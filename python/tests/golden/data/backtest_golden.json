@@ -1,5 +1,5 @@
 {
-  "hash": "12d47d43ddc1c0edb7a8d1eab4858945335d4ee41532d4c2151efa362da106b2",
+  "hash": "25fa2f42e944f47a33e23ee877433cbd251e03f5a89e1f0d4ed5548a986fe0c0",
   "data": {
     "trade_log": [
       {
@@ -10,83 +10,113 @@
         "cash": 9115.9
       },
       {
+        "date": "2024-01-05",
+        "action": "sell",
+        "price": 103.0,
+        "qty": 9700,
+        "cash": 1006717.25
+      },
+      {
+        "date": "2024-01-09",
+        "action": "buy",
+        "price": 104.0,
+        "qty": 9600,
+        "cash": 6819.65
+      },
+      {
+        "date": "2024-01-11",
+        "action": "sell",
+        "price": 105.0,
+        "qty": 9600,
+        "cash": 1013307.65
+      },
+      {
+        "date": "2024-01-16",
+        "action": "buy",
+        "price": 104.0,
+        "qty": 9700,
+        "cash": 2994.45
+      },
+      {
         "date": "2024-01-19",
         "action": "sell",
         "price": 106.0,
         "qty": 9700,
-        "cash": 1035773.6
+        "cash": 1029652.15
       },
       {
         "date": "2024-01-23",
         "action": "buy",
         "price": 106.0,
-        "qty": 9700,
-        "cash": 6031.3
+        "qty": 9600,
+        "cash": 10525.75
       },
       {
         "date": "2024-01-25",
         "action": "sell",
         "price": 104.0,
-        "qty": 9700,
-        "cash": 1013318.1
+        "qty": 9600,
+        "cash": 1007428.15
       },
       {
         "date": "2024-01-30",
         "action": "buy",
         "price": 107.0,
         "qty": 9400,
-        "cash": 6009.4
+        "cash": 119.45
       },
       {
         "date": "2024-02-02",
         "action": "sell",
         "price": 109.0,
         "qty": 9400,
-        "cash": 1029072.5
+        "cash": 1023182.55
       },
       {
         "date": "2024-02-06",
         "action": "buy",
         "price": 110.0,
-        "qty": 9300,
-        "cash": 4538.0
+        "qty": 9200,
+        "cash": 9664.55
       },
       {
-        "date": "2024-02-09",
-        "action": "final_sell",
-        "price": 107.096649,
-        "qty": 9300,
-        "cash": 999042.838175
+        "date": "2024-02-08",
+        "action": "sell",
+        "price": 107.0,
+        "qty": 9200,
+        "cash": 992587.95
       }
     ],
     "metrics": {
-      "final_cash": 999042.84,
-      "total_return": -0.000957,
-      "num_trades": 4,
-      "win_rate": 0.5,
-      "profit_factor": 0.9818,
-      "sharpe_ratio": -0.0468,
-      "sharpe_per_trade": -0.007652,
-      "max_drawdown": -0.050139,
-      "avg_position_fraction": 0.99368,
-      "min_position_fraction": 0.990884,
-      "max_position_fraction": 0.99559,
-      "avg_position_value": 1011600.0,
+      "final_cash": 992587.95,
+      "total_return": -0.007412,
+      "num_trades": 6,
+      "win_rate": 0.6667,
+      "profit_factor": 0.8597,
+      "sharpe_ratio": -0.4602,
+      "sharpe_per_trade": -0.06139,
+      "max_drawdown": -0.045644,
+      "avg_position_fraction": 0.993561,
+      "min_position_fraction": 0.989777,
+      "max_position_fraction": 0.999881,
+      "avg_position_value": 1005333.33,
       "atr_fallback_trades": 0,
-      "avg_win": 0.02591,
-      "avg_loss": 0.025597,
+      "avg_win": 0.011314,
+      "avg_loss": 0.026036,
       "trade_returns": [
-        0.03615686274509825,
+        0.006789215686274745,
+        0.006600961538461679,
+        0.016201923076923308,
         0.01566355140186941,
-        -0.021839622641509206,
-        -0.029354508138219368
+        -0.021839622641509203,
+        -0.030231818181818044
       ],
-      "gross_final_cash": 1011198.84,
-      "gross_total_return": 0.011199,
-      "gross_sharpe_ratio": 0.548,
-      "gross_max_drawdown": -0.041307,
-      "cost_impact_cash": 12156.0,
-      "cost_impact_return": 0.012156,
+      "gross_final_cash": 1010700.0,
+      "gross_total_return": 0.0107,
+      "gross_sharpe_ratio": 0.6639,
+      "gross_max_drawdown": -0.035192,
+      "cost_impact_cash": 18112.05,
+      "cost_impact_return": 0.018112,
       "short_return": 0.0,
       "short_num_trades": 0
     }

@@ -330,9 +330,19 @@ class RuleGateRecord:
         self.failed_symbols.append({"symbol": symbol, "side": side, "kind": kind})
 
     def add_zero_qty(
-        self, symbol: str, reason: str, *, price: float, lot: int, sized_qty: int, budget: float
+        self,
+        symbol: str,
+        reason: str,
+        *,
+        price: float,
+        lot: int,
+        sized_qty: int,
+        budget: Optional[float],
     ) -> None:
-        """株数0で飛ばした新規買いを1行足す（#1997）。判定と数には使わない。"""
+        """株数0で飛ばした新規買いを1行足す（#1997）。判定と数には使わない。
+
+        budget は 1銘柄の予算の上限を渡さなかったとき None で書く（#1925）。
+        """
         if self.zero_qty_symbols is None:
             self.zero_qty_symbols = []
         self.zero_qty_symbols.append(
@@ -342,7 +352,7 @@ class RuleGateRecord:
                 "price": float(price),
                 "lot_cost": float(price * lot),
                 "sized_qty": int(sized_qty),
-                "budget": float(budget),
+                "budget": None if budget is None else float(budget),
             }
         )
 

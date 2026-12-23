@@ -13,6 +13,7 @@ import pandas as pd
 from sklearn.model_selection import TimeSeriesSplit
 
 from src.backtest.task import BacktestTask, ReturnRegressionTask
+from src.domain.entry_horizon import entry_horizon_for_one_day_prediction
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
@@ -221,6 +222,9 @@ class WalkForwardValidator:
             atr_min_fraction=self.atr_min_fraction,
             atr_max_fraction=self.atr_max_fraction,
             enable_short=self.enable_short,
+            # #2195: 紙の 8:50 の買いと同じ決まり（domain の determine_entry_horizon）の期限で
+            # 手放す。このモデルは日次の予想と同じく1日先だけを出すので、今は 1 になる
+            holding_horizon=entry_horizon_for_one_day_prediction(),
         )
         result_df, metrics = backtester.simulate_trading(val_df, signal, pred=pred)
         return metrics
