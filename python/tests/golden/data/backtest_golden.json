@@ -1,122 +1,122 @@
 {
-  "hash": "25fa2f42e944f47a33e23ee877433cbd251e03f5a89e1f0d4ed5548a986fe0c0",
+  "hash": "6d27d08cd5520808c9f44c49e24fb253cf392ef44eabbe174392cfaebf7e83d6",
   "data": {
     "trade_log": [
       {
         "date": "2024-01-02",
         "action": "buy",
-        "price": 102.0,
-        "qty": 9700,
-        "cash": 9115.9
+        "price": 99.842825,
+        "qty": 10000,
+        "cash": 74.111894
       },
       {
         "date": "2024-01-05",
         "action": "sell",
         "price": 103.0,
-        "qty": 9700,
-        "cash": 1006717.25
+        "qty": 10000,
+        "cash": 1028529.111894
       },
       {
         "date": "2024-01-09",
         "action": "buy",
-        "price": 104.0,
-        "qty": 9600,
-        "cash": 6819.65
+        "price": 103.35497,
+        "qty": 9900,
+        "cash": 3780.089953
       },
       {
         "date": "2024-01-11",
         "action": "sell",
         "price": 105.0,
-        "qty": 9600,
-        "cash": 1013307.65
+        "qty": 9900,
+        "cash": 1041720.839953
       },
       {
         "date": "2024-01-16",
         "action": "buy",
-        "price": 104.0,
-        "qty": 9700,
-        "cash": 2994.45
+        "price": 103.996992,
+        "qty": 10000,
+        "cash": 190.962652
       },
       {
         "date": "2024-01-19",
         "action": "sell",
         "price": 106.0,
-        "qty": 9700,
-        "cash": 1029652.15
+        "qty": 10000,
+        "cash": 1058600.962652
       },
       {
         "date": "2024-01-23",
         "action": "buy",
-        "price": 106.0,
-        "qty": 9600,
-        "cash": 10525.75
+        "price": 104.756775,
+        "qty": 10000,
+        "cash": 9461.85674
       },
       {
         "date": "2024-01-25",
         "action": "sell",
-        "price": 104.0,
-        "qty": 9600,
-        "cash": 1007428.15
+        "price": 104.326911,
+        "qty": 10000,
+        "cash": 1051166.065105
       },
       {
         "date": "2024-01-30",
         "action": "buy",
-        "price": 107.0,
-        "qty": 9400,
-        "cash": 119.45
+        "price": 105.294253,
+        "qty": 9900,
+        "cash": 7189.345622
       },
       {
         "date": "2024-02-02",
         "action": "sell",
-        "price": 109.0,
-        "qty": 9400,
-        "cash": 1023182.55
+        "price": 109.817375,
+        "qty": 9900,
+        "cash": 1092750.569845
       },
       {
         "date": "2024-02-06",
         "action": "buy",
-        "price": 110.0,
-        "qty": 9200,
-        "cash": 9664.55
+        "price": 108.476359,
+        "qty": 10000,
+        "cash": 6359.830137
       },
       {
         "date": "2024-02-08",
         "action": "sell",
         "price": 107.0,
-        "qty": 9200,
-        "cash": 992587.95
+        "qty": 10000,
+        "cash": 1074754.830137
       }
     ],
     "metrics": {
-      "final_cash": 992587.95,
-      "total_return": -0.007412,
+      "final_cash": 1074754.83,
+      "total_return": 0.074755,
       "num_trades": 6,
       "win_rate": 0.6667,
-      "profit_factor": 0.8597,
-      "sharpe_ratio": -0.4602,
-      "sharpe_per_trade": -0.06139,
-      "max_drawdown": -0.045644,
-      "avg_position_fraction": 0.993561,
-      "min_position_fraction": 0.989777,
-      "max_position_fraction": 0.999881,
-      "avg_position_value": 1005333.33,
+      "profit_factor": 3.9396,
+      "sharpe_ratio": 4.2193,
+      "sharpe_per_trade": 0.56286,
+      "max_drawdown": -0.024795,
+      "avg_position_fraction": 0.995745,
+      "min_position_fraction": 0.991062,
+      "max_position_fraction": 0.999926,
+      "avg_position_value": 1039392.8,
       "atr_fallback_trades": 0,
-      "avg_win": 0.011314,
-      "avg_loss": 0.026036,
+      "avg_win": 0.024398,
+      "avg_loss": 0.011843,
       "trade_returns": [
-        0.006789215686274745,
-        0.006600961538461679,
-        0.016201923076923308,
-        0.01566355140186941,
-        -0.021839622641509203,
-        -0.030231818181818044
+        0.028574023237231457,
+        0.012892440361682767,
+        0.01623135663318741,
+        0.03989253852098202,
+        -0.007097295154855727,
+        -0.016589549836111023
       ],
-      "gross_final_cash": 1010700.0,
-      "gross_total_return": 0.0107,
-      "gross_sharpe_ratio": 0.6639,
-      "gross_max_drawdown": -0.035192,
-      "cost_impact_cash": 18112.05,
-      "cost_impact_return": 0.018112,
+      "gross_final_cash": 1093604.31,
+      "gross_total_return": 0.093604,
+      "gross_sharpe_ratio": 5.289,
+      "gross_max_drawdown": -0.022979,
+      "cost_impact_cash": 18849.48,
+      "cost_impact_return": 0.018849,
       "short_return": 0.0,
       "short_num_trades": 0
     }
