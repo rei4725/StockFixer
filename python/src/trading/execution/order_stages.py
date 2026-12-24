@@ -10,7 +10,7 @@ from typing import Any, Callable
 
 import pandas as pd
 
-from src.trading.brokers.base import BrokerBase, OrderSide
+from src.trading.brokers.base import BrokerBase, OrderSide, OrderType
 from src.trading.position_valuation import coverable_short_qty, sellable_long_qty
 from src.trading.risk_manager import RiskManager
 from src.trading.types import CorrelationGateResult, TradingGateStatus
@@ -68,7 +68,8 @@ def run_exit_sells(
 ) -> PendingExits:
     """保有株で売りシグナル・ML エグジットのシグナルが出ているものをクローズし、約定待ちを返す。
 
-    全株の売りを出した銘柄を exited に足す（相関ゲートで数えない、#2396）。
+    成行で全株の売りを出した銘柄を exited に足す（相関ゲートで数えない、#2396）。
+    指値の売りは届かず残りうるので足さない（#3862）。
     """
     predictions, held_symbols = inputs.predictions, inputs.held_symbols
     held_predictions = predictions[predictions["symbol"].isin(held_symbols)]
@@ -121,7 +122,10 @@ def run_exit_sells(
             )
             note_order(stats, symbol, OrderSide.SELL, qty, order_type, order_price)
             stats["total_turnover"] += float(row.get("current_price") or 0.0) * qty
-            exited.add(symbol)  # 拘束の無い全株を売った（拘束分は既に決済の注文がある）
+            if order_type == OrderType.MARKET:
+                exited.add(symbol)  # 拘束の無い全株を売った（拘束分は既に決済の注文がある）
+            else:  # 届かず残りうる（pending_market_exits とそろえる、#3862）
+                logger.info("[exec] %s: 指値の売りなので相関と業種の数えに残す", symbol)
         except Exception as e:
             logger.error(f"[exec] 売り注文エラー ({symbol}): {e}", exc_info=True)
             stats["errors"] += 1

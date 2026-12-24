@@ -10,10 +10,14 @@ from src.trading.brokers.base import OrderSide, OrderType
 from src.trading.execution import stats as stats_mod
 from src.trading.execution.order_stages import OrderRunInputs, run_exit_sells
 from src.trading.execution.pending import PendingExits
+from src.trading.execution.selection import _select_buy_signals
 from src.trading.types import CorrelationGateResult, TradingGateStatus
+
+from . import test_order_corr_gate_pending as gate_helpers
 
 _CANCEL = "src.trading.execution.order_stages._cancel_pending_limit_sells"
 _ML_EXIT = "src.trading.execution.order_stages._compute_ml_exit_signals"
+_SELECT = "src.trading.execution.order_stages._select_buy_signals"
 
 
 @pytest.fixture(autouse=True)
@@ -292,3 +296,54 @@ def test_exited_keeps_existing_and_adds_only_sent():
     _, _, exited = _run(_inputs(rows, {"1111", "2222", "3333"}), broker, st, send, exited=before)
     assert exited is before
     assert exited == {"9999", "1111"}
+
+
+def test_limit_sell_is_counted_but_not_exited():
+    """指値の売りは届かず残りうるので exited に足さず、成行の売りだけを足す（#3862）。"""
+    st = stats_mod._new_stats()
+    send = MagicMock(
+        side_effect=[(OrderType.LIMIT, 995.0, "low_volume"), (OrderType.MARKET, 0.0, "成行")]
+    )
+    broker = _broker([{"symbol": "1111", "qty": 100}, {"symbol": "2222", "qty": 100}])
+    rows = [_row("1111", -0.02), _row("2222", -0.02)]
+    _, _, exited = _run(_inputs(rows, {"1111", "2222"}), broker, st, send)
+    assert exited == {"2222"}
+    assert st["sell_orders"] == 2  # 注文の数え方は種類によらない
+    assert [d["symbol"] for d in st["order_details"]] == ["1111", "2222"]
+    assert st["total_turnover"] == 200000.0
+
+
+@pytest.mark.parametrize(
+    ("order_type", "price", "kept"),
+    [(OrderType.LIMIT, 995.0, ["9001", "9002"]), (OrderType.MARKET, 0.0, ["9002"])],
+)
+def test_run_order_steps_counts_limit_sell_holding(order_type, price, kept):
+    """指値の売りの保有は、相関ゲート・業種の枠・候補ごとの測り直しで数える（#3862）。"""
+    positions = [
+        {"symbol": s, "qty": 100, "avg_price": 1000.0, "current_price": 1000.0}
+        for s in ("9001", "9002")
+    ]
+    broker = gate_helpers._make_broker(positions)
+    predictions = pd.DataFrame(
+        [gate_helpers._row(s, d) for s, d in (("9001", -0.03), ("9002", 0.0), ("8000", 0.03))]
+    )
+
+    def choose(**kw: Any) -> tuple[OrderType, float, str, str]:
+        if kw["side"] == OrderSide.SELL:
+            return order_type, price, "test", "open"
+        return OrderType.MARKET, 0.0, "market", "open"
+
+    gate = MagicMock(return_value=gate_helpers._CORR_OK)
+    with (
+        patch("src.trading.execution.runner.evaluate_correlation_gate", gate),
+        patch(_SELECT, wraps=_select_buy_signals) as select,
+    ):
+        gate_helpers._run(
+            broker,
+            predictions,
+            patch("src.trading.execution.runner._choose_order_params", side_effect=choose),
+        )
+    assert gate_helpers._sent(broker) == [("9001", OrderSide.SELL), ("8000", OrderSide.BUY)]
+    assert gate.call_args_list[0].args[0] == kept  # 相関ゲート
+    assert select.call_args.args[1] == kept  # 業種の枠の初めの数
+    assert gate.call_args_list[1].args[0] == ["8000", *kept]  # 候補を足した測り直し
