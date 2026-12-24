@@ -11,6 +11,8 @@ from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
+from config.settings import BUY_THRESHOLD, MIN_CHANGE_RATIO
+from src.domain.threshold_floor import floor_base_threshold, small_change_mask
 from src.domain.threshold_scale import threshold_scale_series
 
 
@@ -26,10 +28,10 @@ def _build_threshold_series(
     基準 (baseline) は前日までの正の rolling std の expanding median とし、
     日 t の閾値が t より後の予測に依らないようにする (#848)。
     基準がまだ無い区間は scale 1.0。
+    基準の閾値が 0 以下なら、本番の 8:50 と同じく abs(BUY_THRESHOLD) に置き換える (#3858)。
     """
-    threshold = pd.Series(float(base_threshold), index=pred.index, dtype=float)
-    if base_threshold <= 0:
-        return threshold
+    base = floor_base_threshold(base_threshold, BUY_THRESHOLD)
+    threshold = pd.Series(base, index=pred.index, dtype=float)
 
     scale = threshold_scale_series(pred, window=window, min_scale=min_scale, max_scale=max_scale)
     return threshold * scale
@@ -78,6 +80,7 @@ class ReturnRegressionTask:
 
     ラベル: 翌日変化率 (Close_t+1 - Close_t) / Close_t
     シグナル: pred > threshold → buy(1), pred < -threshold → sell(-1), else hold(0)
+    閾値の床は本番の 8:50 と同じ (domain.threshold_floor、#3858)
 
     これは既存パイプラインの `y` と同一の定義。
     """
@@ -94,7 +97,8 @@ class ReturnRegressionTask:
         """
         Args:
             threshold: シグナル発生の閾値（予測変化率の絶対値）。
-                       0.0 の場合は pred > 0 で buy、pred < 0 で sell。
+                       0 以下の場合は本番と同じく abs(BUY_THRESHOLD) を使う (#3858)。
+                       どの閾値でも abs(pred) が MIN_CHANGE_RATIO 未満の足は hold。
             adaptive_window: 動的閾値算出に使う予測分散の窓長。
             adaptive_min_scale: 閾値スケールの下限。
             adaptive_max_scale: 閾値スケールの上限。
@@ -137,4 +141,6 @@ class ReturnRegressionTask:
         )
         signal[pred > threshold] = 1
         signal[pred < -threshold] = -1
+        # 本番の 8:50 と同じく、変化の小さい予想では買いも売りもしない (R-214・#3858)
+        signal[small_change_mask(pred, MIN_CHANGE_RATIO)] = 0
         return signal
