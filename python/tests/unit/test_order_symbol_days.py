@@ -199,6 +199,93 @@ def test_formats():
     )
 
 
+def test_morning_stopped_buy_symbols_row_with_reason():
+    # 8:50 のゲートで止めた新規買い（#3821）。行は symbol・reason
+    records = [
+        {
+            "date": "2026-12-23",
+            "route": "0850",
+            "stopped_buy_symbols": [{"symbol": "9766", "reason": "correlation"}],
+        },
+        {
+            "date": "2026-12-24",
+            "route": "0850",
+            "zero_qty_symbols": ["7203"],
+            "stopped_buy_symbols": [
+                {"symbol": "9766", "reason": "risk"},
+                {"symbol": "6758", "reason": "correlation"},
+            ],
+        },
+    ]
+    df = build_order_symbol_days(records)
+    assert _rows(df) == {
+        ("0850", "zero_qty", "7203"): (1, "2026-12-24", "2026-12-24", 1, None),
+        ("0850", "stopped_buy", "6758"): (1, "2026-12-24", "2026-12-24", 2, "correlation"),
+        ("0850", "stopped_buy", "9766"): (2, "2026-12-23", "2026-12-24", 2, "risk"),
+    }
+    # stopped_buy は 8:50 の並びの末尾（zero_qty の後ろ）
+    assert list(zip(df["kind"], df["symbol"])) == [
+        ("zero_qty", "7203"),
+        ("stopped_buy", "6758"),
+        ("stopped_buy", "9766"),
+    ]
+
+
+def test_rule_correlation_excluded_lists_rows_and_null_not_counted():
+    # 16:30 の相関ゲートから外した保有（#3817・#3836）。文字の一覧、評価しなかった日は null
+    records = [
+        {
+            "date": "2026-12-22",
+            "route": "1630",
+            "correlation_excluded_sells": None,
+            "correlation_excluded_horizon_exits": None,
+            "correlation_excluded_pending_sells": None,
+        },
+        {
+            "date": "2026-12-23",
+            "route": "1630",
+            "failed_symbols": [{"symbol": "6758", "side": "BUY", "kind": "rejected"}],
+            "correlation_excluded_sells": ["7203"],
+            "correlation_excluded_horizon_exits": [],
+            "correlation_excluded_pending_sells": ["9984"],
+        },
+        {
+            "date": "2026-12-24",
+            "route": "1630",
+            "correlation_excluded_sells": ["7203"],
+            "correlation_excluded_horizon_exits": ["8306"],
+            "correlation_excluded_pending_sells": [],
+        },
+    ]
+    df = build_order_symbol_days(records)
+    assert _rows(df) == {
+        ("1630", "failed", "6758"): (1, "2026-12-23", "2026-12-23", 1, None),
+        # 12-22 の null は recorded_days に数えない（空のリストは数える）
+        ("1630", "correlation_excluded_sell", "7203"): (2, "2026-12-23", "2026-12-24", 2, None),
+        ("1630", "correlation_excluded_horizon_exit", "8306"): (
+            1,
+            "2026-12-24",
+            "2026-12-24",
+            2,
+            None,
+        ),
+        ("1630", "correlation_excluded_pending_sell", "9984"): (
+            1,
+            "2026-12-23",
+            "2026-12-23",
+            2,
+            None,
+        ),
+    }
+    # 16:30 の並びの末尾（failed の後ろ）に、sell → horizon_exit → pending_sell の順
+    assert list(df["kind"]) == [
+        "failed",
+        "correlation_excluded_sell",
+        "correlation_excluded_horizon_exit",
+        "correlation_excluded_pending_sell",
+    ]
+
+
 def test_cli_markdown_and_csv(tmp_path, monkeypatch, capsys):
     import run_order_symbol_days as cli
 
