@@ -3,6 +3,7 @@
 import pandas as pd
 
 from config.settings import MIN_CHANGE_RATIO
+from src.domain.threshold_floor import is_small_change
 from src.trading.position_size_reason import zero_qty_skip_key
 from src.trading.risk_manager import RiskManager
 from src.utils.logger import get_logger
@@ -18,7 +19,8 @@ def _skip_small_change(
     row: pd.Series, symbol: str, stats: OrderExecutionStats, key: str, word: str
 ) -> bool:
     """変動が小さい（R-214）なら key で数えて True を返す。word はログの「→」の後の語。"""
-    if not abs(float(row.get("diff_ratio") or 0.0)) < MIN_CHANGE_RATIO:
+    # 床はバックテストの make_signal と同じ domain の関数（#3858）
+    if not is_small_change(float(row.get("diff_ratio") or 0.0), MIN_CHANGE_RATIO):
         return False
     logger.info(
         "[exec] %s: diff_ratio=%.3f%% < min_change=%.3f%% → %s",

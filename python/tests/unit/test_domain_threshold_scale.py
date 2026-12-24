@@ -66,12 +66,13 @@ class TestThresholdSeriesMatchesLegacy(unittest.TestCase):
         self.assertTrue((scale == 2.0).any())
         self.assertTrue((scale == 0.5).any())
 
-    def test_non_positive_base_matches_legacy(self):
+    def test_non_positive_base_is_floored(self):
+        """基準の閾値 0 以下は本番と同じ床 (abs、0 なら BUY_THRESHOLD) を当てる (#3858)"""
         pred = _make_pred_with_regimes()
-        for base in (0.0, -0.01):
+        for base, floored in ((0.0, 0.005), (-0.01, 0.01)):
             pd.testing.assert_series_equal(
                 _build_threshold_series(pred, base),
-                _legacy_build_threshold_series(pred, base),
+                _legacy_build_threshold_series(pred, floored),
             )
 
     def test_custom_bounds_match_legacy(self):

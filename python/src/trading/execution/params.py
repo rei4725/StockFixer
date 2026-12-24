@@ -15,6 +15,7 @@ from config.settings import (
 from src.domain.limit_order_rules import plan_limit_order
 from src.domain.market_close import MARKET_CLOSE as _MARKET_CLOSE
 from src.domain.ports import MarketDataPort, PredictionResultRepository
+from src.domain.threshold_floor import floor_base_threshold
 from src.domain.threshold_scale import NEUTRAL_SCALE, latest_threshold_scale
 from src.domain.trading_rules import THRESHOLD_SCALE_MAX as _THRESHOLD_SCALE_MAX
 from src.domain.trading_rules import THRESHOLD_SCALE_MIN as _THRESHOLD_SCALE_MIN
@@ -76,13 +77,12 @@ def _base_threshold_with_readable(market: str, symbol: str) -> tuple[float, bool
     params, readable = _read_optimal_params(market, symbol, "閾値")
     raw_threshold = params.get("threshold") if params else None
     try:
-        threshold = abs(float(raw_threshold)) if raw_threshold is not None else 0.0
+        threshold = float(raw_threshold) if raw_threshold is not None else 0.0
     except (TypeError, ValueError):
         threshold = 0.0
 
-    if threshold <= 0:
-        threshold = abs(BUY_THRESHOLD)
-    return threshold, readable
+    # 床はバックテストの make_signal と同じ domain の関数（#3858）
+    return floor_base_threshold(threshold, BUY_THRESHOLD), readable
 
 
 def _resolve_base_threshold(market: str, symbol: str) -> float:

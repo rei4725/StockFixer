@@ -71,15 +71,22 @@ class TestReturnRegressionTaskSignal(unittest.TestCase):
 
     def test_signal_buy_when_pred_positive(self):
         task = ReturnRegressionTask(threshold=0.0)
-        pred = self._pred([0.01, 0.02, 0.005])
+        pred = self._pred([0.01, 0.02, 0.006])
         signal = task.make_signal(pred)
         self.assertTrue((signal == 1).all())
 
     def test_signal_sell_when_pred_negative(self):
         task = ReturnRegressionTask(threshold=0.0)
-        pred = self._pred([-0.01, -0.02, -0.001])
+        pred = self._pred([-0.01, -0.02, -0.006])
         signal = task.make_signal(pred)
         self.assertTrue((signal == -1).all())
+
+    def test_zero_threshold_uses_buy_threshold_floor(self):
+        """閾値 0 は本番と同じく BUY_THRESHOLD (0.5%) に置き換わる (#3858)"""
+        task = ReturnRegressionTask(threshold=0.0)
+        pred = self._pred([0.004, -0.004, 0.001, -0.001])
+        signal = task.make_signal(pred)
+        self.assertTrue((signal == 0).all())
 
     def test_signal_hold_when_pred_zero(self):
         task = ReturnRegressionTask(threshold=0.0)
@@ -178,16 +185,14 @@ class TestAdaptiveThresholdSeries(unittest.TestCase):
 
         pd.testing.assert_series_equal(threshold.iloc[: cut + 1], threshold_truncated)
 
-    def test_zero_threshold_signal_is_sign_of_prediction(self):
-        """閾値 0 のシグナルは予測の符号そのまま (動的調整は効かない)"""
+    def test_zero_threshold_signal_uses_buy_threshold(self):
+        """閾値 0 のシグナルは BUY_THRESHOLD を基準にしたシグナルと同じ (#3858)"""
         pred = self._varying_pred(60)
         task = ReturnRegressionTask(threshold=0.0, adaptive_window=20)
 
         signal = task.make_signal(pred)
 
-        expected = pd.Series(0, index=pred.index, name="signal")
-        expected[pred > 0] = 1
-        expected[pred < 0] = -1
+        expected = ReturnRegressionTask(threshold=0.005, adaptive_window=20).make_signal(pred)
         pd.testing.assert_series_equal(signal, expected)
 
     def test_first_valid_window_uses_unit_scale(self):
