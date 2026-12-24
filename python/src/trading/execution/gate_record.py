@@ -19,6 +19,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 損切りの線で判定した保有（#2548）を足した数のまま残す。それらを引いた注文の失敗の数は
 order_failure_count に写す（#2583。数え方は stats.order_failure_count の1か所）。
 8:50 の記録には出した注文の明細 placed_orders とその数も写す（#3436）。
+8:50 の記録には銘柄ごとの閾値の倍率の最小・最大・床と天井に張り付いた数・数えた数も写す（#3861）。
 書き込みの失敗は ERROR のログで知らせ、発注は止めない。
 """
 
@@ -35,7 +36,7 @@ from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import now_jst
 from src.utils.logger import get_logger
 
-from .params import threshold_scale_summary
+from .params import threshold_scale_spread, threshold_scale_summary
 from .stats import OrderExecutionStats, order_failure_count
 
 logger = get_logger(__name__)
@@ -53,6 +54,11 @@ _GATE_KEYS = (
     "stale_prediction_reason",
     "params_unreadable_reason",
     "threshold_scale",
+    "threshold_scale_min",  # 銘柄ごとの倍率の散らばり（#3861）。数えられない朝は null
+    "threshold_scale_max",
+    "threshold_scale_at_floor_count",
+    "threshold_scale_at_cap_count",
+    "threshold_scale_n",
     "buy_orders",
     "sell_orders",
     "short_orders",
@@ -121,6 +127,13 @@ def note_gate_values(
             "threshold_scale": threshold_scale_summary(predictions),
         }
     )
+    # 倍率の散らばり（#3861）。判定には使わない
+    spread = threshold_scale_spread(predictions)
+    stats["threshold_scale_min"] = _float_or_none(spread["threshold_scale_min"])
+    stats["threshold_scale_max"] = _float_or_none(spread["threshold_scale_max"])
+    stats["threshold_scale_at_floor_count"] = _int_or_none(spread["threshold_scale_at_floor_count"])
+    stats["threshold_scale_at_cap_count"] = _int_or_none(spread["threshold_scale_at_cap_count"])
+    stats["threshold_scale_n"] = _int_or_none(spread["threshold_scale_n"])
     note_corr_values(stats, corr_gate)
 
 

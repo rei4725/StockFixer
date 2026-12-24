@@ -67,6 +67,12 @@ class OrderExecutionStats(TypedDict):
     # optimal_params.json が読めず新規を止めた朝の理由。読めた朝は None（#2191）
     params_unreadable_reason: str | None
     threshold_scale: float | None
+    # 銘柄ごとの倍率の最小・最大・床と天井の銘柄の数・数えた数。数えられない朝は None（#3861）
+    threshold_scale_min: float | None
+    threshold_scale_max: float | None
+    threshold_scale_at_floor_count: int | None
+    threshold_scale_at_cap_count: int | None
+    threshold_scale_n: int | None
     order_record_written: bool  # その回の記録を書きに行ったか。二重に書かない（#1548）
     order_details: list[OrderDetail]  # 出した注文の明細（#1876）
     # リスクゲートの連続損失の数と上限。ゲートを評価できなかった朝は None（#2239）
@@ -116,6 +122,11 @@ def _new_stats() -> OrderExecutionStats:
         "stale_prediction_reason": None,
         "params_unreadable_reason": None,
         "threshold_scale": None,
+        "threshold_scale_min": None,
+        "threshold_scale_max": None,
+        "threshold_scale_at_floor_count": None,
+        "threshold_scale_at_cap_count": None,
+        "threshold_scale_n": None,
         "order_record_written": False,
         "order_details": [],
         "consecutive_losses": None,

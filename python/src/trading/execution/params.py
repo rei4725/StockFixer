@@ -16,7 +16,12 @@ from src.domain.limit_order_rules import plan_limit_order
 from src.domain.market_close import MARKET_CLOSE as _MARKET_CLOSE
 from src.domain.ports import MarketDataPort, PredictionResultRepository
 from src.domain.threshold_floor import floor_base_threshold
-from src.domain.threshold_scale import NEUTRAL_SCALE, latest_threshold_scale
+from src.domain.threshold_scale import (
+    DEFAULT_MAX_SCALE,
+    DEFAULT_MIN_SCALE,
+    NEUTRAL_SCALE,
+    latest_threshold_scale,
+)
 from src.domain.trading_rules import THRESHOLD_SCALE_MAX as _THRESHOLD_SCALE_MAX
 from src.domain.trading_rules import THRESHOLD_SCALE_MIN as _THRESHOLD_SCALE_MIN
 from src.domain.trading_rules import THRESHOLD_SCALE_MIN_ROWS as _THRESHOLD_SCALE_MIN_ROWS
@@ -170,6 +175,32 @@ def threshold_scale_summary(predictions: pd.DataFrame) -> float:
         return NEUTRAL_SCALE
     scales = pd.to_numeric(predictions["threshold_scale"], errors="coerce").dropna()
     return float(scales.median()) if not scales.empty else NEUTRAL_SCALE
+
+
+def threshold_scale_spread(predictions: pd.DataFrame) -> dict[str, float | int | None]:
+    """記録に残す閾値の倍率の散らばり（#3861）。判定には使わない。
+
+    最小・最大・床（DEFAULT_MIN_SCALE 以下）と天井（DEFAULT_MAX_SCALE 以上）の銘柄の数・
+    数えた銘柄の数を返す。列が無い・数えられる値が無いときは全部 None。
+    """
+    spread: dict[str, float | int | None] = {
+        "threshold_scale_min": None,
+        "threshold_scale_max": None,
+        "threshold_scale_at_floor_count": None,
+        "threshold_scale_at_cap_count": None,
+        "threshold_scale_n": None,
+    }
+    if predictions.empty or "threshold_scale" not in predictions.columns:
+        return spread
+    scales = pd.to_numeric(predictions["threshold_scale"], errors="coerce").dropna()
+    if scales.empty:
+        return spread
+    spread["threshold_scale_min"] = float(scales.min())
+    spread["threshold_scale_max"] = float(scales.max())
+    spread["threshold_scale_at_floor_count"] = int((scales <= DEFAULT_MIN_SCALE).sum())
+    spread["threshold_scale_at_cap_count"] = int((scales >= DEFAULT_MAX_SCALE).sum())
+    spread["threshold_scale_n"] = int(len(scales))
+    return spread
 
 
 def _attach_dynamic_thresholds(predictions: pd.DataFrame) -> pd.DataFrame:
