@@ -10,6 +10,8 @@
 - 一覧の項目は、文字ならそのまま銘柄、辞書なら symbol を銘柄にする。どちらでもない項目は飛ばす
 - 一覧の鍵が無いか null の記録は、その種類の recorded_days に数えない（空のリストは数える）
 - 同じ日に同じ銘柄が2度載っても1日と数える
+- 8:50 のゲートで止めた新規買い（stopped_buy、#3821）と、16:30 の相関ゲートから外した保有の
+  3つの一覧（correlation_excluded_*、#3817・#3836）も読む（#3860）
 """
 
 from typing import Any
@@ -30,6 +32,7 @@ SYMBOL_LISTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("order_rejected", "order_rejected_symbols"),
         ("order_exception", "order_exception_symbols"),
         ("zero_qty", "zero_qty_symbols"),
+        ("stopped_buy", "stopped_buy_symbols"),
     ),
     ROUTE_RULE: (
         ("unjudged_held", "unjudged_held_symbols"),
@@ -37,6 +40,9 @@ SYMBOL_LISTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("pending_exit_skipped", "pending_exit_skipped_symbols"),
         ("stopped_buy", "stopped_buy_symbols"),
         ("failed", "failed_symbols"),
+        ("correlation_excluded_sell", "correlation_excluded_sells"),
+        ("correlation_excluded_horizon_exit", "correlation_excluded_horizon_exits"),
+        ("correlation_excluded_pending_sell", "correlation_excluded_pending_sells"),
     ),
 }
 
