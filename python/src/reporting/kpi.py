@@ -14,6 +14,7 @@ from typing import Optional
 import pandas as pd
 
 from src.reporting.drift_thresholds import (
+    DRIFT_STALE_DAYS,
     DriftSelection,
     DriftThresholds,
     select_drifted_symbols,
@@ -71,7 +72,10 @@ def get_monthly_kpis(
     accuracy_df は窓の中の採点をすべて含む prediction_accuracy(horizon=1) の戻り値
     （model_name 列があれば production の行だけで、predicted_at 列があればその JST の日付が
     窓の中の行だけで hit_rate を出す）、
-    drift_df は drift_summary(horizon=1, recent_n=days) の戻り値を想定する。
+    drift_df は drift_summary(horizon=1, recent_n=30) の戻り値（銘柄ごとの直近30件の採点。
+    日数の窓ではない）を想定する。ドリフトの数えでは、最後の予想が DRIFT_STALE_DAYS（10日）
+    より古い銘柄を、日次のドリフト検査・週次の警告・ダッシュボードと同じ線で外す（#3870）。
+    days は Hit Rate の窓の日数で、ドリフトの数えには使わない。
     drift_thresholds は入口が読んだドリフト判定の設定値（省略時は既定値）。
 
     diff_summary の取得に失敗した場合は None を渡すこと。None のときは avg_slippage を
@@ -93,10 +97,10 @@ def get_monthly_kpis(
     return MonthlyKPI(
         hit_rate=_compute_hit_rate(accuracy_df, days),
         avg_slippage=avg_slippage,
-        drift_count=_compute_drift_count(drift_df, drift_thresholds, days),
+        drift_count=_compute_drift_count(drift_df, drift_thresholds),
         diff_summary=resolved_diff_summary,
-        drift_breakdown=_compute_drift_breakdown(drift_df, drift_thresholds, days),
-        drift_not_evaluated=_compute_drift_not_evaluated(drift_df, drift_thresholds, days),
+        drift_breakdown=_compute_drift_breakdown(drift_df, drift_thresholds),
+        drift_not_evaluated=_compute_drift_not_evaluated(drift_df, drift_thresholds),
     )
 
 
@@ -140,27 +144,31 @@ def window_start_jst(days: int = _REPORT_DAYS) -> pd.Timestamp:
 def _compute_drift_count(
     drift_df: pd.DataFrame,
     thresholds: Optional[DriftThresholds] = None,
-    days: int = _REPORT_DAYS,
+    stale_days: int = DRIFT_STALE_DAYS,
 ) -> int:
     """日次のドリフト検査と同じ判定（サンプル数の下限・中央値に合わせた線）で数える（#1089）。
 
-    最後の予想（last_predicted_at、UTC の 'YYYYMMDD_HHMMSS'）が窓より古い銘柄は、
-    もう予想していない銘柄として判定と中央値から外す（#1335）。列が無い表と
-    時刻が読めない行は、今までどおり数える。
+    drift_df は銘柄ごとの直近の件数の採点（月報は30件）で、日数の窓ではない。
+    最後の予想（last_predicted_at、UTC の 'YYYYMMDD_HHMMSS'）が stale_days 日
+    （既定は日次の検査と同じ DRIFT_STALE_DAYS、#3870）より古い銘柄は、もう予想していない
+    銘柄として判定と中央値から外す（#1335）。列が無い表と時刻が読めない行は、今までどおり数える。
     """
-    selected = _select_in_window(drift_df, thresholds, days)
+    selected = _select_in_window(drift_df, thresholds, stale_days)
     return 0 if selected is None else len(selected[0].triggered)
 
 
 def _select_in_window(
     drift_df: pd.DataFrame,
     thresholds: Optional[DriftThresholds],
-    days: int,
+    stale_days: int,
 ) -> Optional[tuple[DriftSelection, pd.DataFrame]]:
-    """窓の中の銘柄で判定し、(判定の結果, 判定した銘柄の表) を返す。表が空なら None。"""
+    """最後の予想が stale_days 日以内の銘柄で判定し、(判定の結果, 判定した銘柄の表) を返す。
+
+    表が空なら None。
+    """
     if drift_df is None or drift_df.empty:
         return None
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=stale_days)
     df = drop_stale_symbols(drift_df, cutoff)
     if df.empty:
         return None
@@ -172,13 +180,13 @@ def _select_in_window(
 def _compute_drift_breakdown(
     drift_df: pd.DataFrame,
     thresholds: Optional[DriftThresholds] = None,
-    days: int = _REPORT_DAYS,
+    stale_days: int = DRIFT_STALE_DAYS,
 ) -> Optional[DriftBreakdown]:
-    """_compute_drift_count と同じ窓と判定で、判定した銘柄数・実効の線・市場ごとの内訳を返す（#2688）。
+    """_compute_drift_count と同じ古さの線と判定で、判定した銘柄数・実効の線・市場ごとの内訳を返す。
 
-    表が空なら None。market の列が無い表では by_market を空にする。
+    #2688。表が空なら None。market の列が無い表では by_market を空にする。
     """
-    selected = _select_in_window(drift_df, thresholds, days)
+    selected = _select_in_window(drift_df, thresholds, stale_days)
     if selected is None:
         return None
     selection, eligible = selected
@@ -205,9 +213,9 @@ def _compute_drift_breakdown(
 def _compute_drift_not_evaluated(
     drift_df: pd.DataFrame,
     thresholds: Optional[DriftThresholds] = None,
-    days: int = _REPORT_DAYS,
+    stale_days: int = DRIFT_STALE_DAYS,
 ) -> Optional[DriftNotEvaluatedMonth]:
-    """_compute_drift_count と同じ窓で判定した銘柄が0なら、その理由と数を返す（#3420）。
+    """_compute_drift_count と同じ古さの線で判定した銘柄が0なら、その理由と数を返す（#3420）。
 
     採点の行が無い・最後の予想が古い銘柄を外すと何も残らない・全銘柄が最小サンプル数に
     届かない、のどれかなら理由を返し、1銘柄以上を判定したなら None を返す。
@@ -215,11 +223,11 @@ def _compute_drift_not_evaluated(
     min_samples = (thresholds or DriftThresholds()).min_samples
     if drift_df is None or drift_df.empty:
         return DriftNotEvaluatedMonth(NO_ROWS, 0, min_samples)
-    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=stale_days)
     df = drop_stale_symbols(drift_df, cutoff)
     if df.empty:
         return DriftNotEvaluatedMonth(NO_CURRENT_SYMBOLS, 0, min_samples)
-    selected = _select_in_window(drift_df, thresholds, days)
+    selected = _select_in_window(drift_df, thresholds, stale_days)
     if selected is not None and selected[0].n_evaluated > 0:
         return None
     return DriftNotEvaluatedMonth(BELOW_MIN_SAMPLES, len(df), min_samples)
@@ -228,8 +236,8 @@ def _compute_drift_not_evaluated(
 def drop_stale_symbols(drift_df: pd.DataFrame, cutoff_utc: datetime) -> pd.DataFrame:
     """最後の予想（last_predicted_at、UTC の 'YYYYMMDD_HHMMSS'）が cutoff_utc より古い銘柄を外す。
 
-    cutoff_utc は tz を持たない UTC の時刻。月次の閾値超過銘柄数（#1335）と週次レポート
-    （#1350）で同じ物差しにする。列が無い表と時刻が読めない行は、今までどおり残す。
+    cutoff_utc は tz を持たない UTC の時刻。月次の閾値超過銘柄数（#1335、線は #3870 から
+    DRIFT_STALE_DAYS）と週次レポート（#1350）で同じ物差しにする。列が無い表と時刻が読めない行は、今までどおり残す。
     """
     if drift_df is None or drift_df.empty or "last_predicted_at" not in drift_df.columns:
         return drift_df

@@ -1,9 +1,12 @@
-"""月報の「ドリフト状況（直近30日）」の節（#2688）。
+"""月報の「ドリフト状況（銘柄ごとの直近30件の採点）」の節（#2688）。
 
 閾値超過銘柄数だけでは、判定した銘柄のうちのいくつか、jp と us のどちらに寄ったかが
 読めない。判定した銘柄数・実効の線・市場ごとの判定と超過を、閾値超過銘柄数の行より前に書く。
-値は reporting/kpi.py の _compute_drift_breakdown が閾値超過銘柄数と同じ窓と判定で出す。
-monthly_report_trend.py は「閾値超過銘柄数:」の行だけを読み返すので、その行の形は変えない。
+値は reporting/kpi.py の _compute_drift_breakdown が閾値超過銘柄数と同じ古さの線と判定で出す。
+数えるのは銘柄ごとの直近30件の採点で、日数の窓ではない。最後の予想が DRIFT_STALE_DAYS（10日）
+より古い銘柄は、日次のドリフト検査と同じく外す（#3870）。
+monthly_report_trend.py は「## ドリフト状況」の前方一致と「閾値超過銘柄数:」の行だけを読み返すので、
+その2つの形は変えない。
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from src.reporting.monthly_format import _pct
 from src.reporting.types import DriftBreakdown, DriftNotEvaluatedMonth
 from src.utils.japan_time import isoformat_utc
 
-DRIFT_SECTION = "## ドリフト状況（直近30日）"
+DRIFT_SECTION = "## ドリフト状況（銘柄ごとの直近30件の採点）"
 
 
 def not_evaluated_line(reason: DriftNotEvaluatedMonth, since: Optional[datetime]) -> str:
