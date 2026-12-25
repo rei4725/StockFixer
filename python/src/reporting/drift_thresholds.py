@@ -30,7 +30,9 @@ DRIFT_HIT_RATE_RELATIVE_MARGIN_DEFAULT = "0.20"
 DRIFT_HIT_RATE_MARGIN_REFERENCE_SAMPLES = 20
 # 日次のドリフト検査と週次学習の後の警告が判定に使う、銘柄ごとの直近の採点の件数（#3872）。
 # 上の幅を決めた件数と同じ20件にし、学び直し済みの銘柄の古い外れを窓に長く残さない。
-# 日次の精度の知らせと月報は既定の30件のまま（load_drift_summary の既定）
+# 日次の精度の知らせと月報は既定の30件のまま（load_drift_summary の既定）。
+# 週報は要注意の印と Claude 講評の要注意の行をこの件数の表で判定し、全体平均・市場ごとの
+# 正解率と銘柄の表は既定の30件の表のまま（orchestration/jobs/weekly.py、#3878）
 DRIFT_RECENT_N = DRIFT_HIT_RATE_MARGIN_REFERENCE_SAMPLES
 # 評価した銘柄のうち閾値超えの割合がこの線以上の日を NF-303-3 の Warn と数える（#1369）。
 # 10-26〜10-29 のふだんの日は 23〜47 / 約700 銘柄（3〜7%）、10-25 より前の傷んだ日は

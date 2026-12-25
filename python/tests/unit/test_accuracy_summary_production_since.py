@@ -97,16 +97,30 @@ def _run_weekly_report(changed_at) -> MagicMock:
 
 
 def test_weekly_report_passes_boundary_as_since():
-    """週報の精度の表は、production の版の境より後の採点で数える。"""
+    """週報の精度の表は、production の版の境より後の採点で数える。
+
+    判定の表（直近 DRIFT_RECENT_N 件、#3878）も同じ境で読む。
+    """
+    from src.reporting.drift_thresholds import DRIFT_RECENT_N
+
     mock_summary = _run_weekly_report(_CHANGED_AT)
 
-    mock_summary.assert_called_once_with(
-        horizon=1, model_name="production", raise_on_error=True, since=_CHANGED_AT
-    )
+    base = {"horizon": 1, "model_name": "production", "raise_on_error": True, "since": _CHANGED_AT}
+    assert [c.kwargs for c in mock_summary.call_args_list] == [
+        base,
+        {**base, "recent_n": DRIFT_RECENT_N},
+    ]
 
 
 def test_weekly_report_without_boundary_keeps_call():
-    """境が分からなければ、週報は今までと同じ呼び方で集計する。"""
+    """境が分からなければ、週報は今までと同じ呼び方で集計する（判定の表は件数だけ足す）。"""
+    from src.reporting.drift_thresholds import DRIFT_RECENT_N
+
     mock_summary = _run_weekly_report(None)
 
-    _assert_unbounded_call(mock_summary, "production")
+    assert mock_summary.call_count == 2
+    for call, extra in zip(mock_summary.call_args_list, ({}, {"recent_n": DRIFT_RECENT_N})):
+        kwargs = dict(call.kwargs)
+        assert call.args == ()
+        assert kwargs.pop("since", None) is None
+        assert kwargs == {"horizon": 1, "model_name": "production", "raise_on_error": True, **extra}

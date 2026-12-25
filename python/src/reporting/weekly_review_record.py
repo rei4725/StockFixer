@@ -27,11 +27,14 @@ def _digest_or_none(
     diff_summary: Optional[dict],
     horizon: int,
     changed_at: Optional[datetime] = None,
+    drift_df: Optional[pd.DataFrame] = None,
 ) -> Optional[str]:
     """llm_review が Claude に渡すのと同じ要約の文。精度の表が空か None なら None"""
     if accuracy_df is None or accuracy_df.empty:
         return None
-    return _build_metrics_digest(accuracy_df, diff_summary, horizon, changed_at=changed_at)
+    return _build_metrics_digest(
+        accuracy_df, diff_summary, horizon, changed_at=changed_at, drift_df=drift_df
+    )
 
 
 def write_weekly_review_record(
@@ -42,6 +45,7 @@ def write_weekly_review_record(
     review: Optional[str],
     *,
     changed_at: Optional[datetime] = None,
+    drift_df: Optional[pd.DataFrame] = None,
 ) -> None:
     """週の講評と要約の文を results/weekly_review/<week_start>.json に書く。
 
@@ -54,6 +58,7 @@ def write_weekly_review_record(
         horizon: 対象ホライズン
         review: generate_weekly_review が返した講評。無い週は None
         changed_at: generate_weekly_review に渡した production の版の境（任意）
+        drift_df: generate_weekly_review に渡した要注意の行の判定の表（任意、#3878）
     """
     try:
         from src.utils.data_path_utils import get_results_dir
@@ -63,7 +68,7 @@ def write_weekly_review_record(
             "recorded_at": isoformat_utc(),
             "model": LLM_REVIEW_MODEL,
             "review": review,
-            "digest": _digest_or_none(accuracy_df, diff_summary, horizon, changed_at),
+            "digest": _digest_or_none(accuracy_df, diff_summary, horizon, changed_at, drift_df),
         }
         text = json.dumps(payload, ensure_ascii=False, indent=2)
         target_dir = os.path.join(get_results_dir(), _SUBDIR)
