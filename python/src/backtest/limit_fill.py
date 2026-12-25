@@ -1,10 +1,11 @@
 """シグナル約定に本番と同じ指値の判定を当てる（#1418）。
 
 本番の発注は、平均出来高が少ないか値幅が広い銘柄を指値で出す（trading の
-_choose_order_params）。Backtester もその銘柄では、翌バーが指値に届いた日だけ指値の
-値段で約定させ、届かなければ約定させない。判定と定数は本番と同じものを使う。
+_choose_order_params）。Backtester もその銘柄では、翌バーが指値に届いた日だけ約定させ、
+届かなければ約定させない。判定と定数は本番と同じものを使う。
 寄付・引けの印（session）は発注に渡らないので、紙と同じく買いは翌バーの安値、売りは
-高値が指値に届いたかで判定する（#1645）。
+高値が指値に届いたかで判定する（#1645）。約定の値段も紙の limit_fill_price と同じで、
+買いは指値と始値の安い方、売りは高い方とし、始値が無ければ指値とする（#3867）。
 """
 
 from __future__ import annotations
@@ -41,6 +42,10 @@ class LimitFillModel:
         self._close = close
         self._high = pd.to_numeric(df["High"], errors="coerce") if "High" in df.columns else close
         self._low = pd.to_numeric(df["Low"], errors="coerce") if "Low" in df.columns else close
+        # 始値の列が無いときに終値で代えない（終値は寄りの時点で分からない）
+        self._open: Optional[pd.Series] = (
+            pd.to_numeric(df["Open"], errors="coerce") if "Open" in df.columns else None
+        )
         self._ref_price = close.shift(1)
         window = LIMIT_ORDER_LOOKBACK_DAYS
         self._avg_volume: Optional[pd.Series] = None
@@ -76,4 +81,9 @@ class LimitFillModel:
             return None
         if not limit_order_fills(plan, is_buy_side, float(bar[0]), float(bar[1])):
             return None
-        return plan.limit_price
+        open_price = _optional(self._open.loc[date]) if self._open is not None else None
+        if open_price is None:
+            return plan.limit_price
+        if is_buy_side:
+            return min(plan.limit_price, open_price)
+        return max(plan.limit_price, open_price)

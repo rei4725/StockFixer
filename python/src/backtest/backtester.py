@@ -318,7 +318,7 @@ class Backtester:
                     continue
 
             # シグナルに基づく売買。#1418: 本番で指値になる日は、指値に届かなければ約定させず、
-            # 届けば exec_price を指値の値段に置き換える（SL/TP は本番も成行なので置き換えない）
+            # 届けば exec_price を指値と始値の良い方に置き換える（SL/TP は本番も成行なので置き換えない）
             fill_price = limit_fill.fill_price(date, sig == 1, exec_price) if sig else exec_price
             sig = 0 if fill_price is None else sig
             exec_price = exec_price if fill_price is None else fill_price
