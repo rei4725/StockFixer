@@ -455,9 +455,14 @@ def _run_weekly_training_locked():
     try:
         from src.orchestration.jobs.weekly_drift_alert import send_weekly_drift_alert
         from src.prediction.prediction_pipeline import run_accuracy_check
+        from src.reporting.drift_thresholds import DRIFT_RECENT_N
 
+        # 日次のドリフト検査と同じ銘柄ごとの直近の件数の表で判定する（#3872）
         summary = run_accuracy_check(
-            horizon=1, model_name="production", model_version_filter="production"
+            horizon=1,
+            model_name="production",
+            model_version_filter="production",
+            drift_recent_n=DRIFT_RECENT_N,
         )
         # 日次のドリフト検査と同じ物差し（最小サンプル数・中央値の線・止まった銘柄）で絞る（#3356）
         send_weekly_drift_alert(summary, horizon=1)
