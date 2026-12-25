@@ -301,6 +301,7 @@ def run_accuracy_check(
     model_name: str = "unified",
     model_version_filter: str = None,
     skip_predicted_at: Callable[[str], bool] | None = None,
+    drift_recent_n: int | None = None,
 ) -> pd.DataFrame:
     """
     過去の予測結果と実際の株価を照合し、精度を prediction_accuracy テーブルに保存する。
@@ -314,6 +315,8 @@ def run_accuracy_check(
         model_version_filter: prediction_results の model_version でフィルタ（None なら全件）
         skip_predicted_at: predicted_at を受けて True を返す行は採点しない（None なら外さない）。
             日次の道のやり直しで今日の回の行だけを外すのに使う（#1255）
+        drift_recent_n: 戻りの表を銘柄ごとの直近この件数で読む。None なら load_drift_summary の
+            既定の件数（日次の精度の知らせ）。週次学習の後の警告が日次の検査と同じ件数を渡す（#3872）
 
     Returns:
         pd.DataFrame: 今回採点した行のサマリー
@@ -525,6 +528,14 @@ def run_accuracy_check(
 
         since = current_production_changed_at()
     # 集計の読み込みの失敗も空の表にせず例外にする（#2392）
+    if drift_recent_n is None:
+        return load_drift_summary(
+            horizon=horizon, model_name=model_name, raise_on_error=True, since=since
+        )
     return load_drift_summary(
-        horizon=horizon, model_name=model_name, raise_on_error=True, since=since
+        horizon=horizon,
+        recent_n=drift_recent_n,
+        model_name=model_name,
+        raise_on_error=True,
+        since=since,
     )

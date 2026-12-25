@@ -3,6 +3,7 @@
 日次のドリフト検査（drift_check.py）と同じ物差しで銘柄を絞ってから送る。
 予想が止まった銘柄を外し（drop_stale_symbols）、最小サンプル数に届かない銘柄を外し、
 線を全銘柄の中央値に合わせて（select_drifted_symbols）、閾値を超えた銘柄だけを載せる。
+表は日次の検査と同じ銘柄ごとの直近 DRIFT_RECENT_N 件で読んだものを受け取る（#3872）。
 """
 
 from datetime import datetime, timedelta, timezone
