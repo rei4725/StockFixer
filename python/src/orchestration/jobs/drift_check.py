@@ -23,6 +23,7 @@ from src.orchestration.jobs.drift_record import (
     write_drift_check_record,
 )
 from src.reporting.drift_thresholds import (
+    DRIFT_RECENT_N,
     DRIFT_STALE_DAYS,
     DriftThresholds,
     hit_rate_lines,
@@ -134,7 +135,11 @@ def run_daily_drift_check():
     logger.info("ドリフトチェック: production の版の境=%s", changed_at)
     # 読み込みの失敗は投げて [4/6] の NON_CRITICAL の扱いに乗せる。行が無いだけの日はスキップ（#1271）
     summary = load_drift_summary(
-        horizon=1, recent_n=20, model_name="production", raise_on_error=True, **load_kwargs
+        horizon=1,
+        recent_n=DRIFT_RECENT_N,
+        model_name="production",
+        raise_on_error=True,
+        **load_kwargs,
     )
     if summary is None or summary.empty:
         logger.info("ドリフトチェック: 精度データなし（スキップ）")
