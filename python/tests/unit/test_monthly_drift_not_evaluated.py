@@ -40,7 +40,7 @@ def test_no_rows_after_boundary_says_not_evaluated():
     lines = _section(pd.DataFrame(), _SINCE)
 
     assert lines == [
-        "## ドリフト状況（直近30日）",
+        "## ドリフト状況（銘柄ごとの直近30件の採点）",
         "",
         "判定していない: 0銘柄（版の境 2026-12-07T16:00:03+00:00 の後の採点の行が無い。"
         "最小サンプル数 10 に届かない 0 銘柄）",

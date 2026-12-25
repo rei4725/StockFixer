@@ -41,8 +41,8 @@ def test_stale_symbols_are_excluded_from_median():
 
 
 def test_recent_symbols_are_counted_as_before():
-    """窓の中に予想がある銘柄は、日次と同じ判定で数える。"""
-    rows = [_row(f"S{i}", 0.058, days_ago=29) for i in range(8)] + [_row("BAD", 0.15)]
+    """最後の予想が DRIFT_STALE_DAYS（10日）以内の銘柄は、日次と同じ判定で数える（#3870）。"""
+    rows = [_row(f"S{i}", 0.058, days_ago=9) for i in range(8)] + [_row("BAD", 0.15)]
 
     assert _compute_drift_count(pd.DataFrame(rows)) == 1
 

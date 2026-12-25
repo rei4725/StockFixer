@@ -52,7 +52,7 @@ def test_section_lines_with_breakdown():
     df = _mixed_df()
     lines = drift_section_lines(_compute_drift_count(df), _compute_drift_breakdown(df))
 
-    assert lines[0] == "## ドリフト状況（直近30日）"
+    assert lines[0] == "## ドリフト状況（銘柄ごとの直近30件の採点）"
     assert "判定した銘柄数: 12（サンプル数の下限 10 件以上）" in lines
     assert "実効の線: MAE 0.0870 以上、または Hit Rate 35.00% 以下" in lines
     assert "| jp | 6 | 1 | 16.67% |" in lines
@@ -64,7 +64,7 @@ def test_section_lines_with_breakdown():
 def test_section_lines_without_breakdown_keeps_one_line():
     """内訳が None なら、今までどおり閾値超過銘柄数の1行だけを書く。"""
     assert drift_section_lines(3, None) == [
-        "## ドリフト状況（直近30日）",
+        "## ドリフト状況（銘柄ごとの直近30件の採点）",
         "",
         "閾値超過銘柄数: 3",
         "",
