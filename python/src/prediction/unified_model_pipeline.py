@@ -23,6 +23,8 @@ from src.prediction.ports import get_market_data_port
 from src.prediction.training_memory_log import log_training_memory
 from src.prediction.unified_feature_selection import _compute_and_save_unified_feature_selection
 from src.prediction.unified_frame import rows_without_nan, select_rows_and_columns
+from src.prediction.unified_model_load import load_unified_model  # noqa: F401  呼び手が読む
+from src.prediction.unified_model_load import make_unified_model_name
 from src.prediction.unified_split import is_trial_model as _is_trial_model
 from src.prediction.unified_split import sort_by_date as _sort_by_date
 from src.prediction.unified_split import split_train_val_by_date as _split_train_val_by_date
@@ -469,21 +471,6 @@ def _load_all_ohlcv_for_unified(horizon: int) -> Tuple[pd.DataFrame, pd.Series]:
     return X, y
 
 
-def make_unified_model_name(model_type: str, horizon: int) -> str:
-    """統合モデルの標準命名規則に従いモデル名を返す。
-
-    Args:
-        model_type: "XGBoostModel" or "LightGBMModel"
-        horizon: 予測ホライズン（営業日）
-
-    Returns:
-        例: "UnifiedStockXGB", "UnifiedStockLGB_3d"
-    """
-    short = model_type.replace("Model", "")
-    suffix = f"_{horizon}d" if horizon > 1 else ""
-    return f"UnifiedStock{short}{suffix}"
-
-
 def train_unified_models_batch(
     horizons: list,
     both: bool = True,
@@ -517,35 +504,3 @@ def train_unified_models_batch(
                 else make_unified_model_name(model_type, horizon)
             )
             train_unified_model(model_type=model_type, model_name=name, horizon=horizon)
-
-
-def load_unified_model(model_name: str = "UnifiedStockModel", model_dir: str = None):
-    """
-    統合モデルをロードする
-
-    Args:
-        model_name: モデル名
-        model_dir: モデルディレクトリ
-
-    Returns:
-        ロードされたモデル
-    """
-    from src.prediction.manager import ModelManager
-
-    if model_dir is None:
-        model_dir = os.path.join(get_models_dir(), "unified")
-
-    mm = ModelManager(model_dir=model_dir)
-
-    # XGBoostかLightGBMかを判定
-    xgb_path = os.path.join(model_dir, f"{model_name}.joblib")
-    if os.path.exists(xgb_path):
-        # モデルタイプを判定するためファイル名から推測
-        if "LightGBM" in model_name:
-            model = mm.create_model("LightGBMModel", model_name)
-        else:
-            model = mm.create_model("XGBoostModel", model_name)
-        model.load_model(xgb_path)
-        return model
-
-    raise FileNotFoundError(f"統合モデルが見つかりません: {xgb_path}")
