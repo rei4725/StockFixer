@@ -45,16 +45,23 @@ def _record_weekly_review(
     diff_summary: Any,
     llm_review: str | None,
     changed_at: datetime | None = None,
+    drift_df: Any = None,
 ) -> None:
     """講評と Claude に渡した要約の文を results/weekly_review に残す（#2936、非致命的）。
 
-    書けなくても週報の送信とジョブの成否は変えない。
+    書けなくても週報の送信とジョブの成否は変えない。drift_df は要注意の行の判定の表（#3878）。
     """
     try:
         from src.reporting.weekly_review_record import write_weekly_review_record
 
         write_weekly_review_record(
-            week_start, summary, diff_summary, 1, llm_review, changed_at=changed_at
+            week_start,
+            summary,
+            diff_summary,
+            1,
+            llm_review,
+            changed_at=changed_at,
+            drift_df=drift_df,
         )
     except Exception as e:
         logger.error("週報: 講評の記録を書けず: %s", e, exc_info=True)
@@ -88,6 +95,7 @@ def run_weekly_report():
             save_weekly_accuracy_snapshot,
         )
         from src.reporting.discord.discord_utils import send_weekly_report
+        from src.reporting.drift_thresholds import DRIFT_RECENT_N
         from src.reporting.kpi import drop_stale_symbols
         from src.reporting.llm_review import generate_weekly_review
         from src.utils import japan_time
@@ -102,6 +110,15 @@ def run_weekly_report():
             raise_on_error=True,
             since=changed_at,
         )
+        # 要注意の印と講評の要注意の行は、日次のドリフト検査・週次学習の後の警告と同じ
+        # 直近 DRIFT_RECENT_N 件の表で判定する。全体平均・市場ごとの正解率は上の表のまま（#3878）
+        drift_df = load_drift_summary(
+            horizon=1,
+            model_name="production",
+            raise_on_error=True,
+            since=changed_at,
+            recent_n=DRIFT_RECENT_N,
+        )
 
         # 直前に終わった JST の週の月曜を week_start として週次スナップショットを保存。
         # 直近 N 件の窓は週をまたいで重なるため、その週に予想した採点の行だけで
@@ -114,6 +131,7 @@ def run_weekly_report():
         # 全体平均正解率と要注意銘柄から外す。週の始まりは JST の 0 時を UTC にして比べる（#1350）
         week_start_utc = datetime.combine(week_start_date, datetime.min.time()) - timedelta(hours=9)
         summary = drop_stale_symbols(summary, week_start_utc)
+        drift_df = drop_stale_symbols(drift_df, week_start_utc)
         week_summary = load_weekly_accuracy_summary(
             week_start, horizon=1, model_name="production", raise_on_error=True
         )
@@ -131,9 +149,10 @@ def run_weekly_report():
             horizon=1,
             review_port=get_text_review_port(),
             changed_at=changed_at,
+            drift_df=drift_df,
         )
-        _record_weekly_review(week_start, summary, diff_summary, llm_review, changed_at)
-        drift_flagged, not_evaluated_line = weekly_drift_marks(summary, changed_at)
+        _record_weekly_review(week_start, summary, diff_summary, llm_review, changed_at, drift_df)
+        drift_flagged, not_evaluated_line = weekly_drift_marks(drift_df, changed_at)
         # 判定0銘柄の週だけ行を渡し、判定した週の呼び方と文は今のまま（#3404）
         send = (
             send_weekly_report

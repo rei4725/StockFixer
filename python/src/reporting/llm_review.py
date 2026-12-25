@@ -81,10 +81,13 @@ def _build_metrics_digest(
     horizon: int,
     *,
     changed_at: Optional[datetime] = None,
+    drift_df: Optional[pd.DataFrame] = None,
 ) -> str:
     """指標を Claude 用のコンパクトなテキストに整形する。
 
     changed_at は production の版の境。判定0銘柄の行に書く（#3593）。
+    drift_df は要注意の行の判定に使う表。週報は日次のドリフト検査と同じ直近
+    DRIFT_RECENT_N 件の表を渡す。None なら accuracy_df で判定する（#3878）。
     """
     lines = [f"対象ホライズン: {horizon}日"]
 
@@ -92,7 +95,7 @@ def _build_metrics_digest(
     mean_acc = weighted_accuracy_mean(accuracy_df)
     lines.append(f"全体平均方向正解率: {mean_acc:.1%}（{len(accuracy_df)}銘柄）")
 
-    lines.extend(_drift_lines(accuracy_df, changed_at))
+    lines.extend(_drift_lines(accuracy_df if drift_df is None else drift_df, changed_at))
 
     tracked = diff_summary.get("tracked_count", 0) if diff_summary else 0
     if diff_summary and tracked > 0:
@@ -128,6 +131,7 @@ def generate_weekly_review(
     *,
     review_port: TextReviewPort,
     changed_at: Optional[datetime] = None,
+    drift_df: Optional[pd.DataFrame] = None,
 ) -> Optional[str]:
     """週次指標から Claude の講評を生成する。
 
@@ -137,6 +141,7 @@ def generate_weekly_review(
         horizon: 対象ホライズン
         review_port: 講評を生成する LLM ポート（合成ルートが注入する）
         changed_at: production の版の境。判定0銘柄の行に書く（任意）
+        drift_df: 要注意の行の判定に使う表（任意。None なら accuracy_df、#3878）
 
     Returns:
         講評テキスト。無効・データなし・API 失敗時は None。
@@ -147,7 +152,9 @@ def generate_weekly_review(
         logger.info("[llm_review] 精度データなしのため講評をスキップ")
         return None
 
-    digest = _build_metrics_digest(accuracy_df, diff_summary, horizon, changed_at=changed_at)
+    digest = _build_metrics_digest(
+        accuracy_df, diff_summary, horizon, changed_at=changed_at, drift_df=drift_df
+    )
 
     try:
         review = review_port.complete(

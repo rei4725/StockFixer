@@ -728,8 +728,13 @@ class TestRunWeeklyReportCompositionRoot(unittest.TestCase):
         self.assertEqual(order, ["save_snapshot", "load_snapshots"])
         # 読み込みの失敗を失敗の知らせに届けるため、週次レポートの道だけ投げる（#1305）
         # production の版の境が分からなければ絞らない（#2556）
-        mock_drift.assert_called_once_with(
-            horizon=1, model_name="production", raise_on_error=True, since=None
+        # 要注意の印と講評の判定の表は日次の検査と同じ直近 DRIFT_RECENT_N 件で読む（#3878）
+        from src.reporting.drift_thresholds import DRIFT_RECENT_N
+
+        base = {"horizon": 1, "model_name": "production", "raise_on_error": True, "since": None}
+        self.assertEqual(
+            [c.kwargs for c in mock_drift.call_args_list],
+            [base, {**base, "recent_n": DRIFT_RECENT_N}],
         )
         fake_query.weekly_accuracy_snapshots.assert_called_once_with(n_weeks=4)
         # 週の記録は今週に予想した採点の行だけで作る（#1023）
