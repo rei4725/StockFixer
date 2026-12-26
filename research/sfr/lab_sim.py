@@ -71,7 +71,7 @@ def decision_days(index: pd.DatetimeIndex, interval: str) -> np.ndarray:
 def targets(close: pd.Series, combos: list[Combo]) -> tuple[np.ndarray, np.ndarray]:
     """引け t までの値で決めた目標の倍率と、判定の日か（どちらも 日×組。まだ遅らせていない）。"""
     vol = realized_vol(close)
-    trend = {t: it.SIGNALS[t](close) for t in {c.trend for c in combos}}
+    trend = {t: it.LAB_SIGNALS[t](close) for t in {c.trend for c in combos}}
     days = {i: decision_days(close.index, i) for i in {c.interval for c in combos}}
     size = {
         (k, lv): (pd.Series(lv, index=close.index) if k == "fixed" else (lv / vol).clip(upper=CAP))

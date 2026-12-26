@@ -1,6 +1,15 @@
 import numpy as np
 import pandas as pd
-from sfr.index_trend import metrics, position, sig_ma200, sig_mom12, strat_returns
+from sfr.index_trend import (
+    LAB_SIGNALS,
+    SIGNALS,
+    metrics,
+    position,
+    sig_ma10m,
+    sig_ma200,
+    sig_mom12,
+    strat_returns,
+)
 
 
 def _c(n=600, seed=0):
@@ -57,3 +66,24 @@ def test_maxdd():
     )
     m = metrics(c.pct_change())
     assert np.isclose(m["maxdd"], -0.5)
+
+
+def test_trend_avg3_is_equal_mean_of_three():
+    c = _c(800)
+    parts = pd.concat([sig_ma200(c), sig_ma10m(c), sig_mom12(c)], axis=1)
+    got = LAB_SIGNALS["trend_avg3"](c)
+    ready = parts.notna().all(axis=1)
+    assert ready.any() and parts.notna().any(axis=1)[~ready].any()
+    assert got[~ready].isna().all()  # 3つのどれかが欠ける日は欠け
+    exp = parts[ready].sum(axis=1) / 3
+    pd.testing.assert_series_equal(got[ready], exp, check_names=False)
+    values = set(got.dropna().unique())
+    assert values <= {0.0, 1 / 3, 2 / 3, 1.0} and len(values) >= 3
+
+
+def test_existing_signals_unchanged():
+    # 今ある3つの合図は名前も関数もそのまま。index_trend の比べ（SIGNALS）には平均を入れない
+    assert list(SIGNALS) == ["ma200", "ma10m", "mom12"]
+    assert "trend_avg3" not in SIGNALS
+    assert all(LAB_SIGNALS[k] is f for k, f in SIGNALS.items())
+    assert list(LAB_SIGNALS) == ["ma200", "ma10m", "mom12", "trend_avg3"]
