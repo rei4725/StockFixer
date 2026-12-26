@@ -2,3 +2,4 @@ date,name,toml,toml_sha,toml_hash,written,distinct,new,total,chosen,passed,note
 2026-11-30,index_trend,,,,6,6,6,6,,False,試験場の前の試し。流れ3×倍率2（1倍・2倍）
 2026-12-07,vol_target,,,,14,14,14,20,ma_vt_0.20,False,試験場の前の試し。荒さだけの族7は試験場の組に無いので線5の候補に入らない
 2026-12-22,2026-12-22-core-grid,2026-12-22-core-grid.toml,bc96899d9bf8e41655abeafc159bbff52e816126,84bf159f3c214f58,405,379,405,425,mom12/荒さ0.20/month/間引き0.00,False,
+2026-12-25,core_mix,,,,7,7,7,432,3本を等分,False,TOML を使わない1回だけの試し。合否は混ぜた形の1つだけ
