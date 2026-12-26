@@ -38,6 +38,17 @@ def test_monthly_trends_match_index_trend(trend):
     np.testing.assert_allclose(got.loc[exp.index], exp, atol=1e-12)
 
 
+def test_trend_avg3_holds_mean_of_three():
+    c = _c()
+    combo = Combo("trend_avg3", "fixed", 1.0, "day", 0.0)
+    got = simulate(c, [combo], FREE, hold_shares=False)[combo]
+    pos = sum(it.SIGNALS[t](c) for t in ("ma200", "ma10m", "mom12")) / 3
+    exp = it.strat_returns(c, it.position(pos, 1.0), 0.0 * c, 0.0)
+    exp = exp.loc[first_ready(c, [combo]) :]
+    assert len(exp) > 300
+    np.testing.assert_allclose(got.loc[exp.index], exp, atol=1e-12)
+
+
 def test_future_prices_do_not_change_past():
     c = _c()
     c2 = c.copy()

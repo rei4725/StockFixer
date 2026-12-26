@@ -70,6 +70,20 @@ def sig_mom12(c: pd.Series) -> pd.Series:
 SIGNALS = {"ma200": sig_ma200, "ma10m": sig_ma10m, "mom12": sig_mom12}
 
 
+def sig_trend_avg3(c: pd.Series) -> pd.Series:
+    """3つの合図の等分の平均（0・1/3・2/3・1）。どれかが欠ける日は欠け。重みは選ばない。
+
+    #3881。3つはだましに遭う時期が違うので、1つの見方を選んだ運に左右されにくくする。
+    試験場の 405通り（2026-12-22）の結果を見た後に立てた案である。
+    """
+    a, b, m = sig_ma200(c), sig_ma10m(c), sig_mom12(c)
+    return ((a + b + m) / 3).where(a.notna() & b.notna() & m.notna())
+
+
+# 試験場（sfr.lab）の TOML の trends に書ける合図。上の流れの比べ（SIGNALS）は変えない
+LAB_SIGNALS = {**SIGNALS, "trend_avg3": sig_trend_avg3}
+
+
 # ---------- 持ち高から日々の騰落 ----------
 def strat_returns(c: pd.Series, pos: pd.Series, cash: pd.Series, cost_bps: float) -> pd.Series:
     """pos[t] = 日 t の騰落（c[t-1]→c[t]）の間の持ち高。cash は日割りの現金の利回り。"""

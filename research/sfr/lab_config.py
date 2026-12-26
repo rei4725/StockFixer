@@ -13,7 +13,7 @@ from itertools import product
 from pathlib import Path
 from typing import Any
 
-from sfr.index_trend import SIGNALS
+from sfr.index_trend import LAB_SIGNALS
 from sfr.lab_sim import CAP, INTERVALS, Combo
 
 
@@ -91,7 +91,7 @@ def _axis(name: str, values: list, ok: Callable[[Any], bool]) -> list:
 
 def _grid(g: dict[str, Any]) -> tuple[Combo, ...]:
     _keys("grid", g, GRID_KEYS)
-    trends = _axis("trends", g["trends"], lambda v: v in SIGNALS)
+    trends = _axis("trends", g["trends"], lambda v: v in LAB_SIGNALS)
     fixed = _axis("fixed", g["fixed"], lambda v: 0 < v <= CAP)
     vols = _axis("vol_targets", g["vol_targets"], lambda v: 0 < v <= 1)
     intervals = _axis("intervals", g["intervals"], lambda v: v in INTERVALS)

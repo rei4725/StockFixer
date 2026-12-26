@@ -52,6 +52,20 @@ def test_bad_values_stop(tmp_path, old, new):
         load_config(_write(tmp_path, old, new))
 
 
+def test_trend_avg3_can_be_written_in_trends(tmp_path):
+    p = _write(tmp_path, 'trends = ["ma200", "ma10m", "mom12"]', 'trends = ["trend_avg3"]')
+    cfg = load_config(p)
+    assert {c.trend for c in cfg.combos} == {"trend_avg3"}
+    assert len(cfg.combos) == 135
+
+
+def test_trend_avg3_weights_cannot_be_chosen(tmp_path):
+    # 重みは等分だけ。grid に重みの欄を書くと止まる
+    p = _write(tmp_path, "[grid]\n", "[grid]\nweights = [0.5, 0.25, 0.25]\n")
+    with pytest.raises(ValueError):
+        load_config(p)
+
+
 def test_must_be_committed(tmp_path):
     def git(*a):
         cfg = ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=none"]
