@@ -24,11 +24,14 @@ def send_allocation_rebalance_report(
     """配分戦略(TQQQ/短期債)の初期建玉作成・リバランス結果を Discord に通知する。
 
     Args:
-        action: "initial"（初期建玉作成）または "rebalance"（リバランス）
+        action: "initial"（初期建玉作成）、"rebalance"（リバランス）、
+            "liquidate"（持ち高を手放して現金にした、#3880）
     """
     from src.reporting.discord.discord_notification_specs import ALLOCATION_REBALANCE_COMPLETION
 
-    action_label = "初期建玉作成" if action == "initial" else "リバランス"
+    action_label = {"initial": "初期建玉作成", "liquidate": "手放し（現金化）"}.get(
+        action, "リバランス"
+    )
     fields = [
         jst_time_field(),
         {"name": "📌 種別", "value": action_label, "inline": True},
