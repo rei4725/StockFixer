@@ -3,19 +3,15 @@ import shutil
 import sys
 import tempfile
 import unittest
+from types import ModuleType
 from typing import Optional
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
 
-# ModelManagerが依存するモジュールをモック
-# これにより、xgboostやlightgbmがインストールされていなくてもModelManagerをインポートできるようになる
-sys.modules["src.prediction.models.xgboost"] = MagicMock()
-sys.modules["src.prediction.models.lightgbm"] = MagicMock()
-
-# モック後にModelManagerをインポート
-from src.prediction.manager import ModelManager  # noqa: E402
-from src.utils.ml_base import BaseModel  # noqa: E402
+import src.prediction.manager as manager_module
+from src.prediction.manager import ModelManager
+from src.utils.ml_base import BaseModel
 
 
 # BaseModelのモッククラス
@@ -44,6 +40,24 @@ class MockBaseModel(BaseModel):
         self.loaded_path = path
         self.trained = True  # ロードされたら学習済みとみなす
         print(f"MockBaseModel {self.model_name} loaded from {path}.")
+
+
+class TestModelModulesNotReplaced(unittest.TestCase):
+    """このファイルを集めた後も、モデルのモジュールが本物のまま残ることを確かめる（#3889）。"""
+
+    def test_sys_modules_keeps_real_model_modules(self):
+        """sys.modules の XGBoost と LightGBM のモジュールが偽物に替わっていない。"""
+        for name in ("src.prediction.models.xgboost", "src.prediction.models.lightgbm"):
+            with self.subTest(module=name):
+                self.assertIsInstance(sys.modules.get(name), ModuleType)
+
+    def test_manager_refers_to_real_model_classes(self):
+        """ModelManager のモジュールが本物のモデルのクラスを見ている。"""
+        for name in ("XGBoostModel", "LightGBMModel"):
+            with self.subTest(model_class=name):
+                model_class = getattr(manager_module, name)
+                self.assertIsInstance(model_class, type)
+                self.assertTrue(issubclass(model_class, BaseModel))
 
 
 class TestModelManager(unittest.TestCase):
