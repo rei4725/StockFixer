@@ -2,16 +2,21 @@
 
 import math
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 from src.domain.ports import MarketDataPort
+from src.trading.allocation_strategy.liquidate import liquidate_allocation
 from src.trading.allocation_strategy.repository import get_latest_snapshot, insert_snapshot
 from src.trading.allocation_strategy.split_check import holding_split_factor
 from src.trading.allocation_strategy.types import RebalanceOutcome
 from src.utils.logger import get_logger
 
 logger = get_logger(__name__)
+
+# この日以後は、建てる・建て直すをやめ、持ち高を1回だけ手放して現金のままにする（#3880）。
+# 割合 0.2〜0.8 のどれでも最大の落ち込みが物差しの線（−35% 前後）を超えるため核から外す
+RETIRED_FROM = date(2026, 12, 26)
 
 
 def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[RebalanceOutcome]:
@@ -30,6 +35,8 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
     価格取得に失敗した場合(0.0以下、NaN、無限)も None を返し、状態は書き込まない。
     リバランスでは前回の株数を、その後に権利落ちした分割の比で直してから評価する。
     分割の記録が取れないときと記録待ちの分割の段差があるときも None を返す(#3346)。
+    RETIRED_FROM 以後は期日を見ずに liquidate_allocation へ進み、持ち高を1回だけ手放す。
+    手放した後と記録の無いときは何もしない(#3880)。
     """
     from config.settings import (
         ALLOCATION_STRATEGY_BOND_SYMBOL,
@@ -59,6 +66,16 @@ def run_allocation_rebalance(market_data_port: MarketDataPort) -> Optional[Rebal
         if latest.executed_at.date() == now.date():
             logger.info("配分戦略: 本日は既に実行済みのためスキップ")
             return None
+
+    if now.date() >= RETIRED_FROM:
+        return liquidate_allocation(
+            market_data_port,
+            latest,
+            ALLOCATION_STRATEGY_TQQQ_SYMBOL,
+            ALLOCATION_STRATEGY_BOND_SYMBOL,
+        )
+
+    if latest is not None:
         due_at = latest.executed_at + timedelta(days=365 * ALLOCATION_STRATEGY_REBALANCE_YEARS)
         if now < due_at:
             logger.info(
