@@ -15,6 +15,12 @@
 - 日次の回の行（daily_noop）の spy_price_usd はその日の安値なので、その日の stop_cushion は安値で測った値
 - 分割の比を読む split_factor を渡すと、建てた後の分割の行の shares・stop_price_jpy を今の単位に
   直してから stop_cushion を出し、比が取れない行の stop_cushion は空にする（#3378）
+- 右端の3列（#3892）は、その日の最後の行の値で測る。position_value_jpy は株数（分割の比で行の値段の
+  単位に直した数。損切りの線の無い行でも直す）× spy_price_usd × usdjpy_rate、leverage は
+  position_value_jpy / equity_now_jpy（評価額が 0 以下なら空）、net_cash_jpy は
+  equity_now_jpy - position_value_jpy（負は借りている額）。持ち高のある行で比が取れない・
+  SPY の値かドル円の無い行は3列とも空、持ち高 0 の行は値段が無くても 0・0・評価額。
+  日次の回の行の値はその日の安値で測った値で、leverage は建てた後の値動きで設定の倍率からずれる
 
 build_regime_leverage_round_trips は、建てた行と次の決済の行を組にした1往復ごとの表を作る（#2222）。
 往復の組み方は iter_regime_round_trips の1か所に置き、含み損の表（regime_leverage_trip_excursions）も
@@ -54,6 +60,9 @@ _COLUMNS = [
     "spy_price_usd",
     "usdjpy_rate",
     "stop_cushion",
+    "position_value_jpy",
+    "leverage",
+    "net_cash_jpy",
 ]
 _TRADE_COLUMNS = [
     "entry_date",
@@ -187,6 +196,23 @@ def _split_ratio(
     return after_entry / after_row
 
 
+def _position_columns(
+    row: RegimeLeverageLogRow,
+    split_factor: Optional[SplitFactorReader],
+    spy_price_usd: Optional[float],
+    usdjpy_rate: Optional[float],
+) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    """持ち高の時価・評価額に対する倍率・差し引きの現金（#3892）。測れなければ3つとも None。"""
+    equity = row.equity_now_jpy
+    if row.shares == 0:
+        return 0.0, (0.0 if equity > 0 else None), equity
+    ratio = _split_ratio(row, split_factor)
+    if ratio is None or spy_price_usd is None or usdjpy_rate is None:
+        return None, None, None
+    value = row.shares * ratio * spy_price_usd * usdjpy_rate
+    return value, (value / equity if equity > 0 else None), equity - value
+
+
 def build_regime_leverage_trend(
     rows: Iterable[RegimeLeverageLogRow],
     split_factor: Optional[SplitFactorReader] = None,
@@ -216,6 +242,7 @@ def build_regime_leverage_trend(
             shares = shares * ratio
             stop_price = stop_price / ratio if stop_price is not None else None
         cushion = _stop_cushion(spy_price, usdjpy, stop_price) if ratio is not None else None
+        position, leverage, net_cash = _position_columns(last, split_factor, spy_price, usdjpy)
         records.append(
             {
                 "date": day.isoformat(),
@@ -234,6 +261,9 @@ def build_regime_leverage_trend(
                 "spy_price_usd": spy_price,
                 "usdjpy_rate": usdjpy,
                 "stop_cushion": cushion,
+                "position_value_jpy": position,
+                "leverage": leverage,
+                "net_cash_jpy": net_cash,
             }
         )
     df = pd.DataFrame(records, columns=_COLUMNS)
