@@ -92,6 +92,25 @@ class TestApplyQualityGate(unittest.TestCase):
             result = apply_quality_gate(cands)
         self.assertEqual([c.symbol for c in result], ["AAPL_LIKE"])
 
+    def test_negative_debt_to_equity_excluded(self):
+        """D/E が負（自己資本がマイナス）なら、ROE が高くても除外される（#3894）。"""
+        cands = [_candidate("GOOD"), _candidate("NEGEQ")]
+        fmap = {
+            ("us", "GOOD"): _fund(),
+            ("us", "NEGEQ"): _fund(debt_to_equity=-50.0, roe=0.30),
+        }
+        with _patch_loader(fmap):
+            result = apply_quality_gate(cands)
+        self.assertEqual([c.symbol for c in result], ["GOOD"])
+
+    def test_zero_debt_to_equity_passes(self):
+        """D/E が 0（無借金）の銘柄は今までどおり通る（#3894）。"""
+        cands = [_candidate("NODEBT")]
+        fmap = {("us", "NODEBT"): _fund(debt_to_equity=0.0)}
+        with _patch_loader(fmap):
+            result = apply_quality_gate(cands)
+        self.assertEqual([c.symbol for c in result], ["NODEBT"])
+
     def test_large_cap_excluded(self):
         """時価総額が上限超なら除外される。"""
         cands = [_candidate("BIG")]
