@@ -48,6 +48,8 @@ def _passes_hard_gate(
     ゲート対象フィールドが欠損（None/NaN）の場合は検証不能とみなし除外する。
     DB の NULL は ``load_fundamentals`` を通ると NaN で届き、NaN はどの比較も偽に
     なるため、None と同じく明示して落とす。
+    D/E が負のときは自己資本がマイナスで、D/E も ROE も質の悪さを良さとして読むため、
+    欠損と同じく検証不能として落とす（#3894）。D/E が 0 の無借金は通す。
     """
     revenue_cagr = fund.get("revenue_cagr_3y")
     roe = fund.get("roe")
@@ -58,7 +60,7 @@ def _passes_hard_gate(
         return False
     if roe is None or pd.isna(roe) or roe < min_roe:
         return False
-    if de is None or pd.isna(de) or de > max_debt_to_equity:
+    if de is None or pd.isna(de) or de < 0 or de > max_debt_to_equity:
         return False
     if market_cap is None or pd.isna(market_cap) or market_cap > max_market_cap:
         return False
