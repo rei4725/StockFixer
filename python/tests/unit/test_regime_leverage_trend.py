@@ -30,6 +30,9 @@ _COLUMNS = [
     "spy_price_usd",
     "usdjpy_rate",
     "stop_cushion",
+    "position_value_jpy",
+    "leverage",
+    "net_cash_jpy",
 ]
 
 
@@ -117,11 +120,12 @@ def test_build_trend_day_without_position_leaves_change_empty():
     markdown_lines = format_regime_leverage_trend_markdown(df).splitlines()
     assert markdown_lines[2] == (
         "| 2026-11-17 | 1 | noop | weekly_noop | weekly_noop | 0.0000 | 1000000.0000 |  |  |  |  |"
-        " 600.0000 | 150.0000 |  |"
+        " 600.0000 | 150.0000 |  | 0.0000 | 0.0000 | 1000000.0000 |"
     )
     csv_lines = df.to_csv(index=False).splitlines()
     assert csv_lines[1] == (
         "2026-11-17,1,noop,weekly_noop,weekly_noop,0.0,1000000.0,,,," + ",600.0,150.0,"
+        ",0.0,0.0,1000000.0"
     )
 
 
