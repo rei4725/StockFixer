@@ -13,6 +13,7 @@ import psycopg
 from src.utils.data_path_utils import get_watchlist_path
 from src.utils.db._bulk import bulk_insert
 from src.utils.db._connection import _db_connection
+from src.utils.db._feature_table_buffer import FeatureTableBuffer
 from src.utils.db._read import coerce_object_numeric_columns
 from src.utils.db.rule_results import load_open_position_symbols
 from src.utils.db.symbol_master import guess_market
@@ -144,23 +145,27 @@ def load_all_stock_features() -> pd.DataFrame:
     Returns:
         全データを結合した DataFrame（market, symbol 列付き）
     """
-    frames: list[pd.DataFrame] = []
+    table: Optional[FeatureTableBuffer] = None
     with _db_connection() as con:
         try:
-            with con.transaction(), con.cursor(name="load_all_stock_features") as cur:
-                cur.execute("SELECT * FROM stock_features ORDER BY market, symbol, row_num")
-                columns = [d.name for d in cur.description or []]
-                while rows := cur.fetchmany(_LOAD_ALL_FETCH_ROWS):
-                    frames.append(_shrink_feature_chunk(pd.DataFrame(rows, columns=columns)))
+            with con.transaction():
+                counted = con.execute("SELECT count(*) FROM stock_features").fetchone()
+                with con.cursor(name="load_all_stock_features") as cur:
+                    cur.execute("SELECT * FROM stock_features ORDER BY market, symbol, row_num")
+                    columns = [d.name for d in cur.description or []]
+                    while rows := cur.fetchmany(_LOAD_ALL_FETCH_ROWS):
+                        chunk = _shrink_feature_chunk(pd.DataFrame(rows, columns=columns))
+                        if table is None:
+                            table = FeatureTableBuffer(chunk, int(counted[0]) if counted else 0)
+                        table.append(chunk)
         except Exception as e:
             logger.error(f"stock_features 全件読み込み失敗: {e}", exc_info=True)
             return pd.DataFrame()
 
-    if not frames:
+    if table is None:
         return pd.DataFrame()
 
-    df = pd.concat(frames, ignore_index=True)
-    frames.clear()
+    df = table.to_frame()
     logger.info(f"DB読み込み完了: stock_features ({len(df)}行)")
     return df
 

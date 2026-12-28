@@ -2,6 +2,7 @@
 
 from typing import Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 _TRIAL_MODEL_SUFFIXES = ("_challenger", "_candidate")
@@ -10,6 +11,12 @@ _TRIAL_MODEL_SUFFIXES = ("_challenger", "_candidate")
 def is_trial_model(model_name: str) -> bool:
     """challenger と夜間の候補の名前なら True（#1774）。"""
     return model_name.endswith(_TRIAL_MODEL_SUFFIXES)
+
+
+def date_order(dates: pd.Series) -> np.ndarray:
+    """日付の順（同じ日付の中は今の並び、日付の分からない行は先頭）に並べる行の位置。"""
+    day = pd.Series(pd.to_datetime(dates.to_numpy(), errors="coerce"))
+    return day.sort_values(kind="stable", na_position="first").index.to_numpy()
 
 
 def sort_by_date(
@@ -24,8 +31,11 @@ def sort_by_date(
     if dates is None:
         return X, y, None
     day = pd.Series(pd.to_datetime(pd.Series(dates).to_numpy(), errors="coerce"))
-    order = day.sort_values(kind="stable", na_position="first").index.to_numpy()
-    X = X.iloc[order].reset_index(drop=True)
+    order = date_order(day)
+    # もう日付の順なら、大きな X を同じ並びで写し直さない（#3918）
+    if not np.array_equal(order, np.arange(len(X))):
+        X = X.iloc[order]
+    X = X.reset_index(drop=True)
     y = y.iloc[order].reset_index(drop=True)
     return X, y, day.iloc[order].reset_index(drop=True)
 
