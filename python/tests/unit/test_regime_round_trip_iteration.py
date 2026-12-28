@@ -6,7 +6,7 @@ from typing import Optional
 
 import pytest
 
-from src.reporting.regime_leverage_trend import (
+from src.reporting.regime_leverage_round_trips import (
     entry_equity_jpy,
     iter_regime_round_trips,
 )

@@ -8,9 +8,9 @@ import pytest
 import run_regime_leverage_trend
 from tests.unit.test_regime_leverage_summary import _SUMMARY_COLUMNS, _rows
 
+from src.reporting.regime_leverage_round_trips import build_regime_leverage_round_trips
 from src.reporting.regime_leverage_trend import (
     build_regime_leverage_equity_series,
-    build_regime_leverage_round_trips,
     build_regime_leverage_summary,
 )
 
