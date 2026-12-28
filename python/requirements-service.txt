@@ -11,6 +11,6 @@ opentelemetry-api!=1.46.0,>=1.46.2  # 1.46.0 だけ get_logger の任意の引�
 # 使うこと（本体側を更新する際はこちらも同時に更新する）。
 scikit-learn==1.10.0
 lightgbm==4.7.0
-xgboost==3.4.1
+xgboost==3.5.0
 pandas>=3.1.1,<4
 joblib>=1.6.0

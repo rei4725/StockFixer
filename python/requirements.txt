@@ -8,7 +8,7 @@ yfinance==1.9.0
 scikit-learn==1.10.0
 scipy>=1.18.1
 lightgbm==4.7.0
-xgboost==3.4.1
+xgboost==3.5.0
 requests==2.34.2
 httpx==0.29.0
 matplotlib==3.11.2
@@ -22,7 +22,7 @@ discord.py==2.7.1
 ta==0.11.0
 duckdb==2.0.1
 psycopg[binary,pool]>=3.3.10
-apscheduler==3.11.3
+apscheduler==3.11.4
 plotly>=7.2.0
 filelock>=4.7.0
 optuna>=5.1.0
