@@ -35,9 +35,11 @@ def _write_challenger(unified_dir, name: str, when: datetime) -> None:
 
 
 @pytest.fixture
-def models_dir(tmp_path):
+def models_dir(tmp_path, monkeypatch):
     (tmp_path / "models" / "unified").mkdir(parents=True)
     (tmp_path / "results").mkdir()
+    # 試みた印（#3915）も本物の results/ に書かない
+    monkeypatch.setenv("STOCKFIXER_RESULTS_DIR", str(tmp_path / "results"))
     with (
         patch("src.utils.data_path_utils.get_models_dir", return_value=str(tmp_path / "models")),
         patch(
@@ -198,6 +200,126 @@ def test_training_failure_is_logged_and_not_raised(models_dir, caplog):
     lock.release.assert_called_once()
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert errors and errors[-1].exc_info is not None
+
+
+def _attempt_dir(models_dir):
+    return models_dir / "results" / "weekly_training_attempt"
+
+
+def _write_attempt(models_dir, date_key: str, text: str = "{}") -> None:
+    """その日に学習を試みた印を置く。学習の途中でプロセスが消えた前の回の跡にあたる。"""
+    _attempt_dir(models_dir).mkdir(parents=True, exist_ok=True)
+    (_attempt_dir(models_dir) / f"{date_key}.json").write_text(text, encoding="utf-8")
+
+
+def _try_training(now=_BEFORE_DEADLINE, train_error=None, lock=None):
+    """ロックと学習を差し替えて入口を呼び、（結果, 学習のモック）を返す。"""
+    lock = lock if lock is not None else _lock_mock()
+    with (
+        patch("src.prediction.backtest_promotion.state.unified_model_lock", return_value=lock),
+        patch(
+            "src.orchestration.jobs.weekly_training._run_weekly_training_locked",
+            side_effect=train_error,
+        ) as train,
+    ):
+        return guarded.try_weekly_training_in_daily_run(now=now), train
+
+
+@pytest.mark.parametrize("text", ["{}", '{"attempted', ""], ids=["ok", "half_written", "empty"])
+def test_attempted_today_skips_training_and_warns(models_dir, caplog, text):
+    """同じ日の印があり済んでいなければ、08:10 の前でも学び直さない。中身が壊れていても同じ（#3915）。"""
+    _write_attempt(models_dir, "2026-12-08", text)
+    with caplog.at_level(logging.WARNING):
+        result, train = _try_training()
+    train.assert_not_called()
+    assert result.continue_daily_prediction is True
+    assert result.outcome is GuardedWeeklyTrainingOutcome.ALREADY_ATTEMPTED
+    assert any(
+        r.levelno == logging.WARNING and "今日はもう試みた" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_attempt_date_is_jst_not_utc(models_dir):
+    """印の日付は JST で決める。火曜の朝の回は UTC では月曜である（#3915）。"""
+    utc_now = datetime(2026, 12, 7, 22, 55, tzinfo=timezone.utc)
+    result, train = _try_training(now=utc_now)
+    train.assert_called_once_with()
+    assert [p.name for p in _attempt_dir(models_dir).iterdir()] == ["2026-12-08.json"]
+
+
+@pytest.mark.parametrize("date_key", ["2026-12-01", "2026-12-07", None])
+def test_no_attempt_today_trains(models_dir, date_key):
+    """印が前の週・前の日のもの、または無いときは今までどおり学習する（#3915）。"""
+    if date_key is not None:
+        _write_attempt(models_dir, date_key)
+    result, train = _try_training()
+    assert result.outcome is GuardedWeeklyTrainingOutcome.TRAINED
+    train.assert_called_once_with()
+
+
+def test_attempt_is_marked_before_training_starts(models_dir):
+    """学習が始まった時点で印がもうある。途中でプロセスが消えても次の回に残る（#3915）。"""
+    seen = []
+
+    def _train():
+        seen.append((_attempt_dir(models_dir) / "2026-12-08.json").exists())
+
+    _try_training(train_error=_train)
+    assert seen == [True]
+
+
+def test_no_mark_when_training_is_not_entered(models_dir):
+    """済んでいる・時刻を過ぎた・ロックが取れない回は学習に入らないので、印を書かない（#3915）。"""
+    _try_training(now=datetime(2026, 12, 8, 8, 10, tzinfo=_JST))
+    _try_training(lock=_lock_mock(Timeout("busy")))
+    with patch.object(guarded, "_weekly_training_done_this_week", return_value=True):
+        _try_training()
+    assert not _attempt_dir(models_dir).exists()
+
+
+def test_failed_training_is_not_retried_on_the_same_day(models_dir):
+    """学習が例外で落ちた後も、同じ日の日次の道では学び直さない（#3915）。"""
+    first, _ = _try_training(train_error=RuntimeError("boom"))
+    second, train = _try_training(now=_BEFORE_DEADLINE + timedelta(minutes=10))
+    assert first.outcome is GuardedWeeklyTrainingOutcome.FAILED
+    train.assert_not_called()
+    assert second.continue_daily_prediction is True
+
+
+def test_unreadable_attempt_skips_training_and_continues(models_dir, caplog):
+    """印が在るか確かめられなければ、予想を守る側に倒して学習せずに進む（#3915）。"""
+    with (
+        patch.object(guarded, "_attempt_path", side_effect=PermissionError("denied")),
+        caplog.at_level(logging.WARNING),
+    ):
+        result, train = _try_training()
+    train.assert_not_called()
+    assert result.continue_daily_prediction is True
+    assert any("印を読めず" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_unwritable_attempt_still_trains_and_continues(models_dir, caplog):
+    """印が無いと分かっていて書けないだけなら、WARNING を出して今までどおり学習する（#3915）。"""
+    lock = _lock_mock()
+    with (
+        patch.object(guarded, "write_json_atomic", side_effect=OSError("disk full")),
+        caplog.at_level(logging.WARNING),
+    ):
+        result, train = _try_training(lock=lock)
+    train.assert_called_once_with()
+    assert result.outcome is GuardedWeeklyTrainingOutcome.TRAINED
+    assert result.continue_daily_prediction is True
+    lock.release.assert_called_once()
+    assert any("印を書けず" in r.getMessage() and r.exc_info for r in caplog.records)
+
+
+def test_cron_trains_even_if_attempted_today(models_dir):
+    """cron の回は印を見ない。同じ日の印があっても、済んでいなければ学習する（#3915）。"""
+    _write_attempt(models_dir, guarded.now_jst().strftime("%Y-%m-%d"))
+    with patch("src.orchestration.jobs.weekly_training.run_weekly_training") as train:
+        assert guarded.run_weekly_training_unless_done() is True
+    train.assert_called_once_with()
 
 
 def test_trains_when_not_done_before_deadline_and_lock_free(models_dir):
