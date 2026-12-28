@@ -9,7 +9,11 @@ from typing import Optional
 import pandas as pd
 
 from src.domain.ports import PredictionResultRepository
+from src.prediction import challenger_window
 from src.prediction.db import prediction_results as _results
+from src.utils.logger import get_logger
+
+logger = get_logger(__name__)
 
 
 class PostgresPredictionResultRepository(PredictionResultRepository):
@@ -36,4 +40,13 @@ class PostgresPredictionResultRepository(PredictionResultRepository):
         return _results.load_latest_predictions_by_market(market)
 
     def recent_h1_ratios(self, market: str, runs: int = 60) -> pd.DataFrame:
-        return _results.load_recent_h1_ratios(market, runs=runs)
+        # 入れ替え前のモデルの予想の振れを混ぜない。境が分からなければ None で絞らない（#3906）
+        since = challenger_window.current_production_changed_at()
+        history = _results.load_recent_h1_ratios(market, runs=runs, since=since)
+        logger.info(
+            "閾値の倍率に使う予想の系列: market=%s production の版の境=%s 回の数=%d",
+            market,
+            since,
+            history["predicted_at"].nunique(),
+        )
+        return history
