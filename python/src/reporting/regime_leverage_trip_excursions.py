@@ -1,7 +1,7 @@
 """紙のレジームレバレッジの往復ごとに、最大の含み損と損切りの線までの最小の余地を出す（#3390）。
 
 regime_leverage_log の行を読むだけで、判定・記録・損切りの値は変えない。往復の組み方は
-regime_leverage_trend.iter_regime_round_trips を往復の表と共に使う（#3664）。
+regime_leverage_round_trips.iter_regime_round_trips を往復の表と共に使う（#3664）。
 BC の独立の契約により trading の型は import せず、同じ名前の属性を持つ行を受け取る。
 """
 
@@ -9,12 +9,14 @@ from typing import Any, Iterable, Optional
 
 import pandas as pd
 
+from src.reporting.regime_leverage_round_trips import (
+    entry_equity_jpy,
+    iter_regime_round_trips,
+)
 from src.reporting.regime_leverage_trend import (
     RegimeLeverageLogRow,
     _change_from_entry,
     _stop_cushion,
-    entry_equity_jpy,
-    iter_regime_round_trips,
     to_jst_date,
 )
 from src.utils.logger import get_logger
