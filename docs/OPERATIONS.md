@@ -73,7 +73,8 @@ PR 作成前に以下を必ず実施する。
 | 銘柄別モデルディレクトリ | `python/models/[market]_[symbol]/` | `python/models/jp_7203/` |
 | 統合モデルディレクトリ | `python/models/unified/` | `python/models/unified/UnifiedStockXGBoost.joblib` |
 | データディレクトリ | `python/data/[market]_[symbol]/` | `python/data/jp_7203/` |
-| DB ファイル | `python/data/stockfixer.duckdb` | — |
+| DB | PostgreSQL（サービス `postgres`、コンテナ `stockfixer-postgres`、DB 名 `stockfixer`）。接続先は `DATABASE_URL` | — |
+| DB のバックアップ | `python/data/backups/<YYYYMMDD_HHMMSS>/stockfixer.dump`（最大5世代） | `python/data/backups/20261227_183000/stockfixer.dump` |
 
 ### モデル命名
 
@@ -417,6 +418,8 @@ Get-Content C:\src\StockFixer\Logs\redeploy.log -Tail 30
 
 Docker を使わずローカルで直接実行する場合。
 
+> `DATABASE_URL` が未設定だと、本番の DB ではなくテスト専用の `postgres-test`（127.0.0.1:5433）を読み書きする。本番の DB に書く処理は `docker exec stockfixer` で実行する。
+
 ```powershell
 cd C:\src\StockFixer\python
 
@@ -448,19 +451,22 @@ docker compose logs
 Test-Path python/.env
 ```
 
-### DB ロックエラー
+### 常駐コンテナと書き込みが重なるとき
 
-DuckDB は単一プロセスの排他書き込みロックを使用する。常駐コンテナを停止してから書き込み操作を行うこと。
+ふだんの手動実行は `docker exec` で直列に行えばよい。スケジューラーのジョブと重ねたくない長い書き込みは、常駐の `stockfixer` だけを止めて行う（`postgres` は動かしたままにする）。接続待ちやロックのエラーが出たときは「DB ロック競合エラー」を見る。
 
 ```powershell
+# 今動いているイメージの版に合わせる（未設定だと stockfixer:dev を使う）
+$env:VERSION = ((docker inspect stockfixer --format '{{.Config.Image}}') -split ':')[-1]
+
 # 常駐コンテナを停止
-docker compose stop
+docker compose stop stockfixer
 
 # 書き込みを伴う操作を実行
-docker compose run --rm stockfixer python run_data_creation.py --batch
+docker compose run --rm --no-deps stockfixer python run_data_creation.py --batch
 
 # 常駐コンテナを再開
-docker compose start
+docker compose start stockfixer
 ```
 
 ### 差分更新処理での競合回避（2026-03 反映）
@@ -470,7 +476,7 @@ docker compose start
 1. 並列フェーズ: データ取得・特徴量生成のみ（DB書き込みなし）
 2. 逐次フェーズ: `market_data_raw` と `stock_features` のDB保存
 
-この構成により、差分取得時の `market_data_raw` への `INSERT OR REPLACE` が並列で衝突するリスクを抑制する。
+PostgreSQL 自体は複数の書き手を受け付けるが、`upsert_stock_features()` が DELETE→INSERT のトランザクションの中で `ALTER TABLE stock_features ADD COLUMN` を流すことがあり、並列に書くと表のロックで待ち合うかデッドロックする。接続のプールも1プロセス最大4本しかない。そのため、バッチの書き込みは `write_batch_to_db()` が1本のスレッドで順に行う。
 
 運用上の注意:
 
@@ -492,33 +498,38 @@ docker builder prune -f
 
 | ホスト側パス | コンテナ内パス | 内容 |
 |---|---|---|
-| `python/data/` | `/app/data/` | DuckDB、銘柄別サブディレクトリ |
+| `postgres_data`（名前付きボリューム） | `postgres` コンテナの `/var/lib/postgresql/data` | 本番の PostgreSQL のデータ |
+| `python/data/` | `/app/data/` | DB のバックアップ（`backups/`）、銘柄別サブディレクトリ |
 | `python/models/` | `/app/models/` | 学習済みモデル（.joblib） |
 | `python/results/` | `/app/results/` | 予測結果 |
 | `Logs/` | `/app/logs/` | ログファイル（stockfixer.log 等） |
 
 > `data/` `models/` `results/` `logs/` は `.dockerignore` でイメージから除外し、bind mount で永続化している。
 
+> `docker compose down -v` は `postgres_data` を消し、本番の DB が失われる。`-v` を付けないこと。
+
 ---
 
-## DuckDB ロック競合エラー
+## DB ロック競合エラー
 
 ### 症状
-- エラーメッセージ: `IOException: Could not set lock on file 'python/data/stockfixer.duckdb'`
-- または: `RuntimeError: DuckDB書き込みロック取得タイムアウト`
-- スケジューラー稼働中に手動スクリプトを実行したときに発生
+- エラーメッセージ: `DbLockTimeoutError: PostgreSQLコネクションプールからの接続取得がタイムアウトしました (30.0秒)`
+- または: エラーは出ないまま、書き込みの処理が進まない
 
 ### 原因
-複数の Python プロセスが同時に DuckDB の読み書き接続を取得しようとしている。
+- PostgreSQL が止まっている
+- 1つのプロセスの中で、プールの接続（最大4本）が使い切られている
+- 書き込みが重なり、PostgreSQL の表のロックを待っている（スケジューラー稼働中の手動実行で起きやすい）
 
 ### 復旧手順
-1. 実行中の run_*.py を中断する（Ctrl+C）
-2. スケジューラーのジョブが完了するまで待機（`docker compose logs -f` で確認）
-3. ロックファイルが残っている場合は削除する:
+1. PostgreSQL が応答するか確かめる。応答しなければ `docker compose up -d postgres` で起動する:
    ```powershell
-   Remove-Item python\data\stockfixer.duckdb.lock -ErrorAction SilentlyContinue
+   docker compose exec postgres pg_isready -U stockfixer -d stockfixer
    ```
-4. 再実行する
+2. 手動で実行中の run_*.py を中断する（Ctrl+C）
+3. スケジューラーのジョブが完了するまで待機（`docker compose logs -f stockfixer` で確認）
+4. 待っても外れなければ、`docs/RUNBOOK_DEPLOY.md` の「5. DB ロック競合時の復旧手順（NF-601）」で、原因の接続を `pg_stat_activity` から探して切る
+5. 再実行する
 
 ### 予防
 - `docs/RUNBOOK_DEPLOY.md` の「単一プロセス制約」に従う
@@ -526,4 +537,4 @@ docker builder prune -f
 
 ---
 
-*Last updated: 2026-03-16*
+*Last updated: 2026-12-29*

@@ -73,11 +73,18 @@ docker exec stockfixer python run_scheduler.py --run-now paper
    Get-Content Logs\stockfixer.log -Tail 100
    ```
 
-2. DuckDB 接続確認（ロック障害の疑い）
+2. DB の接続確認（DB の停止・ロック障害の疑い）
    ```powershell
-   Test-Path python\data\stockfixer.duckdb.lock
+   # PostgreSQL が応答するか
+   docker compose exec postgres pg_isready -U stockfixer -d stockfixer
+
+   # 接続待ちのエラーが出ているか
+   Get-Content Logs\stockfixer_error.log -Tail 200 | Select-String "DbLockTimeoutError"
+
+   # ほかの接続のロックを待っている処理があるか（0 行なら無い）
+   docker compose exec postgres psql -U stockfixer -d stockfixer -c "SELECT pid, pg_blocking_pids(pid) AS blocked_by, xact_start, left(query, 80) AS query FROM pg_stat_activity WHERE datname = 'stockfixer' AND cardinality(pg_blocking_pids(pid)) > 0"
    ```
-   ロックファイルが残存している場合 → 「DuckDB ロック競合」の対処を適用
+   どれかに当たる場合 → 「DB ロック競合」の対処を適用。どれにも当たらなければ DB は原因ではないとみて次へ進む
 
 3. yfinance 疎通確認
    ```powershell
@@ -134,27 +141,37 @@ docker exec stockfixer python run_scheduler.py --run-now daily
 
 ## 既知の障害パターン
 
-### DuckDB ロック競合
+### DB ロック競合
 
 **症状**
 ```
-IOException: Could not set lock on file 'python/data/stockfixer.duckdb'
-RuntimeError: DuckDB書き込みロック取得タイムアウト
+DbLockTimeoutError: PostgreSQLコネクションプールからの接続取得がタイムアウトしました (30.0秒): ...
 ```
+または、エラーは出ないまま書き込みの処理が進まない。
 
 **原因**  
-複数の Python プロセスが同時に DuckDB への書き込み接続を取得しようとしている。スケジューラー稼働中に手動で `run_*.py` を実行した場合に発生しやすい。
+次のどれかである。
+- PostgreSQL が止まっていて、プールが接続を作れない
+- 1つのプロセスの中で、プールの接続（最大4本）が使い切られている
+- 書き込みが重なり、PostgreSQL の表のロックを待っている。スケジューラー稼働中に手動で `run_*.py` を実行した場合に発生しやすい
 
 **復旧手順**
-1. 手動実行中のスクリプトを中断する（Ctrl+C）
-2. スケジューラーのジョブ完了を待つ（`docker compose logs -f` で確認）
-3. ロックファイルが残存している場合は削除する
-   ```powershell
-   Remove-Item python\data\stockfixer.duckdb.lock -ErrorAction SilentlyContinue
-   ```
-4. 操作を再実行する
+1. `docker compose exec postgres pg_isready -U stockfixer -d stockfixer` を確かめる。応答しなければ `docker compose up -d postgres` で起動する
+2. 手動実行中のスクリプトを中断する（Ctrl+C）
+3. スケジューラーのジョブ完了を待つ（`docker compose logs -f stockfixer` で確認）
+4. 待っても外れなければ、`docs/RUNBOOK_DEPLOY.md` の「5. DB ロック競合時の復旧手順（NF-601）」で、原因の接続を `pg_stat_activity` から探して切る
+5. 操作を再実行する
 
-詳細は `docs/OPERATIONS.md` の「DuckDB ロック競合エラー」および `docs/LOCK_DETECTION_GUIDE.md` を参照。
+---
+
+### DB の記録の破損・消失
+
+**症状**  
+紙の口座の注文・残高・評価額などの行が消えている、または表が読めない。
+
+**復旧手順**
+1. `docker compose stop stockfixer` で書き込みを止める
+2. `docs/RUNBOOK_DEPLOY.md` の「4. バックアップのリストア手順（NF-602）」に従い、`python/data/backups/` の dump から戻す。今の表は消え、dump より後の約定と評価額は戻らない
 
 ---
 
@@ -323,10 +340,10 @@ joblib.externals.loky.process_executor.TerminatedWorkerError
 
 ## 関連ドキュメント
 
-- [OPERATIONS.md](OPERATIONS.md) — 日常運用手順・DuckDB ロック対処
-- [RUNBOOK_DEPLOY.md](RUNBOOK_DEPLOY.md) — デプロイ手順・単一プロセス制約
-- [LOCK_DETECTION_GUIDE.md](LOCK_DETECTION_GUIDE.md) — DuckDB ロック問題の自動検出
+- [OPERATIONS.md](OPERATIONS.md) — 日常運用手順・DB ロック競合エラーの対処
+- [RUNBOOK_DEPLOY.md](RUNBOOK_DEPLOY.md) — デプロイ手順・単一プロセス制約・DB のリストア
+- [LOCK_DETECTION_GUIDE.md](LOCK_DETECTION_GUIDE.md) — 並行処理のコードの検出ガイド（PostgreSQL への切り替え前の記述。障害の復旧には使わない）
 
 ---
 
-*Last updated: 2026-05-10*
+*Last updated: 2026-12-29*
