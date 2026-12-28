@@ -1,21 +1,25 @@
 """日次の道から週の学習を試みる入口（#2844、親 #2834 の段1）。
 
 週の学習を日次の道の採点の後・予想の前に回すための呼び口である。火曜の日次の道が
-weekly_training_stage_in_daily_run から呼ぶ（#2845）。8:50 の発注の予想を遅らせず、学習の失敗で日次の予想を止めないように、次の4つでは
+weekly_training_stage_in_daily_run から呼ぶ（#2845）。8:50 の発注の予想を遅らせず、学習の失敗で日次の予想を止めないように、次の5つでは
 学習せずに戻る。
 
 1. その週の学習がもう済んでいる
 2. 決めた時刻（JST）を過ぎている
-3. 統合モデルのロックが待たずに取れない
-4. 学習が例外で落ちた（外に投げず error で記す）
+3. 同じ日（JST）にもう試みた印があり、済んでいない（前の回が学習の途中で消えたか落ちた。#3915）
+4. 統合モデルのロックが待たずに取れない
+5. 学習が例外で落ちた（外に投げず error で記す）
 
 どの場合も、戻り値の continue_daily_prediction は True で、呼び手は日次の予想へ進める。
 """
 
+import os
 from datetime import datetime, time
 from typing import Optional
 
 from src.orchestration.types import GuardedWeeklyTrainingOutcome, GuardedWeeklyTrainingResult
+from src.utils.atomic_json import write_json_atomic
+from src.utils.data_path_utils import get_results_dir
 from src.utils.japan_time import now_jst, to_jst
 from src.utils.logger import get_logger
 
@@ -28,6 +32,38 @@ WEEKLY_TRAINING_DEADLINE_JST = time(8, 10)
 # 日次の道で週の学習を試みる曜日（JST の火曜。datetime.weekday の値）。火曜に学べば、
 # 次の火曜の [2/6] の後の比べが火〜月の5回の予想を見る（#2845）
 WEEKLY_TRAINING_WEEKDAY_JST = 1
+
+# 日次の道で学習を試みた印の置き場（results/ の下）。ホストに残るので、コンテナの起き直しで消えない
+WEEKLY_TRAINING_ATTEMPT_SUBDIR = "weekly_training_attempt"
+
+
+def _attempt_path(now: datetime) -> str:
+    """now の日（JST）の、学習を試みた印のパスを返す。"""
+    name = f"{to_jst(now).strftime('%Y-%m-%d')}.json"
+    return os.path.join(get_results_dir(), WEEKLY_TRAINING_ATTEMPT_SUBDIR, name)
+
+
+def _attempted_today(now: datetime) -> bool:
+    """同じ日（JST）に日次の道で学習を試みた印があれば True を返す（#3915）。
+
+    ファイルが在るかだけを見て中身は読まないので、書きかけでも印と数える。在るかを
+    確かめられないときは、その日の予想を守るため試みたと数え、学習は cron の回に任せる。
+    """
+    try:
+        os.stat(_attempt_path(now))
+    except FileNotFoundError:
+        return False
+    except Exception:
+        logger.warning("日次の道の週の学習: 今日試みた印を読めず、試みたと数える", exc_info=True)
+    return True
+
+
+def _mark_attempt(now: datetime) -> None:
+    """学習に入る直前に、その日（JST）の印を書く。書けなくても学習と予想は止めない（#3915）。"""
+    try:
+        write_json_atomic(_attempt_path(now), {"attempted_at": to_jst(now).isoformat()})
+    except Exception:
+        logger.warning("日次の道の週の学習: 今日試みた印を書けず。学習は続ける", exc_info=True)
 
 
 def _weekly_training_done_this_week() -> bool:
@@ -65,7 +101,8 @@ def try_weekly_training_in_daily_run(
 ) -> GuardedWeeklyTrainingResult:
     """日次の道の中で週の学習を試みる。学習できないときは学習せずに戻る（#2844）。
 
-    now は時刻の線と比べる時刻（省略すると今の JST）。済んだかの判定は今の時刻で行う。
+    now は時刻の線と比べ、試みた印の日付を決める時刻（省略すると今の JST）。済んだかの
+    判定は今の時刻で行う。
     cron の weekly_model_training とは別の入口で、そちらの動きは変えない。
     """
     from filelock import Timeout
@@ -86,6 +123,14 @@ def try_weekly_training_in_daily_run(
         )
         return GuardedWeeklyTrainingResult(GuardedWeeklyTrainingOutcome.PAST_DEADLINE)
 
+    if _attempted_today(current):
+        logger.warning(
+            "日次の道の週の学習: 今日はもう試みたが済んでいないので学び直さず予想へ進む。"
+            "学習は cron の回に任せる now=%s",
+            to_jst(current).isoformat(),
+        )
+        return GuardedWeeklyTrainingResult(GuardedWeeklyTrainingOutcome.ALREADY_ATTEMPTED)
+
     lock = state.unified_model_lock()
     try:
         lock.acquire(timeout=0)
@@ -94,6 +139,7 @@ def try_weekly_training_in_daily_run(
         return GuardedWeeklyTrainingResult(GuardedWeeklyTrainingOutcome.LOCK_BUSY)
 
     try:
+        _mark_attempt(current)
         weekly_training._run_weekly_training_locked()
     except Exception:
         logger.error("日次の道の週の学習が落ちた。日次の予想は続ける", exc_info=True)
