@@ -96,7 +96,8 @@ class PredictionResultRepository(ABC):
     def recent_h1_ratios(self, market: str, runs: int = 60) -> pd.DataFrame:
         """銘柄ごとの直近の回の h1 の予想変化率（symbol, predicted_at, diff_ratio）を返す。
 
-        閾値の倍率（#3854）に使う。既定は空で、倍率は 1.0 になる。
+        閾値の倍率（#3854）に使う。実装は、今の production の版の境より後の回だけを返す
+        （境が分からなければ絞らない。#3906）。既定は空で、倍率は 1.0 になる。
         """
         return pd.DataFrame(columns=["symbol", "predicted_at", "diff_ratio"])
 
