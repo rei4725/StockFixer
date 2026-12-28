@@ -56,7 +56,7 @@ COMBINED = "combined"
 
 
 def _gap_row(base: dict[str, Any], rule: str, direction: str, entry: dict) -> dict:
-    row = dict(base, rule=str(rule), direction=direction)
+    row: dict[str, Any] = dict(base, rule=str(rule), direction=direction)
     for metric in _NUMERIC:
         if metric != "gap":
             row[metric] = finite_number(entry.get(metric))
