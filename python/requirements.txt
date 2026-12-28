@@ -21,7 +21,7 @@ lxml>=6.2.1
 discord.py==2.7.1
 ta==0.11.0
 duckdb==2.0.1
-psycopg[binary,pool]>=3.3.10
+psycopg[binary,pool]>=3.3.11
 apscheduler==3.11.4
 plotly>=7.2.0
 filelock>=4.7.0
