@@ -1,22 +1,24 @@
 # デプロイ Runbook
 
-## 重要制約: Docker 単一プロセス起動
+## 重要制約: 単一プロセス制約（DB への書き込みは直列）
 
-**DuckDB は1ファイルにつき読み書き接続を1つしか許可しない。**
-本システムでは以下の制約を必ず守ること。
+本番の DB は PostgreSQL（compose のサービス `postgres`、コンテナ名 `stockfixer-postgres`、DB 名・利用者名とも `stockfixer`）である。
+**PostgreSQL 自体は複数の書き手を受け付けるが、バッチの書き込みは直列に1本ずつ行う。** 理由は次の2つ。
+
+- `upsert_stock_features()` は、DELETE→INSERT のトランザクションの中で `ALTER TABLE stock_features ADD COLUMN` を流すことがある。書き手が並ぶと、表のロックで待ち合うかデッドロックする
+- 接続のプールは1プロセスにつき最大4本（`max_size=4`）で、空きを30秒待っても取れないと `DbLockTimeoutError` になる
 
 ### NG パターン（絶対禁止）
-- Docker コンテナ稼働中に ホストの Python から run_*.py を直接実行する
-- 複数の docker-compose サービスが同一 stockfixer.duckdb を読み書きする
-- `docker exec` で複数の run_*.py を同時並行起動する
+- `docker exec` で書き込みを伴う run_*.py を同時に複数起動する
+- スケジューラーのバッチが走っている間に、書き込みを伴う run_*.py を重ねて起動する
+- 本番の DB に書くつもりで、ホストの Python から run_*.py を直接実行する（`DATABASE_URL` が未設定だと、本番ではなくテスト専用の `postgres-test`（127.0.0.1:5433）につながる）
 
 ### OK パターン
-- コンテナ停止後にホストで run_*.py を実行する
 - `docker exec stockfixer python run_*.py`（直列1本ずつ）
-- 読み取り専用スクリプトはホストから並行実行可
+- 読み取りだけの処理は並行して実行できる
 
-### ロック状態の確認
-`python/data/stockfixer.duckdb.lock` が存在する場合、プロセスが DB を使用中。
+### DB の使用状況の確認
+ロックはファイルではなく PostgreSQL の中にある。`pg_isready` と `pg_stat_activity` で見る（「5-2. 原因の特定」）。
 
 ---
 
@@ -241,31 +243,82 @@ Get-Content Logs\stockfixer_error.log -Tail 100
 
 ## 4. バックアップのリストア手順（NF-602）
 
-DuckDB データ（`python/data/stockfixer.duckdb`）および学習済みモデル（`python/models/`）のリストア手順。
+PostgreSQL のデータおよび学習済みモデル（`python/models/`）のリストア手順。
 
-### 4-1. リストア前の確認
+バックアップは `python/src/orchestration/backup_pipeline.py` が毎日 `pg_dump -Fc` で取り、`python/data/backups/<YYYYMMDD_HHMMSS>/stockfixer.dump` に最大5世代残す（コンテナの中では `/app/data/backups/`）。フォルダ名の時刻はコンテナの時計で、UTC である。
+
+> **注意（戻す前に必ず読む）**
+> - 4-2 の手順5は、**今の表を消して dump の中身に置き換える**
+> - **dump を取った時刻より後の約定・残高・評価額・予測は戻らない**
+> - `python/results/` のファイル（スケジューラーの状態、週の成績など）は dump に入っておらず、今のまま残る。DB とは時点がずれる
+> - dump を最初から最後まで戻す通しの復元は、まだ誰も試していない。確かめてあるのは `pg_restore --list` で読めることまでである
+> - `pg_restore` は必ず `stockfixer` コンテナのものを使う。`postgres` コンテナの v16 の `pg_restore` では、v17 の `pg_dump` が作った dump を読めない。詳しくは [postgres_cutover.md](runbooks/postgres_cutover.md) の「pg_dumpバックアップの復元手順」
+
+### 4-1. dump を選び、読めるか確かめる
 
 ```powershell
-# コンテナを停止してから操作する
-docker compose stop
+cd C:\src\StockFixer
 
-# 現在の DB ファイルサイズ確認
-Get-Item python\data\stockfixer.duckdb | Select-Object Name, Length, LastWriteTime
+# 今動いているイメージの版に合わせる（未設定だと compose run が stockfixer:dev を使う）
+$env:VERSION = ((docker inspect stockfixer --format '{{.Config.Image}}') -split ':')[-1]
+
+# dump の一覧。大きさが前後の世代とかけ離れていないかも見る
+Get-ChildItem python\data\backups -Recurse -Filter stockfixer.dump | Select-Object FullName, Length, LastWriteTime
+
+# 戻す世代のフォルダ名を入れる（以降の手順で使う）
+$gen = "<YYYYMMDD_HHMMSS>"
+
+# 目次が読めるか
+docker compose run --rm --no-deps stockfixer pg_restore --list "/app/data/backups/$gen/stockfixer.dump"
+
+# 中身を最後まで読めるか（DB には触らない）。終了コード 0 を確認する
+docker compose run --rm --no-deps stockfixer pg_restore -f /dev/null "/app/data/backups/$gen/stockfixer.dump"
+$LASTEXITCODE
 ```
 
-### 4-2. DuckDB ファイルのリストア
+目次に `paper_orders`・`paper_balance`・`paper_positions`・`regime_leverage_log` の `TABLE DATA` があることを確認する。
 
-```powershell
-# バックアップファイルの場所確認
-Get-ChildItem python\data -Filter "*.duckdb.bak*"
+### 4-2. PostgreSQL のリストア
 
-# リストア（既存ファイルをバックアップしてから上書き）
-$timestamp = Get-Date -Format "yyyyMMdd_HHmmss"
-Rename-Item python\data\stockfixer.duckdb "stockfixer.duckdb.broken_$timestamp"
+4-1 と同じ PowerShell の窓で続ける（`$env:VERSION` と `$gen` を使う）。
 
-# バックアップからリストア
-Copy-Item python\data\stockfixer.duckdb.bak python\data\stockfixer.duckdb
-```
+1. **自動デプロイを止める**（10分ごとに動き、develop が進んでいると復元の途中で `stockfixer` を起動する）。管理者の PowerShell で実行する
+   ```powershell
+   Disable-ScheduledTask -TaskName "StockFixer Auto Deploy"
+   ```
+   月曜 02:00 の `StockFixer Weekly Redeploy` と重なる時間も避ける。
+
+2. **書き手の `stockfixer` だけを止める**（`docker compose stop` だけだと `postgres` も止まり、復元できない）
+   ```powershell
+   docker compose stop stockfixer
+   docker compose exec postgres pg_isready -U stockfixer -d stockfixer
+   ```
+   `pg_isready` が `accepting connections` を返さなければ `docker compose up -d postgres` で起動する。それでも起動しないときは、この手順では直せない。`docker compose logs postgres` で原因を調べる。
+
+3. **今の状態の dump を取る**（戻し先を誤ったときの、唯一の戻り道になる）
+   ```powershell
+   $before = "pre_restore_$(Get-Date -Format 'yyyyMMdd_HHmmss').dump"
+   docker compose run --rm --no-deps stockfixer sh -c "pg_dump -Fc -f /app/data/backups/$before -d `$DATABASE_URL"
+   $LASTEXITCODE
+   Get-Item "python\data\backups\$before"
+   ```
+   `backups\` の直下のファイルは5世代の整理の対象にならないので、要らなくなったら手で消す。終了コードが 0 でなければ、壊れ方を調べるまで先へ進まない。`run_backup.py` は使わない（世代が1つ増え、いちばん古い dump が消える）。
+
+4. **ほかの接続が残っていないか見る**（残っていると、表を消すところで待たされる）
+   ```powershell
+   docker compose exec postgres psql -U stockfixer -d stockfixer -c "SELECT pid, application_name, state, xact_start, left(query, 80) AS query FROM pg_stat_activity WHERE datname = 'stockfixer' AND pid <> pg_backend_pid()"
+   ```
+
+5. **戻す（今の表が消える）**
+   ```powershell
+   docker compose run --rm --no-deps stockfixer sh -c "pg_restore --clean --if-exists -d `$DATABASE_URL /app/data/backups/$gen/stockfixer.dump"
+   $LASTEXITCODE
+   ```
+   接続先は、コンテナに設定済みの `DATABASE_URL` をそのまま使う。
+
+   v17 の `pg_restore` は v16 のサーバに無い設定 `transaction_timeout` を送り、`unrecognized configuration parameter "transaction_timeout"` のエラーを1件出して終了コード 1 になる見込みである（この環境では未確認）。**エラーがこの1件だけ**なら、残りは続けて戻っているので 4-4 へ進む。ほかのエラーがあれば、戻しきれていないものとして調べる。`--single-transaction` と `--exit-on-error` は、この1件で復元全体が止まるので付けない。
+
+   途中で失敗すると、一部の表だけが戻った状態になりうる。`stockfixer` は起動せず、原因を直して手順5をやり直すか、手順3の dump（`/app/data/backups/$before`）を同じ命令で戻す。
 
 ### 4-3. モデルファイルのリストア
 
@@ -276,61 +329,84 @@ Copy-Item -Recurse python\models.bak\* python\models\ -Force
 
 ### 4-4. リストア後の疎通確認
 
-```powershell
-# コンテナを再起動
-docker compose up -d
+`stockfixer` を起動する前に、表の行の数と、いちばん新しい記録の時刻を PostgreSQL で確かめる。
 
-# DB が読み取れるか確認
-docker exec stockfixer python -c "
-import duckdb
-con = duckdb.connect('data/stockfixer.duckdb', read_only=True)
-print(con.execute('SELECT COUNT(*) FROM stock_features').fetchone())
-con.close()
-"
+```powershell
+# 行の数（0 の表が無いか）
+docker compose exec postgres psql -U stockfixer -d stockfixer -c "SELECT 'stock_features' AS t, COUNT(*) FROM stock_features UNION ALL SELECT 'prediction_results', COUNT(*) FROM prediction_results UNION ALL SELECT 'paper_orders', COUNT(*) FROM paper_orders UNION ALL SELECT 'paper_positions', COUNT(*) FROM paper_positions UNION ALL SELECT 'paper_balance', COUNT(*) FROM paper_balance UNION ALL SELECT 'regime_leverage_log', COUNT(*) FROM regime_leverage_log"
+
+# 新しい記録の時刻が、選んだ dump の時刻の直前になっているか
+docker compose exec postgres psql -U stockfixer -d stockfixer -c "SELECT (SELECT MAX(created_at) FROM paper_orders) AS last_order, (SELECT MAX(executed_at) FROM regime_leverage_log) AS last_core"
+```
+
+`paper_positions` は、保有が無ければ 0 行で正しい。
+
+```powershell
+# 止めたコンテナをそのまま起動する
+docker compose start stockfixer
+docker compose logs --tail 50 stockfixer
 
 # 予測が動作するか確認
 docker exec stockfixer python run_predict.py --mode single --market us --symbol AAPL
+
+# 止めた自動デプロイを戻す（管理者の PowerShell）
+Enable-ScheduledTask -TaskName "StockFixer Auto Deploy"
 ```
+
+dump の後に足されたマイグレーションは、起動後の最初の DB 接続で自動で適用される。
 
 ### 4-5. ロールバック不可の場合（フルリビルド）
 
-バックアップが存在しない場合や破損が激しい場合は、データを再取得して再構築する。
+読める dump が1つも無い場合は、DB を空にしてデータを再取得する。
+
+> **注意**: 株価と特徴量は再取得できるが、**紙の口座の注文・残高・評価額と、過去の予測・採点の記録は二度と戻らない**。先に 4-1 の `$env:VERSION` の行と、4-2 の手順1〜3（自動デプロイと `stockfixer` の停止、今の状態の dump）を行う。この手順も通しでは試していない。
 
 ```powershell
-# DB を空状態に初期化（注意: 全データが消える）
-docker compose stop
-Remove-Item python\data\stockfixer.duckdb -ErrorAction SilentlyContinue
-Remove-Item python\data\stockfixer.duckdb.wal -ErrorAction SilentlyContinue
+# DB を作り直す（全データが消える）。接続が残っていると dropdb は失敗する
+docker compose exec postgres dropdb -U stockfixer stockfixer
+docker compose exec postgres createdb -U stockfixer stockfixer
 
-# コンテナ再起動後、全銘柄のデータを再取得
-docker compose up -d
+# 表を作る
+docker compose run --rm --no-deps stockfixer python -c "from src.utils.db import init_tables; init_tables()"
+
+# コンテナを起動し、全銘柄のデータを再取得
+docker compose start stockfixer
 docker exec stockfixer python run_data_creation.py --batch
 docker exec stockfixer python run_unified_model_training.py
+
+# 止めた自動デプロイを戻す（管理者の PowerShell）
+Enable-ScheduledTask -TaskName "StockFixer Auto Deploy"
 ```
 
 ---
 
-## 5. DuckDB ロック競合時の復旧手順（NF-601）
+## 5. DB ロック競合時の復旧手順（NF-601）
 
 ### 5-1. 症状
 
-```
-IOException: Could not set lock on file 'python/data/stockfixer.duckdb'
-RuntimeError: DuckDB書き込みロック取得タイムアウト
-```
+- 接続のプール（1プロセス最大4本）から30秒待っても接続を取れない
+  ```
+  DbLockTimeoutError: PostgreSQLコネクションプールからの接続取得がタイムアウトしました (30.0秒): ...
+  ```
+  `/health` は同じ待ちを2秒で打ち切り、DB の状態を `busy` と返す。`busy` は使用中を表し、それだけでは異常ではない
+- エラーは出ないが、書き込みの処理が進まない（PostgreSQL の中で、ほかの接続の表のロックを待っている）
 
 ### 5-2. 原因の特定
 
 ```powershell
-# ロックファイルの存在確認
-Test-Path python\data\stockfixer.duckdb.lock
+# PostgreSQL が応答するか。応答しなければ、ロックではなく DB の停止である（この場合も DbLockTimeoutError になりうる）
+docker compose exec postgres pg_isready -U stockfixer -d stockfixer
 
-# DuckDB を使用中のプロセスを確認
-Get-Process python -ErrorAction SilentlyContinue | Select-Object Id, ProcessName, StartTime
+# どの接続が何をしていて、誰を待っているか。blocked_by が空でない行が待たされている側
+docker compose exec postgres psql -U stockfixer -d stockfixer -c "SELECT pid, state, wait_event_type, pg_blocking_pids(pid) AS blocked_by, xact_start, left(query, 80) AS query FROM pg_stat_activity WHERE datname = 'stockfixer' ORDER BY xact_start"
 
 # スケジューラーのジョブ実行状況を確認
-docker compose logs --tail 50 | Select-String "開始|完了|ERROR"
+docker compose logs --tail 50 stockfixer | Select-String "開始|完了|ERROR"
 ```
+
+- `pg_isready` が応答しない → `docker compose logs postgres` を見て、`docker compose up -d postgres` で起動する
+- `blocked_by` に pid がある → その pid の行が原因の接続である。5-3 へ進む
+- どちらでもない → プールの4本を同じプロセスの処理が使い切っている。重なっているジョブを探す
 
 ### 5-3. 復旧手順
 
@@ -347,16 +423,15 @@ docker compose logs --tail 50 | Select-String "開始|完了|ERROR"
    docker compose logs -f | Select-String "完了|failed|ERROR"
    ```
 
-3. **ロックファイルが残存している場合は削除する**
+3. **待っても外れないときは、原因の接続を切る**
    ```powershell
-   # プロセスがすべて終了していることを確認してから実行
-   Remove-Item python\data\stockfixer.duckdb.lock -ErrorAction SilentlyContinue
-   Remove-Item python\data\stockfixer.duckdb.wal  -ErrorAction SilentlyContinue
+   # <PID> は 5-2 の blocked_by の値。その接続の書きかけのトランザクションは取り消される
+   docker compose exec postgres psql -U stockfixer -d stockfixer -c "SELECT pg_terminate_backend(<PID>)"
    ```
 
-4. **コンテナを再起動して正常状態に戻す**
+4. **それでも戻らなければ `stockfixer` を再起動する**（プールとその接続が作り直される。`postgres` は再起動しなくてよい）
    ```powershell
-   docker compose restart
+   docker compose restart stockfixer
 
    # 起動確認
    Start-Sleep -Seconds 5
@@ -369,12 +444,11 @@ docker compose logs --tail 50 | Select-String "開始|完了|ERROR"
 
 - スケジューラー稼働中の手動実行は `docker exec` 経由で**直列に1本ずつ**行う
 - `docker exec` で複数コマンドを同時実行しない
-- `docs/OPERATIONS.md` の「単一プロセス制約」を参照する
-- 詳細な検出パターンは `docs/LOCK_DETECTION_GUIDE.md` を参照する
+- この文書の冒頭の「単一プロセス制約」を守る
 
 ### 5-5. エラー復旧
 
-上記手順で回復しない場合は `docs/INCIDENT_RESPONSE.md` の「DuckDB ロック競合」節を参照。
+上記手順で回復しない場合は `docs/INCIDENT_RESPONSE.md` の「P1: 取引停止」「P2: 予測異常」のエスカレーションに従う。
 
 ---
 
@@ -384,9 +458,10 @@ docker compose logs --tail 50 | Select-String "開始|完了|ERROR"
 |---|---|
 | [OPERATIONS.md](OPERATIONS.md) | 日常運用手順・Docker 操作・スケジュールジョブ一覧 |
 | [INCIDENT_RESPONSE.md](INCIDENT_RESPONSE.md) | 障害レベル定義・初動対応・ポストモーテムテンプレート |
-| [LOCK_DETECTION_GUIDE.md](LOCK_DETECTION_GUIDE.md) | DuckDB ロック問題の自動検出ガイド |
+| [postgres_cutover.md](runbooks/postgres_cutover.md) | PostgreSQL への切り替えの記録・`pg_restore` の版の注意 |
+| [LOCK_DETECTION_GUIDE.md](LOCK_DETECTION_GUIDE.md) | 並行処理のコードの検出ガイド（PostgreSQL への切り替え前の記述。障害の復旧には使わない） |
 | [VERSIONING_POLICY.md](VERSIONING_POLICY.md) | セマンティックバージョニング判定基準 |
 
 ---
 
-*Last updated: 2026-05-10*
+*Last updated: 2026-12-29*
