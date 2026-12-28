@@ -322,10 +322,87 @@ $LASTEXITCODE
 
 ### 4-3. モデルファイルのリストア
 
+モデルが壊れていなければ、この節は飛ばす。モデルは dump に入っておらず、`python/models/` 全体の写しを取る処理も無い。写しが残るのは、1日先の統合モデルの本番の2つだけである。
+
+| モデル（`python/models/` の下） | 写し | 戻し方 |
+|---|---|---|
+| `unified/UnifiedStockXGBoost.joblib`・`unified/UnifiedStockLightGBM.joblib` | 夜間の仮の入れ替え・週次の昇格・写しからの戻しが、上書きの前に同じフォルダへ残す。手の学習は残さない | 写しから戻す（下の A）。使える写しが無ければ学び直す（B） |
+| `unified/` の `_3d`・`_5d`・`_10d` が付くもの | 無い | 学び直す（B） |
+| `unified/` の `_challenger` が付くもの | 無い | 週次の学習で作り直す（C） |
+| `<market>_<symbol>/` の銘柄別モデル | 無い | 学び直す（D） |
+| `<market>_ExitModel.joblib` | 無い | 学ぶ処理もリポジトリに無く、作り直せない。ファイルが無いか読めなければ、決済は固定のしきい値で判定する |
+
+下の命令は `stockfixer` が動いているときの形である。4-2 から続けていて止めてあるときは、`docker exec stockfixer` を `docker compose run --rm --no-deps stockfixer` に読み替える（4-1 の `$env:VERSION` を使う）。B〜D は DB の特徴量や株価から学ぶので、DB も戻すなら 4-2 を先に終える。この節の命令は、どれも本番では試していない。
+
+**A. 統合モデルを写しから戻す**
+
+写しの名前は `UnifiedStockXGBoost_<YYYYMMDD_HHMMSS>.joblib` と `UnifiedStockLightGBM_<YYYYMMDD_HHMMSS>.joblib` である（同じ秒の写しがもうあれば、末尾に `_2` から番号が付く）。時刻は日本時間で、**その時刻に上書きされる直前の中身**を表す。
+
+1. 写しの一覧を見て、戻す時刻を決める。2つのモデルは組で入れ替わるので、同じ時刻の2つを戻す
+   ```powershell
+   Get-ChildItem python\models\unified -Filter "UnifiedStock*_20*.joblib" | Sort-Object Name | Select-Object Name, Length, LastWriteTime
+
+   $stamp = "<YYYYMMDD_HHMMSS>"
+   ```
+   同じ時刻の2つがそろっていなければ、別の時刻を選ぶ。無ければ B へ進む。
+
+2. 写しが読めるか確かめる（ファイルは変えない）。壊れたモデルを上書きしたときの写しは、中身も壊れている
+   ```powershell
+   docker exec stockfixer python -c "from src.prediction.unified_model_load import load_unified_model as f; [f('UnifiedStock' + k + '_$stamp') for k in ('XGBoost', 'LightGBM')]; print('ok')"
+   ```
+   `ok` が出なければ、別の時刻を選ぶ。
+
+3. 戻す。予想と発注が動く時間（平日 07:30〜09:00）は避ける
+   ```powershell
+   docker exec stockfixer python -c "from src.prediction.backtest_promotion import state as s; d = '/app/models/unified/'; lock = s.unified_model_lock(60); lock.acquire(); print(s.restore_backups([d + 'UnifiedStockXGBoost_$stamp.joblib', d + 'UnifiedStockLightGBM_$stamp.joblib'])); s.clear_watch('manual restore')"
+   ```
+   - 手で `Copy-Item` せず、この関数を使う。2つがそろって戻るか、元のままかのどちらかになり、週次の学習・夜間の入れ替えとも重ならない
+   - 60秒待ってもロックが取れなければ `Timeout` で止まり、何も変わらない。学習か入れ替えが動いているので、終わってからやり直す
+   - 戻す前の本番のファイル（壊れたもの）も、今の時刻の名前で写される。次に戻すときに選ばない
+   - `clear_watch` は、仮の入れ替えの後の見張りが残っていれば消す。戻した後のモデルを、入れ替えた候補として判定させないためである
+
+4. 戻した本番のファイルが読めるか確かめる
+   ```powershell
+   docker exec stockfixer python -c "from src.prediction.unified_model_load import load_unified_model as f; [f('UnifiedStock' + k) for k in ('XGBoost', 'LightGBM')]; print('ok')"
+   ```
+   スケジューラーはファイルの更新時刻が変わると読み直すので、再起動は要らない。
+
+**B. 統合モデルを学び直す**
+
 ```powershell
-# バックアップからモデルをリストア
-Copy-Item -Recurse python\models.bak\* python\models\ -Force
+# 1日先（本番の2つを、写しを取らずに上書きする）
+docker exec stockfixer python run_unified_model_training.py
+
+# 3・5・10日先
+docker exec stockfixer python run_unified_model_training.py --horizons 3 5 10
+
+# 学習の確かめの行を見る
+Select-String -Path Logs\stockfixer.log -Pattern "統合モデルの学習の確かめ" -Encoding utf8 | Select-Object -Last 8
 ```
+
+- この学習は A のロックを取らない。日次の道（平日 07:30 から。火曜は週次の学習を含む）、火曜 11:00 の週次の学習、毎晩 22:00 の夜間の入れ替えと重ねない
+- 確かめの行の `val_pred_std` が 0.0001 より小さければ、全銘柄にほぼ同じ値を出すモデルである（Discord にも知らせが出る）。本番の名前の学習は途中で打ち切ることがあり、こうなりうる。そのモデルで予想を続けず、[INCIDENT_RESPONSE.md](INCIDENT_RESPONSE.md) の「P2: 予測異常」に従う
+
+**C. challenger を作り直す**
+
+壊れたファイルをどけると、次の火曜の週次の学習が作り直す（本番の入れ替えの直後の週は、もう1週遅れることがある）。ファイルを残すと、更新時刻が今週なら「今週は学習済み」と数えられ、その週は作り直されない。
+
+```powershell
+# 壊れているのが LightGBM なら、名前を UnifiedStockLightGBM_challenger に替える
+Move-Item python\models\unified\UnifiedStockXGBoost_challenger.joblib python\models\unified\UnifiedStockXGBoost_challenger.joblib.broken
+```
+
+**D. 銘柄別モデルを学び直す**
+
+```powershell
+# 1銘柄
+docker exec stockfixer python run_model_creation.py --market jp --symbol 7203
+
+# ウォッチリストの全銘柄
+docker exec stockfixer python run_model_creation.py --batch
+```
+
+1銘柄の学習は、失敗や見送りでも終了コードが 0 になる。ログの「のモデル作成が完了しました」で確かめる。
 
 ### 4-4. リストア後の疎通確認
 
@@ -411,11 +488,23 @@ docker compose logs --tail 50 stockfixer | Select-String "開始|完了|ERROR"
 ### 5-3. 復旧手順
 
 1. **手動実行中のスクリプトを中断する**
+
+   ホストで実行中なら、そのターミナルで Ctrl+C を押す。`docker exec` で実行中なら、別のターミナルで次の2つを順に行う。イメージに `pkill` と `ps` が在るとは限らないので、Python だけで行う。
+
+   まず、手動のスクリプトの PID を調べる（見るだけで、何も止めない）。
    ```powershell
-   # ホストで実行中の場合: Ctrl+C で中断
-   # docker exec で実行中の場合: 別のターミナルで
-   docker exec stockfixer pkill -f "run_"
+   docker exec stockfixer python -c "import glob; c = lambda p: open(f'/proc/{p}/cmdline', 'rb').read().decode().split(chr(0)); own = c(1); [print(p, ' '.join(c(p))) for p in (d.split('/')[2] for d in glob.glob('/proc/[0-9]*')) if any(a.endswith('.py') for a in c(p)) and c(p) != own]"
    ```
+   常駐のスケジューラー（PID 1 の `python run_scheduler.py --with-bot`）は、一覧に出ない。`run_scheduler.py --run-now ...` は手動の実行なので出る。何も出なければ、手動のスクリプトは動いていない。途中で `FileNotFoundError` か `ProcessLookupError` になったら、調べる間に終わったプロセスがあるので、もう一度流す。
+
+   次に、止めたい行の PID だけを指定して、Ctrl+C と同じ合図を送る。**PID 1 は指定しない**（スケジューラーと発注が止まる）。
+   ```powershell
+   # <PID> は上の一覧の先頭の数字
+   docker exec stockfixer python -c "import os, signal; os.kill(<PID>, signal.SIGINT)"
+   ```
+   もう一度一覧を出し、消えたことを確かめる。しばらく待っても残っていれば、`signal.SIGINT` を `signal.SIGTERM` に替えて送る。
+
+   学習の途中で止めたときは、モデルのファイルが書きかけで残ることがある（「4-3. モデルファイルのリストア」）。発注を含むもの（`run_auto_trade.py`、`run_scheduler.py --run-now paper` など）を止めたときは、手順5でやり直す前に、どこまで注文が入ったかを `paper_orders` で確かめる。
 
 2. **スケジューラーのジョブ完了を待つ**
    ```powershell
