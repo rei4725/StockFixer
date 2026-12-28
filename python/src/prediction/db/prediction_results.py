@@ -1,5 +1,6 @@
 """prediction_results テーブルの CRUD 操作（shadow 比較含む）。"""
 
+from datetime import datetime, timezone
 from typing import Optional
 
 import pandas as pd
@@ -346,23 +347,39 @@ def load_latest_predictions_by_market(
 
 
 def load_recent_h1_ratios(
-    market: str, runs: int = 60, model_name: str = "production"
+    market: str,
+    runs: int = 60,
+    model_name: str = "production",
+    since: Optional[datetime] = None,
 ) -> pd.DataFrame:
     """銘柄ごとの直近の回の h1 の予想変化率の系列を返す（閾値の倍率用、#3854）。
 
     prediction_results は銘柄ごとに最新の回の行しか残さないので、過去の回の予想は
     prediction_accuracy の predicted_ratio（diff_ratio と同じ式）から読む。
 
+    Args:
+        since: この時刻より後の predicted_at の回だけを読む（production の版の境。
+            tz が無ければ UTC とみなす）。None なら絞らない（#3906）
+
     Returns:
         columns: symbol, predicted_at, diff_ratio（predicted_at の昇順）
     """
+    since_sql = ""
+    params: list = [market, model_name]
+    if since is not None:
+        if since.tzinfo is not None:
+            since = since.astimezone(timezone.utc)
+        since_sql = "AND LEFT(REGEXP_REPLACE(predicted_at, '[^0-9]', '', 'g'), 14) > %s"
+        params.append(since.strftime("%Y%m%d%H%M%S"))
+    params += [int(runs), market, model_name]
     with _db_connection() as con:
         return pd.read_sql(
-            """
+            f"""
             WITH recent AS (
                 SELECT DISTINCT predicted_at
                 FROM prediction_accuracy
                 WHERE market = %s AND model_name = %s AND horizon = 1
+                  {since_sql}
                 ORDER BY predicted_at DESC
                 LIMIT %s
             )
@@ -374,7 +391,7 @@ def load_recent_h1_ratios(
             ORDER BY pa.predicted_at
             """,
             con,
-            params=[market, model_name, int(runs), market, model_name],
+            params=params,
         )
 
 
