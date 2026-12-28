@@ -3,7 +3,8 @@
 方針の核にした紙のレジームレバレッジ戦略の月の騰落・最高値からの落ち込み・建てた／決済した
 往復は、手で流す run_regime_leverage_trend.py にしか出なかった。月報の末尾に、対象の月の
 月初と月末の評価額・月の騰落・最高値の日と最高値からの落ち込みの1行の表と、その月に建てたか
-決済した往復の表を並べる。値は reporting/regime_leverage_trend.py の部品で作り、変えない。
+決済した往復の表を並べる。値は reporting/regime_leverage_trend.py と
+reporting/regime_leverage_round_trips.py の部品で作り、変えない。
 
 - 行は日本時間の日付で対象の月の末日までに絞る（月報を作る日の行は入れない）
 - 月末は、対象の月の中で評価額のある最後の日。月初（月の騰落の起点）は、前の月までに評価額が
@@ -30,10 +31,10 @@ import pandas as pd
 
 from src.reporting.markdown_table import format_markdown_table
 from src.reporting.monthly_format import _MONTH_HEADER, _MONTH_SEPARATOR, _pct, _yen
+from src.reporting.regime_leverage_round_trips import build_regime_leverage_round_trips
 from src.reporting.regime_leverage_trend import (
     RegimeLeverageLogRow,
     build_regime_leverage_equity_series,
-    build_regime_leverage_round_trips,
     build_regime_leverage_summary,
     to_jst_date,
 )

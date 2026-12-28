@@ -8,9 +8,9 @@ import pandas as pd
 import pytest
 import run_regime_leverage_trend
 
+from src.reporting.regime_leverage_round_trips import build_regime_leverage_round_trips
 from src.reporting.regime_leverage_trend import (
     build_regime_leverage_equity_series,
-    build_regime_leverage_round_trips,
     build_regime_leverage_summary,
 )
 from src.trading.regime_leverage_strategy.types import RegimeLeverageSnapshot
