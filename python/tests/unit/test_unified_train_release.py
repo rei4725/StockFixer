@@ -52,6 +52,8 @@ class _Connection:
         self.counted = counted
         self.position = 0
         self.description = [SimpleNamespace(name=c) for c in source.columns]
+        # 行の Python の値は先に1度だけ作る。tracemalloc の下で毎回作ると遅く、時間切れで揺れる（#3926）
+        self.rows = list(source.itertuples(index=False, name=None))
 
     def transaction(self):
         return nullcontext()
@@ -64,9 +66,9 @@ class _Connection:
         return SimpleNamespace(fetchone=lambda: (self.counted,))
 
     def fetchmany(self, size):
-        rows = self.source.iloc[self.position : self.position + size]
+        rows = self.rows[self.position : self.position + size]
         self.position += size
-        return list(rows.itertuples(index=False, name=None))
+        return rows
 
 
 def _old_load():
