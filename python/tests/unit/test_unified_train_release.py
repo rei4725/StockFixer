@@ -98,11 +98,14 @@ def _setup(monkeypatch, source, counted=None, fetch_rows=70):
     monkeypatch.setattr(ump, "load_excluded_features", lambda *a, **k: list(_EXCLUDED))
 
 
-def _old_chain():
+def _old_chain(cutoff=None, apply_saved_exclusions=True):
     """直す前の、読み込みから並べ替えまで。写しを捨てずに進む。"""
     df = _old_load()
     df = ump._mask_earnings_rows_for_unified(df)
-    X, y = ump.prepare_unified_features(df)
+    if cutoff is not None:
+        next_day = df.groupby(["market", "symbol"], sort=False)["date"].shift(-1)
+        df = df[(next_day < cutoff).to_numpy(dtype=bool)]
+    X, y = ump.prepare_unified_features(df, apply_saved_exclusions=apply_saved_exclusions)
     dates = df["date"].loc[X.index]
     del df
     day = pd.Series(pd.to_datetime(dates.to_numpy(), errors="coerce"))
@@ -245,6 +248,99 @@ def test_take_rows_release_matches_iloc_and_empties_source(n_columns):
     result = take_rows(df, positions, release=True)
     pd.testing.assert_frame_equal(result, expected, check_exact=True)
     assert len(df.columns) == 0
+
+
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("cutoff", ["2024-03-01", "2023-01-01"])  # 後のほうは残る行が0件
+def test_drop_rows_reaching_cutoff_matches_boolean_selection(release, cutoff):
+    """値・型・列の順・index が、直す前の df[残す行] と同じ。既定では渡した表も変わらない。"""
+    df = _source(60, 150).sample(frac=1, random_state=1)  # index も行の順も飛び飛びにする
+    before = df.copy()
+    # どの銘柄も同じ日付を持つので、締め日の直前の日より前の行が残る
+    last_day = df.loc[df["date"] < cutoff, "date"].max()
+    expected = before[(before["date"] < last_day).to_numpy()]
+
+    result = ump.drop_rows_reaching_cutoff(df, pd.Timestamp(cutoff), release=release)
+
+    pd.testing.assert_frame_equal(result, expected, check_exact=True, check_index_type="exact")
+    assert (len(result) > 0) == (cutoff == "2024-03-01")
+    if release:
+        assert len(df.columns) == 0
+    else:
+        pd.testing.assert_frame_equal(df, before, check_exact=True, check_index_type="exact")
+
+
+def _setup_training(monkeypatch):
+    """train_unified_model を模型の表で通す。返す一覧に、読み込みが渡した表が入る。"""
+    _setup(monkeypatch, _source(500, 80), fetch_rows=333)
+    model = MagicMock()
+    manager = MagicMock()
+    manager.create_model.return_value = model
+    monkeypatch.setattr("src.prediction.manager.ModelManager", lambda **k: manager)
+    monkeypatch.setattr(ump, "check_unified_training", lambda *a: None)
+    loaded = []
+    real_load = ump.load_all_stock_data
+
+    def load():
+        loaded.append(real_load())
+        return loaded[-1]
+
+    monkeypatch.setattr(ump, "load_all_stock_data", load)
+    return model, loaded
+
+
+def test_model_receives_same_x_and_y_with_cutoff(monkeypatch, tmp_path, caplog):
+    """夜間の候補の学習の道。モデルに渡る X・y が直す前と同じで、読み込んだ表は手放している。"""
+    cutoff = pd.Timestamp("2025-08-01")  # 検証を分けられる 1500 行より多く残る日
+    model, loaded = _setup_training(monkeypatch)
+    old_train_X, old_train_y, old_eval = ump._split_train_val_by_date(*_old_chain(cutoff, False))
+
+    with caplog.at_level(logging.INFO, logger="src.prediction.training_memory_log"):
+        ump.train_unified_model(
+            save_dir=str(tmp_path),
+            train_end_date=cutoff,
+            apply_saved_exclusions=False,
+            save_selection=False,
+        )
+
+    X, y = model.train.call_args.args
+    [(X_val, y_val)] = model.train.call_args.kwargs["eval_set"]
+    pd.testing.assert_frame_equal(X, old_train_X, check_exact=True)
+    pd.testing.assert_series_equal(y, old_train_y, check_exact=True)
+    pd.testing.assert_frame_equal(X_val, old_eval[0][0], check_exact=True)
+    pd.testing.assert_series_equal(y_val, old_eval[0][1], check_exact=True)
+    assert [len(df.columns) for df in loaded] == [0]
+    assert "stage=cutoff_done_before_release" in caplog.text
+    assert "stage=cutoff_done_after_release" in caplog.text
+
+
+def test_cutoff_before_all_rows_still_raises(monkeypatch, tmp_path):
+    model, _ = _setup_training(monkeypatch)
+    with pytest.raises(RuntimeError, match="締め日より前の行が無い"):
+        ump.train_unified_model(save_dir=str(tmp_path), train_end_date=pd.Timestamp("2023-01-01"))
+    model.train.assert_not_called()
+
+
+def test_peak_of_cutoff_drop_is_near_one_table(monkeypatch):
+    """締め日の行を落とす段の量。読み込みと決算の前後の行を除く段を通した表で測る。"""
+    n_features = 256
+    source = _source(1000, n_features)
+    _setup(monkeypatch, source, fetch_rows=400)
+    monkeypatch.setattr(unified_frame, "_VALID_CHUNK_COLUMNS", 16)
+    monkeypatch.setattr(_feature_table_buffer, "_BLOCK_COLUMNS", 16)
+    table = len(source) * n_features * 4
+
+    def drop(release):
+        df = ump._mask_earnings_rows_for_unified(sf.load_all_stock_features(), release=True)
+        tracemalloc.reset_peak()
+        kept = ump.drop_rows_reaching_cutoff(df, pd.Timestamp("2027-10-01"), release=release)
+        assert len(kept) > len(source) * 0.9
+
+    old = _peak(lambda: drop(False))
+    new = _peak(lambda: drop(True))
+    print(f"cutoff: 表 {table} 直す前 {old} 直した後 {new}")
+    assert old > table * 1.9
+    assert new < table * 1.6
 
 
 def test_sort_by_date_keeps_input_when_already_sorted():

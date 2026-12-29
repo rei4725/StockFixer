@@ -214,7 +214,9 @@ def _raise_if_order_market_mostly_dropped(valid: pd.Series, market: pd.Series) -
         )
 
 
-def drop_rows_reaching_cutoff(df: pd.DataFrame, cutoff: pd.Timestamp) -> pd.DataFrame:
+def drop_rows_reaching_cutoff(
+    df: pd.DataFrame, cutoff: pd.Timestamp, release: bool = False
+) -> pd.DataFrame:
     """y が締め日以降の終値に届く行を落とす（学習に締め日以降の値を漏らさないため）。
 
     y は次の行の終値で決まる（market_data/technical.py の target）ので、
@@ -224,6 +226,8 @@ def drop_rows_reaching_cutoff(df: pd.DataFrame, cutoff: pd.Timestamp) -> pd.Data
     load_all_stock_data() が決算の前後の行を先に外すので、その隙間の手前の行は
     「次の行」が隙間の先になり、締め日より前の行でも少し余分に落ちることがある
     （落とす側に倒れるだけで、漏れにはならない）。
+
+    release=True なら、写し終えた列を df から消す（呼び手がもう使わない表にだけ使う、#3920）。
     """
     if df.empty:
         return df
@@ -233,7 +237,7 @@ def drop_rows_reaching_cutoff(df: pd.DataFrame, cutoff: pd.Timestamp) -> pd.Data
     ).sort_values(["market", "symbol", "day"], kind="stable")
     next_day = order.groupby(["market", "symbol"], sort=False)["day"].shift(-1)
     keep = (next_day < pd.Timestamp(cutoff)).reindex(df.index)
-    return df[keep.to_numpy(dtype=bool)]
+    return take_rows(df, np.flatnonzero(keep.to_numpy(dtype=bool)), release=release)
 
 
 def _bars_outlast_sentiment_window(df: pd.DataFrame) -> bool:
@@ -363,7 +367,8 @@ def train_unified_model(
             # 読み込みの失敗も空で返るため、学習の失敗として投げ、呼び出し元に成功と見せない（#1243）
             raise RuntimeError("stock_features が空か読み込みに失敗したため学習できません")
         if train_end_date is not None:
-            df = drop_rows_reaching_cutoff(df, train_end_date)
+            df = drop_rows_reaching_cutoff(df, train_end_date, release=True)
+            release_training_memory("cutoff_done")
             if df.empty:
                 raise RuntimeError("締め日より前の行が無いため学習できません")
         logger.info("2. 特徴量準備中...")
