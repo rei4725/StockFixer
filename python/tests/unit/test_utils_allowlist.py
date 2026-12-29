@@ -23,6 +23,7 @@ ALLOWED_UTILS_MODULES: dict[str, str] = {
     "db/__init__.py": _DB,
     "db/_bulk.py": _DB,
     "db/_connection.py": _DB,
+    "db/_feature_table_buffer.py": _DB,
     "db/_read.py": _DB,
     "db/compact.py": _DB,
     "db/experiment.py": _DB,

@@ -21,10 +21,17 @@ from src.prediction.constant_prediction import check_unified_training
 from src.prediction.db import load_excluded_features
 from src.prediction.ports import get_market_data_port
 from src.prediction.training_memory_log import log_training_memory
+from src.prediction.training_memory_release import release_training_memory
 from src.prediction.unified_feature_selection import _compute_and_save_unified_feature_selection
-from src.prediction.unified_frame import rows_without_nan, select_rows_and_columns
+from src.prediction.unified_frame import (
+    release_columns,
+    rows_without_nan,
+    select_rows_and_columns,
+    take_rows,
+)
 from src.prediction.unified_model_load import load_unified_model  # noqa: F401  呼び手が読む
 from src.prediction.unified_model_load import make_unified_model_name
+from src.prediction.unified_split import date_order
 from src.prediction.unified_split import is_trial_model as _is_trial_model
 from src.prediction.unified_split import sort_by_date as _sort_by_date
 from src.prediction.unified_split import split_train_val_by_date as _split_train_val_by_date
@@ -73,11 +80,12 @@ def _check_earnings_fetch_failures(failed: list[str], n_symbols: int, n_order_sy
         )
 
 
-def _mask_earnings_rows_for_unified(df: pd.DataFrame) -> pd.DataFrame:
+def _mask_earnings_rows_for_unified(df: pd.DataFrame, release: bool = False) -> pd.DataFrame:
     """決算の前後の行を銘柄ごとに除く。
 
     取得に失敗した銘柄は除く日が無いまま残し、数を WARNING に出す。空の応答（ETF など
-    決算日の無い銘柄）は失敗に数えない。
+    決算日の無い銘柄）は失敗に数えない。release=True なら、写し終えた列を df から消す
+    （呼び手がもう使わない表にだけ使う、#3918）。
 
     Raises:
         RuntimeError: 取得に失敗した銘柄の割合が線を超えたとき
@@ -119,7 +127,7 @@ def _mask_earnings_rows_for_unified(df: pd.DataFrame) -> pd.DataFrame:
         logger.info(f"統合学習用に決算近傍データを除外: {removed_count}行")
     if not kept_rows:
         return df.iloc[0:0].copy()
-    masked = df.iloc[np.concatenate(kept_rows)]
+    masked = take_rows(df, np.concatenate(kept_rows), release=release)
     masked.index = pd.RangeIndex(len(masked))
     masked["date"] = kept_dates[0].append(kept_dates[1:])
     return masked
@@ -144,7 +152,9 @@ def load_all_stock_data() -> pd.DataFrame:
         n_symbols = df.groupby(["market", "symbol"]).ngroups
         logger.info(f"全銘柄データ読み込み: {len(df)}行, {n_symbols}銘柄")
 
-    return _mask_earnings_rows_for_unified(df)
+    # 読み込みの塊を捨てた分を、行を選んで写す前に返す（#3918）
+    release_training_memory("db_read_done")
+    return _mask_earnings_rows_for_unified(df, release=True)
 
 
 def _columns_after_unified_exclusions(columns: list) -> list:
@@ -241,7 +251,7 @@ def _bars_outlast_sentiment_window(df: pd.DataFrame) -> bool:
 
 
 def prepare_unified_features(
-    df: pd.DataFrame, apply_saved_exclusions: bool = True
+    df: pd.DataFrame, apply_saved_exclusions: bool = True, release: bool = False
 ) -> Tuple[pd.DataFrame, pd.Series]:
     """
     統合モデル用の特徴量を準備する
@@ -249,6 +259,8 @@ def prepare_unified_features(
     Args:
         df: 全銘柄の結合データ
         apply_saved_exclusions: False のとき、保存済みの除外特徴量を適用しない
+        release: True のとき、X に写し終えた特徴量の列を df から消し、行を日付の順にして返す。
+            表2枚と並べ替えの写しを同時に持たない（学習の道だけで使う、#3918）
 
     Returns:
         X: 特徴量DataFrame
@@ -295,7 +307,15 @@ def prepare_unified_features(
     if apply_saved_exclusions:
         feature_cols = _columns_after_unified_exclusions(feature_cols)
 
-    return select_rows_and_columns(df, valid_idx, feature_cols), y[valid_idx]
+    y = y[valid_idx]
+    order = date_order(df["date"][valid_idx]) if release and "date" in df.columns else None
+    if order is not None:
+        y = y.iloc[order]
+    if release:
+        # 使わない列が残ると、同じ配列に入った X の列を写し終えてもメモリが返らない
+        used = {*feature_cols, *exclude_cols}
+        release_columns(df, [c for c in df.columns if c not in used])
+    return select_rows_and_columns(df, valid_idx, feature_cols, order, release), y
 
 
 def train_unified_model(
@@ -335,9 +355,10 @@ def train_unified_model(
     if horizon == 1:
         # 既存パス: stock_features の y 列（翌日変化率）を使用
         logger.info("1. データ読み込み中...")
-        log_training_memory("load_start")
+        # 日次の道や1つ前のモデルの学習が捨てた分を、読み込みの前に OS へ返す（#3918）
+        release_training_memory("load_start")
         df = load_all_stock_data()
-        log_training_memory("load_done")
+        release_training_memory("load_done")
         if df.empty:
             # 読み込みの失敗も空で返るため、学習の失敗として投げ、呼び出し元に成功と見せない（#1243）
             raise RuntimeError("stock_features が空か読み込みに失敗したため学習できません")
@@ -347,7 +368,9 @@ def train_unified_model(
                 raise RuntimeError("締め日より前の行が無いため学習できません")
         logger.info("2. 特徴量準備中...")
         log_training_memory("prepare_start")
-        X, y = prepare_unified_features(df, apply_saved_exclusions=apply_saved_exclusions)
+        X, y = prepare_unified_features(
+            df, apply_saved_exclusions=apply_saved_exclusions, release=True
+        )
         log_training_memory(f"prepare_done cols={len(X.columns)} rows={len(X)}")
         if "market" in df.columns:
             kept = pd.Series(df.index.isin(X.index), index=df.index)
@@ -374,7 +397,7 @@ def train_unified_model(
 
     # モデル作成・学習
     logger.info(f"3. モデル学習中 ({model_type})...")
-    log_training_memory("train_start")
+    release_training_memory("train_start")
     mm = ModelManager(model_dir=save_dir)
     model = mm.create_model(model_type, model_name)
     # challenger と夜間の候補は early stopping を使わず、決めた本数の木をすべて学ぶ。
