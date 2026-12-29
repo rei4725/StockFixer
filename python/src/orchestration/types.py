@@ -32,15 +32,17 @@ class PipelineStage(Enum):
 class GuardedWeeklyTrainingOutcome(Enum):
     """日次の道から週の学習を試みた結果（#2844）。
 
-    ALREADY_DONE:  その週の学習はもう済んでいた。
-    PAST_DEADLINE: 決めた時刻（JST）を過ぎていたので学習しなかった。
-    LOCK_BUSY:     統合モデルのロックが取れなかったので学習しなかった。
-    FAILED:        学習が例外で落ちた（外には投げない）。
-    TRAINED:       学習した。
+    ALREADY_DONE:      その週の学習はもう済んでいた。
+    PAST_DEADLINE:     決めた時刻（JST）を過ぎていたので学習しなかった。
+    ALREADY_ATTEMPTED: 同じ日にもう試みて済んでいないので学び直さなかった（#3915）。
+    LOCK_BUSY:         統合モデルのロックが取れなかったので学習しなかった。
+    FAILED:            学習が例外で落ちた（外には投げない）。
+    TRAINED:           学習した。
     """
 
     ALREADY_DONE = "already_done"
     PAST_DEADLINE = "past_deadline"
+    ALREADY_ATTEMPTED = "already_attempted"
     LOCK_BUSY = "lock_busy"
     FAILED = "failed"
     TRAINED = "trained"
