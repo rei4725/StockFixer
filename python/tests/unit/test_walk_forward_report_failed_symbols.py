@@ -67,6 +67,7 @@ def test_failed_symbols_in_result_and_markdown(report_dir):
         "market",
         "symbol",
         "fold_count",
+        "code_version",
         "error",
     ]
 
