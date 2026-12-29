@@ -15,6 +15,13 @@ import pandas as pd
 
 from src.backtest.execution import default_slippage_for
 from src.backtest.pipeline import run_backtest_walk_forward
+from src.backtest.walk_forward_code_version import (
+    CODE_VERSION_COLUMN,
+    backtest_code_version,
+    previous_versions,
+    version_counts,
+    version_markdown_lines,
+)
 from src.backtest.walk_forward_progress import (
     PartialState,
     append_partial_row,
@@ -172,6 +179,7 @@ def _to_markdown_summary(
     comparison_df: pd.DataFrame,
     previous_path: Optional[Path],
     failed_symbols: Optional[list[str]] = None,
+    version_lines: Optional[list[str]] = None,
 ) -> str:
     lines: list[str] = []
     lines.append("# Walk-Forward 比較レポート")
@@ -179,6 +187,8 @@ def _to_markdown_summary(
     lines.append(f"- generated_at: {datetime.now().isoformat()}")
     lines.append(f"- symbols: {len(comparison_df)}")
     lines.append(f"- previous_snapshot: {previous_path.name if previous_path else 'none'}")
+    # バックテストのコードの版と、前回との違い・混ざり（#3922）
+    lines.extend(version_lines or [])
     lines.append("")
 
     if failed_symbols:
@@ -410,6 +420,9 @@ def run_walk_forward_comparison_report(
             )
         # 対象の外の銘柄の済んだ行とほかの回の印も残し、全銘柄の回の続きを消さない（#3152）
         start_partial(progress_path, run_params, kept_rows, marks=state.marks)
+    # この回のバックテストのコードの版を行ごとに残す。続きの条件には入れない（#3922）
+    code_version = backtest_code_version()
+    logger.info(f"[WF] バックテストのコードの版: {code_version}")
 
     for task in targets:
         market = task.market
@@ -436,17 +449,30 @@ def run_walk_forward_comparison_report(
                 _record_row(
                     rows,
                     progress_path,
-                    {"market": market, "symbol": symbol, "error": "wf_df is empty"},
+                    {
+                        "market": market,
+                        "symbol": symbol,
+                        "error": "wf_df is empty",
+                        CODE_VERSION_COLUMN: code_version,
+                    },
                 )
                 logger.warning(f"[WF] 空結果: {market}/{symbol}")
                 continue
 
             summary = _summarize_wf_result(wf_df, market=market, symbol=symbol)
+            summary[CODE_VERSION_COLUMN] = code_version
             _record_row(rows, progress_path, summary)
         except Exception as exc:
             failed += 1
             _record_row(
-                rows, progress_path, {"market": market, "symbol": symbol, "error": str(exc)}
+                rows,
+                progress_path,
+                {
+                    "market": market,
+                    "symbol": symbol,
+                    "error": str(exc),
+                    CODE_VERSION_COLUMN: code_version,
+                },
             )
             logger.error(f"[WF] 実行失敗: {market}/{symbol}: {exc}", exc_info=True)
             continue
@@ -504,8 +530,16 @@ def run_walk_forward_comparison_report(
     comparison_path = report_dir / f"{prefix}comparison_{ts}.csv"
     comparison_df.to_csv(comparison_path, index=False, encoding="utf-8-sig")
 
+    # 前回と版が違う・前回に版の記録が無い・この回に版が混ざる旨を md の頭に書く（#3922）
+    counts = version_counts(rows)
+    version_lines = version_markdown_lines(
+        code_version, counts, prev_df is not None, previous_versions(prev_df)
+    )
     markdown = _to_markdown_summary(
-        comparison_df, previous_path, _failed_symbol_lines(rows, _FAILED_MARKDOWN_LIMIT)
+        comparison_df,
+        previous_path,
+        _failed_symbol_lines(rows, _FAILED_MARKDOWN_LIMIT),
+        version_lines,
     )
     markdown_path = report_dir / f"{prefix}comparison_{ts}.md"
     markdown_path.write_text(markdown, encoding="utf-8")
@@ -524,6 +558,9 @@ def run_walk_forward_comparison_report(
         # 同じ週の消えた回から引き継いだ銘柄の数と、失敗した銘柄（#2495）
         "resumed": int(resumed),
         "failed_symbols": _failed_symbol_lines(rows, _FAILED_RESULT_LIMIT),
+        # この回のバックテストのコードの版と、wf_summary の版ごとの銘柄の数（#3922）
+        "code_version": code_version,
+        "code_version_counts": counts,
     }
     # 全部済んだ週の途中のファイルは消さず、済んだ印を残す。補完の回はこれを返す（#2950）
     _mark(lambda p, v: mark_done(p, v, target_set), progress_path, result)

@@ -169,6 +169,7 @@ def test_resumed_report_matches_uninterrupted_report(tmp_path):
         "market",
         "symbol",
         "fold_count",
+        "code_version",
     ]
 
     comparison = pd.read_csv(resumed["comparison_path"])
