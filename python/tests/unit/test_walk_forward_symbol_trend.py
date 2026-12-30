@@ -183,3 +183,60 @@ def test_format_markdown_and_csv(report_dir):
     csv = format_table_csv(df)
     assert csv.splitlines()[0] == ",".join(POSITIVE_COLUMNS)
     assert "20261118_000000,jp,1,0,0,null" in csv.splitlines()
+
+
+# --- バックテストのコードの版（#3932） ---
+_V_HEADER = "market,symbol,total_return,sharpe_ratio,error,code_version\n"
+
+
+def _versioned_runs(tmp_path):
+    # 古い形（版の列なし） -> aaa -> bbb -> bbb
+    (tmp_path / "wf_summary_20261203_000000.csv").write_text(_RUN1, encoding="utf-8")
+    (tmp_path / "wf_summary_20261210_000000.csv").write_text(
+        _V_HEADER + "us,A,-0.10,-1.0,,aaa\nus,B,0.10,1.0,,aaa\n", encoding="utf-8"
+    )
+    (tmp_path / "wf_summary_20261217_000000.csv").write_text(
+        _V_HEADER + "us,A,-0.20,-2.0,,bbb\nus,B,-0.10,-1.0,,bbb\n", encoding="utf-8"
+    )
+    (tmp_path / "wf_summary_20261224_000000.csv").write_text(
+        _V_HEADER + "us,A,-0.30,-3.0,,bbb\nus,B,-0.20,-2.0,,bbb\n", encoding="utf-8"
+    )
+    return str(tmp_path)
+
+
+def test_streak_and_recent_mean_crossing_version_are_marked(tmp_path):
+    df = load_symbol_streaks(_versioned_runs(tmp_path), recent_n=3)
+    a = _row(df, symbol="A")
+    # A: 新しい順に -0.30 bbb, -0.20 bbb, -0.10 aaa, -0.10 版なし -> 4回の負けが版をまたぐ
+    assert a["losing_streak"] == 4
+    assert a["streak_n_versions"] == 3
+    assert a["recent_n_versions"] == 2
+    # 数え方と平均は今と同じ（印だけ）
+    assert a["recent_total_return_mean"] == pytest.approx(-0.20)
+    b = _row(df, symbol="B")
+    # B: -0.20 bbb, -0.10 bbb, 0.10 aaa で切れる -> 負けは1つの版の中
+    assert b["losing_streak"] == 2
+    assert b["streak_n_versions"] == 1
+    assert b["recent_n_versions"] == 2
+
+
+def test_symbol_versions_without_column_are_unrecorded(report_dir):
+    df = load_symbol_streaks(report_dir, recent_n=2)
+    b = _row(df, symbol="B")
+    assert (b["losing_streak"], b["streak_n_versions"], b["recent_n_versions"]) == (2, 1, 1)
+    c = _row(df, symbol="C")
+    # 直近2回のうち平均に使えたのは -0.30 の1回、負けの数えも1回
+    assert (c["streak_n_versions"], c["recent_n_versions"]) == (1, 1)
+
+
+def test_no_losing_streak_has_zero_versions():
+    runs = [
+        (
+            "20261210_000000",
+            pd.DataFrame(
+                {"market": ["us"], "symbol": ["A"], "total_return": [0.1], "code_version": ["x"]}
+            ),
+        )
+    ]
+    a = _row(build_symbol_streaks(runs), symbol="A")
+    assert (a["losing_streak"], a["streak_n_versions"], a["recent_n_versions"]) == (0, 0, 1)
