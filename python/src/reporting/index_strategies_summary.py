@@ -67,6 +67,8 @@ RUNS_BASE_COLUMNS = (
     "period_start",
     "period_end",
     "trading_days",
+    # 結果を書いたコードの版（#3930）。版を残す前のファイルは空
+    "code_version",
     "strategy",
 ) + STAT_KEYS
 _REPORT_NAME = re.compile(r"^(\d{4}-\d{2}-\d{2})\.json$")
@@ -218,6 +220,7 @@ def build_index_strategies_runs_table(records: list[tuple[str, dict[str, Any]]])
                 "period_start": period.get("start"),
                 "period_end": period.get("end"),
                 "trading_days": period.get("trading_days"),
+                "code_version": _scalar_or_none(report.get("code_version")),
                 "strategy": name,
             }
             row.update({key: stats.get(key) for key in STAT_KEYS})

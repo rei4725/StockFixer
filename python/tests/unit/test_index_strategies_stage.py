@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 from src.backtest.index_strategies import simulate_regime_leverage
+from src.backtest.index_strategies_code_version import index_strategies_code_version
 from src.backtest.index_strategies_report import (
     HISTORY_START,
     LEVERAGE_SWEEP,
@@ -233,8 +234,10 @@ def test_stage_record_defaults_under_results_when_no_dirs(tmp_path):
 
 
 def _complete_report_text() -> str:
-    """今のコードの書く鍵がそろった結果のファイルの中身。"""
-    return json.dumps({key: {} for key in REQUIRED_REPORT_KEYS})
+    """今のコードの書く鍵と今のコードの版がそろった結果のファイルの中身。"""
+    content: dict = {key: {} for key in REQUIRED_REPORT_KEYS}
+    content["code_version"] = index_strategies_code_version()
+    return json.dumps(content)
 
 
 def test_stage_skips_when_recent_file_exists(tmp_path):
@@ -308,6 +311,7 @@ def test_fresh_looks_only_at_latest_file(tmp_path):
 def _report_text_with(params: dict, requested_start: str = HISTORY_START) -> str:
     """鍵がそろい、計算の値と期間の頭を書いた結果のファイルの中身（#3164）。"""
     content: dict = {key: {} for key in REQUIRED_REPORT_KEYS}
+    content["code_version"] = index_strategies_code_version()
     content["params"] = params
     content["period"] = {"requested_start": requested_start}
     return json.dumps(content)
@@ -382,6 +386,7 @@ def test_stage_rewrites_recent_file_lacking_keys(tmp_path):
     with open(path, encoding="utf-8") as f:
         written = json.load(f)
     assert set(REQUIRED_REPORT_KEYS) <= set(written)
+    assert written["code_version"] == index_strategies_code_version()
     assert is_report_fresh(str(tmp_path), _TODAY)
 
 

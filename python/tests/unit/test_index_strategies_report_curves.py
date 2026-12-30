@@ -133,6 +133,8 @@ def test_report_keys_and_order_unchanged(report):
         "regime_tail_returns",
         "regime_atr_stop_exits",
         "allocation_ratio_sweep",
+        # コードの版（#3930）
+        "code_version",
     ]
     assert list(report["strategies"]) == [
         "allocation",

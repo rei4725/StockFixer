@@ -32,6 +32,11 @@ from src.backtest.index_strategies import (
     simulate_regime_leverage,
     synthetic_leveraged_returns,
 )
+from src.backtest.index_strategies_code_version import (
+    CODE_VERSION_KEY,
+    UNKNOWN_VERSION,
+    index_strategies_code_version,
+)
 from src.backtest.index_strategies_stop import (
     regime_stop_exit_counts,
     simulate_regime_leverage_with_stop,
@@ -407,6 +412,8 @@ def build_index_strategies_report(
         "allocation_ratio_sweep": allocation_ratio_sweep(
             lev_returns, bond_returns, params.lev_ratio, params.rebalance_days
         ),
+        # 数字を決めるコードの版。鮮度の判定と回ごとの表が見る（#3930）
+        CODE_VERSION_KEY: index_strategies_code_version(),
     }
 
 
@@ -461,6 +468,24 @@ def _has_required_keys(content: dict[str, Any], path: str) -> bool:
     return True
 
 
+def _has_current_code_version(content: dict[str, Any], path: str) -> bool:
+    """ファイルの code_version が今のコードの版と同じなら True（#3930）。
+
+    版の無い（版を残す前の）ファイル、版が違うファイル、今の版を測れないときは False。
+    """
+    current = index_strategies_code_version()
+    written = content.get(CODE_VERSION_KEY)
+    if current == UNKNOWN_VERSION or written != current:
+        logger.info(
+            "結果のファイルのコードの版が今の版と違うので流し直す: %s 書いた版=%s 今の版=%s",
+            path,
+            written,
+            current,
+        )
+        return False
+    return True
+
+
 def _differing_inputs(
     content: dict[str, Any],
     params: Optional[IndexStrategyParams],
@@ -489,7 +514,8 @@ def is_report_fresh(
     params: Optional[IndexStrategyParams] = None,
     requested_start: Optional[str] = None,
 ) -> bool:
-    """いちばん新しいファイルが fresh_days 日以内で、今のコードの書く鍵が全部あれば True。
+    """いちばん新しいファイルが fresh_days 日以内で、今のコードの書く鍵が全部あり、
+    code_version が今のコードの版と同じなら True（版の無い古いファイルは流し直す側。#3930）。
 
     params・requested_start を渡すと、ファイルの params と period.requested_start が
     今の値と同じときだけ True にする（鍵の無い古いファイルは流し直す側。#3164）。
@@ -500,6 +526,8 @@ def is_report_fresh(
     path = os.path.join(output_dir, f"{latest.isoformat()}.json")
     content = _load_report(path)
     if content is None or not _has_required_keys(content, path):
+        return False
+    if not _has_current_code_version(content, path):
         return False
     differing = _differing_inputs(content, params, requested_start)
     if differing:
