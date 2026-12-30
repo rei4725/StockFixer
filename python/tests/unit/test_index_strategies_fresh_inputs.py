@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from src.backtest.index_strategies_code_version import index_strategies_code_version
 from src.backtest.index_strategies_report import (
     HISTORY_START,
     REQUIRED_REPORT_KEYS,
@@ -21,6 +22,7 @@ _FILE = "2026-11-28.json"
 def _content(params: Any, period: Any) -> dict:
     """REQUIRED_REPORT_KEYS がそろい、params と period を書いた結果のファイルの中身。"""
     content: dict = {key: {} for key in REQUIRED_REPORT_KEYS}
+    content["code_version"] = index_strategies_code_version()
     content["params"] = params
     content["period"] = period
     return content
