@@ -9,6 +9,9 @@
 - 読めないファイル・market の列の無いファイルは警告を出して飛ばす
 - 無い成績の列（古い形）は欠け（NaN）にする
 - error の列に空でない値がある銘柄を error の数に数える。平均と中央値は欠けを除いて計算する
+- code_version の列に、その回（と市場）の行のバックテストのコードの版を書く（#3932）。
+  版の列の無い古いファイルの行は unrecorded、版が2つ以上なら「mixed: 版=銘柄の数, ...」。
+  版で数えを切らず印だけにするので、平均と中央値は版を見ない今の数え方のまま
 """
 
 import os
@@ -34,7 +37,14 @@ METRICS: tuple[str, ...] = (
     "num_trades",
 )
 STAT_COLUMNS: tuple[str, ...] = tuple(f"{m}_{s}" for m in METRICS for s in ("mean", "median"))
-COLUMNS: tuple[str, ...] = ("run", "market", "n_symbols", "n_errors") + STAT_COLUMNS
+# バックテストのコードの版（#3932）。書く側 backtest/walk_forward_code_version と同じ欄名と呼び名。
+# reporting は backtest を import できない（.importlinter）ので、ここに同じ値を置く
+CODE_VERSION_COLUMN = "code_version"
+UNRECORDED_VERSION = "unrecorded"
+MIXED_VERSION_PREFIX = "mixed: "
+COLUMNS: tuple[str, ...] = (
+    ("run", "market", "n_symbols", "n_errors") + STAT_COLUMNS + (CODE_VERSION_COLUMN,)
+)
 
 
 def load_walk_forward_summaries(report_dir: str) -> list[tuple[str, pd.DataFrame]]:
@@ -68,6 +78,26 @@ def error_mask(df: pd.DataFrame) -> pd.Series:
     return errors.notna() & (errors.astype(str).str.strip() != "")
 
 
+def row_versions(df: pd.DataFrame) -> pd.Series:
+    """行ごとの版。版の列が無い・空の行は unrecorded にする。"""
+    if CODE_VERSION_COLUMN not in df.columns:
+        return pd.Series(UNRECORDED_VERSION, index=df.index, dtype=object)
+    values = df[CODE_VERSION_COLUMN]
+    labels = values.astype(str).str.strip()
+    return labels.where(values.notna() & (labels != ""), UNRECORDED_VERSION)
+
+
+def version_label(df: pd.DataFrame) -> str:
+    """行の版が1つならその版、2つ以上なら「mixed: 版=数, ...」（版の名前の順）。"""
+    counts = row_versions(df).value_counts()
+    if len(counts) == 0:
+        return UNRECORDED_VERSION
+    if len(counts) == 1:
+        return str(counts.index[0])
+    parts = ", ".join(f"{ver}={int(counts[ver])}" for ver in sorted(str(v) for v in counts.index))
+    return MIXED_VERSION_PREFIX + parts
+
+
 def _stats_row(run: str, market: str, df: pd.DataFrame) -> dict[str, Any]:
     row: dict[str, Any] = {
         "run": run,
@@ -83,6 +113,7 @@ def _stats_row(run: str, market: str, df: pd.DataFrame) -> dict[str, Any]:
         else:
             row[f"{metric}_mean"] = float("nan")
             row[f"{metric}_median"] = float("nan")
+    row[CODE_VERSION_COLUMN] = version_label(df)
     return row
 
 

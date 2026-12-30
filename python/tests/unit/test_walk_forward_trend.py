@@ -141,3 +141,46 @@ def test_formats_write_null_for_missing(report_dir):
     assert len(md_lines) == 2 + len(df)
     assert md_lines[2].startswith("| 20260325_000000 | ALL | 3 | 0 | 0.2 | 0.15 |")
     assert "null" in md_lines[2]
+
+
+# --- バックテストのコードの版（#3932） ---
+_VERSIONED_HEADER = "market,symbol,total_return,error,code_version\n"
+
+
+def test_each_run_row_shows_its_code_version(tmp_path):
+    # 版の列の無い古い回と、版の違う2回
+    (tmp_path / "wf_summary_20261203_000000.csv").write_text(_OLD_FORM, encoding="utf-8")
+    (tmp_path / "wf_summary_20261210_000000.csv").write_text(
+        _VERSIONED_HEADER + "us,A,0.1,,aaa111\njp,B,0.2,,aaa111\n", encoding="utf-8"
+    )
+    (tmp_path / "wf_summary_20261217_000000.csv").write_text(
+        _VERSIONED_HEADER + "us,A,-0.1,,bbb222\njp,B,-0.2,,bbb222\n", encoding="utf-8"
+    )
+    df = load_walk_forward_trend(str(tmp_path))
+    assert "code_version" in df.columns
+    assert _row(df, "20261203_000000", "ALL")["code_version"] == "unrecorded"
+    assert _row(df, "20261203_000000", "us")["code_version"] == "unrecorded"
+    for market in ("ALL", "us", "jp"):
+        assert _row(df, "20261210_000000", market)["code_version"] == "aaa111"
+        assert _row(df, "20261217_000000", market)["code_version"] == "bbb222"
+    # 版が1つの回は、平均と中央値が今と同じ
+    assert _row(df, "20261210_000000", "ALL")["total_return_mean"] == pytest.approx(0.15)
+    assert _row(df, "20261203_000000", "ALL")["total_return_mean"] == pytest.approx(0.20)
+
+
+def test_mixed_code_versions_in_one_run_are_shown():
+    df = pd.DataFrame(
+        {
+            "market": ["us", "us", "jp"],
+            "symbol": ["A", "B", "C"],
+            "total_return": [0.1, 0.2, 0.3],
+            "code_version": ["bbb222", "aaa111", float("nan")],
+        }
+    )
+    out = build_walk_forward_trend([("20261224_000000", df)])
+    all_row = _row(out, "20261224_000000", "ALL")
+    assert all_row["code_version"] == "mixed: aaa111=1, bbb222=1, unrecorded=1"
+    assert _row(out, "20261224_000000", "us")["code_version"] == "mixed: aaa111=1, bbb222=1"
+    assert _row(out, "20261224_000000", "jp")["code_version"] == "unrecorded"
+    # 混ざっていても数え方は今と同じ（印だけ）
+    assert all_row["total_return_mean"] == pytest.approx(0.2)
