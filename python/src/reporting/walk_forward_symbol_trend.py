@@ -12,6 +12,10 @@ walk_forward_trend は回と市場ごとの平均と中央値だけを出し、�
    - recent_total_return_mean / recent_sharpe_ratio_mean: その銘柄が載った直近 N 回の平均
      （error の回と欠けは除く）。recent_n_valid はそのうち平均に使えた回の数
    - n_errors: error の列に空でない値がある回の数
+   - streak_n_versions / recent_n_versions: losing_streak に数えた回と、直近の平均に使えた回の、
+     バックテストのコードの版の数（#3932。版の列の無い回は unrecorded を1つの版に数える）。
+     2 以上なら、その数えと平均は版の境をまたいでいる。版で数えを切らず印だけにするので、
+     losing_streak と直近の平均は今の数え方のまま
 2. 回と市場（ALL と各 market）ごとの、total_return が正の銘柄の割合の表
    - 分母は error でなく total_return が数である銘柄。分母が 0 なら割合は欠け
 """
@@ -26,6 +30,7 @@ from src.reporting.walk_forward_trend import (
     format_walk_forward_trend_csv,
     format_walk_forward_trend_markdown,
     load_walk_forward_summaries,
+    row_versions,
 )
 
 DEFAULT_RECENT_N = 4
@@ -41,7 +46,10 @@ SYMBOL_COLUMNS: tuple[str, ...] = (
     "recent_n_valid",
     "recent_total_return_mean",
     "recent_sharpe_ratio_mean",
+    "streak_n_versions",
+    "recent_n_versions",
 )
+_LONG_COLUMNS = ["run", "market", "symbol", "total_return", "sharpe_ratio", "is_error", "version"]
 POSITIVE_COLUMNS: tuple[str, ...] = (
     "run",
     "market",
@@ -73,30 +81,34 @@ def _long_table(runs: list[tuple[str, pd.DataFrame]]) -> pd.DataFrame:
                     "total_return": _numeric(df, "total_return"),
                     "sharpe_ratio": _numeric(df, "sharpe_ratio"),
                     "is_error": error_mask(df),
+                    "version": row_versions(df),
                 }
             )
         )
     if not frames:
-        return pd.DataFrame(
-            columns=["run", "market", "symbol", "total_return", "sharpe_ratio", "is_error"]
-        )
+        return pd.DataFrame(columns=_LONG_COLUMNS)
     return pd.concat(frames, ignore_index=True)
 
 
-def _losing_streak(total_returns: list[float], errors: list[bool]) -> int:
-    """新しい順の値をたどり、負が続いた数を返す（正・0 で切れる）。
+def _streak_positions(total_returns: list[float], errors: list[bool]) -> list[int]:
+    """新しい順の値をたどり、負けの続きに数えた位置を返す（正・0 で切れる）。
 
     error の回と total_return が欠けた回は、負とも正とも測れていないので、
     数えに足さずに飛ばし、古い回へ数えを持ち越す（#2828）。
     """
-    streak = 0
-    for value, is_error in zip(total_returns, errors):
+    positions: list[int] = []
+    for i, (value, is_error) in enumerate(zip(total_returns, errors)):
         if is_error or value != value:
             continue
         if value >= 0:
             break
-        streak += 1
-    return streak
+        positions.append(i)
+    return positions
+
+
+def _losing_streak(total_returns: list[float], errors: list[bool]) -> int:
+    """新しい順の値をたどり、負が続いた数を返す（正・0 で切れる。数え方は _streak_positions）。"""
+    return len(_streak_positions(total_returns, errors))
 
 
 def _symbol_row(market: str, symbol: str, group: pd.DataFrame, recent_n: int) -> dict[str, Any]:
@@ -104,6 +116,11 @@ def _symbol_row(market: str, symbol: str, group: pd.DataFrame, recent_n: int) ->
     newest_first = group.iloc[::-1]
     recent = newest_first.head(recent_n)
     valid = recent[~recent["is_error"].astype(bool)]
+    streak = _streak_positions(
+        [float(v) for v in newest_first["total_return"]],
+        [bool(e) for e in newest_first["is_error"]],
+    )
+    versions = [str(v) for v in newest_first["version"]]
     return {
         "market": market,
         "symbol": symbol,
@@ -111,13 +128,12 @@ def _symbol_row(market: str, symbol: str, group: pd.DataFrame, recent_n: int) ->
         "n_errors": int(group["is_error"].astype(bool).sum()),
         "first_run": str(group["run"].iloc[0]),
         "last_run": str(group["run"].iloc[-1]),
-        "losing_streak": _losing_streak(
-            [float(v) for v in newest_first["total_return"]],
-            [bool(e) for e in newest_first["is_error"]],
-        ),
+        "losing_streak": len(streak),
         "recent_n_valid": int(valid["total_return"].notna().sum()),
         "recent_total_return_mean": float(valid["total_return"].mean()),
         "recent_sharpe_ratio_mean": float(valid["sharpe_ratio"].mean()),
+        "streak_n_versions": len({versions[i] for i in streak}),
+        "recent_n_versions": int(valid.loc[valid["total_return"].notna(), "version"].nunique()),
     }
 
 
