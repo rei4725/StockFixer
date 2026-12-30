@@ -124,7 +124,9 @@ def _apply_correlation_gate(run: _RuleRun, buy_candidates: list[dict[str, Any]])
     held_codes = sorted({s.replace(".T", "") for s in run.held_or_pending})
     # 同じ回に全株を売る保有と翌朝のホライズン決済で手放す紙の保有を外して測る（#3817）。
     # 業種の枠の初めの数も同じ集合を外す（#3846。8:50 の道の #3824・#3831 と同じ）
-    horizon = due_horizon_exit_codes(run.broker) & set(held_codes)
+    # 翌朝の決済が売るのは約定済みの保有だけなので、約定待ちの BUY だけの銘柄は外さない（#3938）
+    filled_codes = {s.replace(".T", "") for s in run.held_symbols}
+    horizon = due_horizon_exit_codes(run.broker) & filled_codes
     sold = run.exited & set(held_codes)
     # 全株に約定待ちの成行 SELL が付いた紙の保有も外す（#3836。8:50 の #3831 と同じ選び方）
     pending_sells = pending_market_exits(run.broker, run.pending) & set(held_codes)
