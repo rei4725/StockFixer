@@ -114,7 +114,10 @@ def _allocation_row(result: dict[str, Any]) -> Optional[dict[str, Any]]:
 def _keep_row_drawdown(
     old: dict[str, Any], values: dict[str, Any], week: str, label: str
 ) -> dict[str, Any]:
-    """1つの行で、新しい値が null の落ち込みの欄の組を、今の値で残した行を返す。"""
+    """1つの行で、新しい値が null の落ち込みの欄の組を、今の値で残した行を返す。
+
+    行の code_version は新しい計算の版で、残した落ち込みの欄の版を表さない（#3936）。
+    """
     merged = dict(values)
     for prefix in DRAWDOWN_PREFIXES:
         if values.get(f"{prefix}{DRAWDOWN_KEY}") is None and (
@@ -240,7 +243,10 @@ def _null_benchmark_drawdown(result: dict[str, Any]) -> bool:
 
 
 def _filled_benchmark(values: Any, new: Any) -> Optional[dict[str, Any]]:
-    """null のベンチマークの落ち込みの欄を新しい値で埋めた行を返す。埋められなければ None。"""
+    """null のベンチマークの落ち込みの欄を新しい値で埋めた行を返す。埋められなければ None。
+
+    行の code_version は今のファイルの版のまま残し、埋めた落ち込みの欄の版を表さない（#3936）。
+    """
     key = f"benchmark_{DRAWDOWN_KEY}"
     if not isinstance(values, dict) or not isinstance(new, dict):
         return None

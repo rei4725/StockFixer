@@ -26,6 +26,8 @@
   紙の約定の週を1本に混ぜない（#3704。core_source の印の無い週は週の累計と同じ1つの群）
 - core_source の次に、us の行の比べる指数の通貨 benchmark_currency（JPY / USD）を置く（#3749）。
   鍵の無い週と null の週は空。累計の分け方には使わない
+- benchmark_currency の次に、その行を計算したコードの版 code_version を置く（#3936）。鍵の無い
+  古い週は空。累計の分け方には使わないので、版の違う週の混ざりはこの列で確かめる
 - 銘柄の数の2列の後ろ（右端）に、分割の記録が取れない銘柄（split_fetch_failed）と記録待ちの
   分割の段差の銘柄（pending_split_step）の数を置く（#3792）。週の騰落率が空の週が分割の欠けに
   よるものかを表から読む。鍵の無い古い週と null の週は空にし、累計の計算には使わない
@@ -65,7 +67,8 @@ _BASE_COLUMNS = (
     _KEY_COLUMNS
     + ["benchmark_ticker"]
     + list(RETURN_METRICS)
-    + ["excess_basis", "core_source", "benchmark_currency", "fills", "partial_week"]
+    + ["excess_basis", "core_source", "benchmark_currency", "code_version"]
+    + ["fills", "partial_week"]
     + list(DRAWDOWN_METRICS)
 )
 CUM_WEEKLY_COLUMN = "cum_weekly_return"
@@ -74,6 +77,8 @@ CUM_EXCESS_COLUMN = "cum_excess_return"
 CORE_SOURCE_COLUMN = "core_source"
 # us の行の比べる指数の通貨の列（書く側の鍵と同じ名前。JPY / USD。#3710・#3749）
 BENCHMARK_CURRENCY_COLUMN = "benchmark_currency"
+# その行を計算したコードの版の列（書く側の鍵と同じ名前。#3936）
+CODE_VERSION_COLUMN = "code_version"
 _NO_BASIS = "__no_basis__"
 _NO_CORE_SOURCE = "__no_core_source__"
 # 表の右端に置く銘柄の数の列（#2062）。書く側の並びの長さで、鍵の無い古い週は空
@@ -108,6 +113,7 @@ def _row(report: dict, market: str, section: dict) -> dict:
         "excess_basis": _text(section.get("excess_basis")),
         CORE_SOURCE_COLUMN: _text(section.get(CORE_SOURCE_COLUMN)),
         BENCHMARK_CURRENCY_COLUMN: _text(section.get(BENCHMARK_CURRENCY_COLUMN)),
+        CODE_VERSION_COLUMN: _text(section.get(CODE_VERSION_COLUMN)),
         "fills": finite_number(section.get("fills")),
         "partial_week": bool_or_none(section.get("partial_week")),
     }

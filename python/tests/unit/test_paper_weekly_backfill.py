@@ -100,7 +100,10 @@ class TestRewrite(_Base):
         write_paper_weekly_results(_AS_OF, _fetcher, self.tmp)
 
         expected = _result("2026-W43")["markets"]["jp"]
-        self.assertEqual(_read(self.tmp, "2026-W43")["markets"]["jp"], expected)
+        written = _read(self.tmp, "2026-W43")["markets"]["jp"]
+        # 計算したコードの版は書くときに足す欄なので、外して計算の値を比べる（#3936）
+        self.assertTrue(written.pop("code_version"))
+        self.assertEqual(written, expected)
         self.assertIsNotNone(expected["excess_return"])
 
     def test_partial_week_becomes_false(self):

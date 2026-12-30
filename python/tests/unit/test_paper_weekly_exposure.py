@@ -151,6 +151,9 @@ class TestOldFilesAreRecomputed(unittest.TestCase):
             written = _read(self.tmp, week)
             # 核の記録が読めない回は us の印の欄を書かない（#3669）
             expected = drop_unread_core_mark(_week_result(as_of), None)
+            # 計算したコードの版は書くときに足す欄なので、外して計算の値を比べる（#3936）
+            for values in written["markets"].values():
+                self.assertTrue(values.pop("code_version"))
             self.assertEqual(written["markets"], expected["markets"])
             for values in written["markets"].values():
                 self.assertEqual(values["excess_basis"], paper_equity.EXCESS_BASIS)
