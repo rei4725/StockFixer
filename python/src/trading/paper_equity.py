@@ -66,6 +66,7 @@ from src.trading.paper_weekly_backfill import (
     week_name,
     write_week_file_unless_worse,
 )
+from src.trading.paper_weekly_code_version import paper_weekly_code_version, with_code_version
 from src.trading.paper_weekly_regime import (
     BENCHMARK_CURRENCY_KEY,
     CORE_SOURCE,
@@ -486,6 +487,7 @@ def write_paper_weekly_results(
     今のファイルより欠けが増えるときは書かずに元のまま残す（#1804）。
     書いた後に前の3週を見直す（#1695）。見直しの失敗はこの関数の外へ出さない。
     約定が1件もない場合は書かずに None を返す。
+    計算した行ごとに、計算したコードの版 code_version を書く（#3936）。
 
     Args:
         as_of: 日本時間の日付。直前に終わった週を対象にする
@@ -510,6 +512,7 @@ def write_paper_weekly_results(
     switch_day = first_deposit_day(deposits)
     regime_core = load_regime_core()
     allocation_core = None if market_data_port is None else load_allocation_core(market_data_port)
+    code_version = paper_weekly_code_version()
 
     def compute_week(day: date) -> dict[str, Any]:
         result = compute_weekly_results(
@@ -525,7 +528,7 @@ def write_paper_weekly_results(
             allocation_core=allocation_core,
         )
         # 読めない回は us の印を書かず、核の行を残して次に読めた回に埋め直す（#3669）
-        return drop_unread_core_mark(result, regime_core)
+        return with_code_version(drop_unread_core_mark(result, regime_core), code_version)
 
     result = compute_week(as_of)
     path, _ = write_week_file_unless_worse(output_dir, result)
