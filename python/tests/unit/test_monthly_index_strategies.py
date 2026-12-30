@@ -92,7 +92,9 @@ _STRATEGY_ROWS = [
     "| regime | 0.12 | -0.25 | 300 | 0.5 | 2007-10-09 | 2009-03-09 | 2010-01-04 |",
     "| buy_and_hold_spy | 0.09 | -0.55 | 1200 | 0.16 | null | null | null |",
 ]
-_FILE_LINE = "結果のファイル: 2026-11-30（期間 2006-01-03〜2026-11-28）"
+# 版を残す前の結果（code_version の無いファイル）の頭の行（#3933）
+_NO_VERSION = "、コードの版: 版の記録なし（版を残す前のコードの結果）"
+_FILE_LINE = "結果のファイル: 2026-11-30（期間 2006-01-03〜2026-11-28）" + _NO_VERSION
 
 
 def _full_content(cagr: float, end: str, params: bool = True, sweep: bool = True) -> dict:
@@ -120,7 +122,7 @@ def test_lines_pick_latest_file_on_or_before_month_end(tmp_path):
     assert lines == [
         _SECTION,
         "",
-        "結果のファイル: 2026-11-30（期間 2006-01-03〜2026-11-28）",
+        _FILE_LINE,
         "",
         _HEADER,
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
@@ -336,6 +338,42 @@ def test_report_with_allocation_and_yearly_keeps_trend_unchanged(tmp_path):
     assert parse_monthly_market_rows(text, "2026-12") == parse_monthly_market_rows(
         without, "2026-12"
     )
+
+
+def test_lines_show_code_version_in_head_line(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    content = _content(0.12, "2026-11-28")
+    content["code_version"] = "3a1f9c0e"
+    _write(result_dir, "2026-11-30", content)
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines[2] == (
+        "結果のファイル: 2026-11-30（期間 2006-01-03〜2026-11-28）、コードの版: 3a1f9c0e"
+    )
+    assert lines[3:] == ["", *_STRATEGY_ROWS, ""]
+
+
+def test_lines_say_no_code_version_record_for_old_file(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    _write(result_dir, "2026-11-30", _content(0.12, "2026-11-28"))
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines[2] == _FILE_LINE
+    assert lines[2].endswith(_NO_VERSION)
+    assert sum(_NO_VERSION in line for line in lines) == 1
+
+
+def test_lines_say_no_code_version_record_when_version_is_empty(tmp_path):
+    result_dir = tmp_path / "index_strategies"
+    content = _content(0.12, "2026-11-28")
+    content["code_version"] = ""
+    _write(result_dir, "2026-11-30", content)
+
+    lines = index_strategies_lines(str(result_dir), "2026-11")
+
+    assert lines[2] == _FILE_LINE
 
 
 def test_lines_no_data_when_dir_is_none():

@@ -9,6 +9,7 @@ monthly_report_trend.py は知らない節を読み飛ばすので、月報の�
 結果に params があれば計算の値の1行を、regime_leverage_sweep があれば build_leverage_table の
 レバレッジごとの表を足す（#3712。無い古い結果では足さない）。その後ろに、allocation_ratio_sweep が
 あれば build_allocation_ratio_table の表を、yearly_returns があれば build_yearly_table の表を足す（#3732）。
+頭の行には結果のファイルに書かれた code_version を出し、無い古い結果は版の記録なしと書く（#3933）。
 """
 
 from __future__ import annotations
@@ -38,6 +39,8 @@ _PARAMS_PREFIX = "計算の値: "
 _LEVERAGE_TITLE = "レバレッジごとの regime の成績:"
 _ALLOCATION_TITLE = "TQQQ の割合ごとの成績:"
 _YEARLY_TITLE = "暦の年ごとの騰落:"
+_CODE_VERSION_PREFIX = "、コードの版: "
+_NO_CODE_VERSION = "版の記録なし（版を残す前のコードの結果）"
 
 
 def _month_end(target_month: str) -> str:
@@ -83,8 +86,23 @@ def index_strategies_lines(result_dir: Optional[str], target_month: str) -> list
     except Exception as e:
         logger.error("指数の流れの戦略の結果の読み込み失敗: %s", e, exc_info=True)
         return lines + [_FAILED, ""]
-    period_line = f"結果のファイル: {file_date}（期間 {period.get('start')}〜{period.get('end')}）"
+    period_line = (
+        f"結果のファイル: {file_date}（期間 {period.get('start')}〜{period.get('end')}）"
+        + _code_version_text(report)
+    )
     return lines + [period_line, *params_lines, "", *table.split("\n"), "", *extra_lines]
+
+
+def _code_version_text(report: dict[str, Any]) -> str:
+    """頭の行に足す、結果のファイルに書かれたコードの版（#3933）。
+
+    reporting は backtest を import しないので今の版とは比べず、書かれた版を出すだけにする。
+    版の無い・空の古い結果は、版を残す前のコードの結果である旨を書く。
+    """
+    code_version = report.get("code_version")
+    if code_version is None or code_version == "":
+        return _CODE_VERSION_PREFIX + _NO_CODE_VERSION
+    return f"{_CODE_VERSION_PREFIX}{code_version}"
 
 
 def _params_lines(report: dict[str, Any]) -> list[str]:
