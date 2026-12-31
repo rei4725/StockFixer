@@ -74,7 +74,13 @@ def _params_for(symbol_days: dict[str, int | None]):
         days = symbol_days[symbol]
         if days is None:
             return None
-        return {"timestamp": (datetime.now() - timedelta(days=days)).isoformat()}
+        from src.backtest.optimizer.code_version import optimize_code_version
+
+        # 今と同じ版の行（版の違う行は日数の内でも残りに数える。#3941）
+        return {
+            "timestamp": (datetime.now() - timedelta(days=days)).isoformat(),
+            "code_version": optimize_code_version(),
+        }
 
     return fake
 
