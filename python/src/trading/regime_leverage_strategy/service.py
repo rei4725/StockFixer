@@ -109,6 +109,17 @@ def compute_equity_now(
     return snapshot.equity_at_entry_jpy + unrealized_pnl - interest_accrued - commission
 
 
+def _exit_equity(
+    snapshot: RegimeLeverageSnapshot, exit_price_jpy: float, usdjpy_rate: float, now: datetime
+) -> float:
+    """決済の評価額(円)。建てる回と同じ率と上限で、決済の値段のドル×株数の手数料を
+    決済に使ったドル円で円にして引く(バックテストは建てる日も降りる日も片道の費用を引く。#3940)。
+    """
+    exit_notional_usd = exit_price_jpy / usdjpy_rate * snapshot.shares
+    exit_commission_jpy = _calc_commission_usd(exit_notional_usd) * usdjpy_rate
+    return compute_equity_now(snapshot, exit_price_jpy, now) - exit_commission_jpy
+
+
 def decide_weekly_entry(
     cash_jpy: float,
     week_close_usd: float,
@@ -180,7 +191,7 @@ def decide_weekly_exit(
         )
 
     exit_price_jpy = current_price_jpy * (1 - REGIME_LEVERAGE_SLIPPAGE_PCT)
-    exit_equity = compute_equity_now(snapshot, exit_price_jpy, now)
+    exit_equity = _exit_equity(snapshot, exit_price_jpy, usdjpy_rate, now)
     return _closed_position_decision(
         reason="regime_flip",
         spy_price_usd=week_close_usd,
@@ -224,7 +235,7 @@ def decide_daily_check(
 
     if value_at_low > 0 and maintenance_ratio < REGIME_LEVERAGE_MARGIN_MAINTENANCE:
         exit_price_jpy = day_low_jpy * (1 - REGIME_LEVERAGE_SLIPPAGE_PCT)
-        exit_equity = compute_equity_now(snapshot, exit_price_jpy, now)
+        exit_equity = _exit_equity(snapshot, exit_price_jpy, usdjpy_rate, now)
         return _closed_position_decision(
             reason="margin_call",
             spy_price_usd=day_low_usd,
@@ -238,7 +249,7 @@ def decide_daily_check(
             snapshot.stop_price_jpy, day_open_usd, usdjpy_rate
         )
         exit_price_jpy = fill_price_jpy * (1 - REGIME_LEVERAGE_SLIPPAGE_PCT)
-        exit_equity = compute_equity_now(snapshot, exit_price_jpy, now)
+        exit_equity = _exit_equity(snapshot, exit_price_jpy, usdjpy_rate, now)
         return _closed_position_decision(
             reason="initial_stop",
             spy_price_usd=day_low_usd,
