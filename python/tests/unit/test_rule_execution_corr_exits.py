@@ -52,11 +52,11 @@ def _corr(symbols, market, **_kwargs):
 
 
 class TestRuleCorrelationGateExcludesExits(unittest.TestCase):
-    def _run(self, broker, signals, *, due=frozenset(), sector=None):
+    def _run(self, broker, signals, *, due=frozenset(), sector=None, gate=_corr, max_sector=10):
         risk = MagicMock()
         risk.evaluate_trading_gate.return_value = MagicMock(is_allowed=True, reason=None)
         risk.calc_position_size.return_value = 100
-        corr = MagicMock(side_effect=_corr)
+        corr = MagicMock(side_effect=gate)
         saved: list = []
         with (
             patch("src.trading.rule_execution.RiskManager", return_value=risk),
@@ -66,7 +66,7 @@ class TestRuleCorrelationGateExcludesExits(unittest.TestCase):
                 side_effect=sector or (lambda market, s: s),
             ),
             patch("src.trading.rule_execution.MAX_POSITIONS", 10),
-            patch("src.trading.rule_execution.MAX_SECTOR_POSITIONS", 10),
+            patch("src.trading.rule_execution.MAX_SECTOR_POSITIONS", max_sector),
             patch("src.trading.rule_execution.MAX_ORDERS_PER_RUN", 10),
             patch(
                 "src.trading.rule_execution.get_ticker",
@@ -183,6 +183,52 @@ class TestRuleCorrelationGateExcludesExits(unittest.TestCase):
         _result, _saved, corr = self._run(broker, signals, due={"285A", "5801"})
 
         self.assertEqual(corr.call_args.args[0], ["285A", "5801", "6753"])
+
+    def test_pending_buy_with_past_due_is_counted_in_correlation_gate(self):
+        # #3938: 約定待ちの BUY だけの銘柄は、前の保有の期限が切れていても翌朝の決済で売られない
+        broker = _broker([_long("6753")], name="paper")
+        broker.get_pending_buy_symbols = MagicMock(return_value={"5801"})
+        signals = [{"symbol": "4519", "signal": 1, "price": _PRICE}]
+
+        result, saved, corr = self._run(broker, signals, due={"5801"})
+
+        self.assertEqual(corr.call_args_list[0].args[0], ["5801", "6753"])
+        self.assertEqual(saved[0].correlation_excluded_horizon_exits, [])
+        self.assertEqual(self._bought(broker), [])
+        self.assertEqual(result["skip_reasons"], {"correlation_gate": 1})
+
+    def test_pending_buy_with_past_due_is_counted_in_sector_cap(self):
+        # #3938: 同じ銘柄を業種の枠の初めの数にも入れ、同じ業種の候補だけを止める
+        broker = _broker([_long("6753")], name="paper")
+        broker.get_pending_buy_symbols = MagicMock(return_value={"5801"})
+        signals = [
+            {"symbol": "4519", "signal": 1, "price": _PRICE},
+            {"symbol": "1001", "signal": 1, "price": _PRICE},
+        ]
+        sectors = {"5801": "同じ業種", "4519": "同じ業種"}
+
+        result, _saved, _corr_mock = self._run(
+            broker,
+            signals,
+            due={"5801"},
+            sector=lambda market, s: sectors.get(s, s),
+            gate=lambda symbols, market, **_: MagicMock(is_allowed=True, reason=None),
+            max_sector=1,
+        )
+
+        self.assertEqual(self._bought(broker), ["1001.T"])
+        self.assertEqual(result["skip_reasons"], {"sector_cap": 1})
+
+    def test_due_holding_with_pending_buy_is_still_excluded(self):
+        # #3938: 約定済みの保有が期限なら、同じ銘柄に約定待ちの BUY があっても今までどおり外す
+        broker = _broker([_long("5801"), _long("6753")], name="paper")
+        broker.get_pending_buy_symbols = MagicMock(return_value={"5801"})
+        signals = [{"symbol": "4519", "signal": 1, "price": _PRICE}]
+
+        _result, saved, corr = self._run(broker, signals, due={"5801"})
+
+        self.assertEqual(corr.call_args_list[0].args[0], ["6753"])
+        self.assertEqual(saved[0].correlation_excluded_horizon_exits, ["5801"])
 
 
 class TestDueHorizonExitCodes(unittest.TestCase):
