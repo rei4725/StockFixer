@@ -76,12 +76,14 @@ def test_regime_down_exits_held_position_to_cash():
     assert decision.reason == "regime_flip"
     assert decision.shares == 0.0
     assert decision.entry_price_jpy is None
+    # 決済の手数料: 469.53 ドル×13株×0.33% は上限の 16.5 ドル、×145 = 2,392.5 円(#3940)
     assert decision.equity_now_jpy == pytest.approx(
         service.compute_equity_now(
             _held_snapshot(),
             470.0 * 145.0 * (1 - settings.REGIME_LEVERAGE_SLIPPAGE_PCT),
             datetime(2026, 1, 9),
         )
+        - 2392.5
     )
 
 

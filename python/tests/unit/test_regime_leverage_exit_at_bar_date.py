@@ -103,7 +103,8 @@ def _run(port: MagicMock) -> tuple:
 
 def _expected_equity(rate: float, at: datetime) -> float:
     exit_price_jpy = _GAP_USD * rate * (1 - REGIME_LEVERAGE_SLIPPAGE_PCT)
-    return compute_equity_now(_holding(), exit_price_jpy, at)
+    # 決済の手数料: 439.56 ドル×27株×0.33% は上限の 16.5 ドル。決済に使ったレートで円にする(#3940)
+    return compute_equity_now(_holding(), exit_price_jpy, at) - 16.5 * rate
 
 
 def test_exit_on_first_of_two_bars_is_written_at_bar_close_with_bar_rate():
