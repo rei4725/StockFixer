@@ -12,6 +12,7 @@ from typing import Any, Dict, NoReturn, Optional
 import pandas as pd
 from filelock import FileLock
 
+from src.backtest.optimizer.code_version import CODE_VERSION_KEY, optimize_code_version
 from src.utils import optimal_params_loader
 from src.utils.atomic_json import corrupt_path, write_json_atomic
 from src.utils.data_path_utils import ensure_dir
@@ -182,6 +183,8 @@ def save_optimal_params_json(
         "symbol": symbol,
         "timestamp": datetime.now().isoformat(),
         "sort_by": sort_by,
+        # 計算したコードの版。週の最適化は版の違う行を飛ばさず先に計算し直す（#3941）
+        CODE_VERSION_KEY: optimize_code_version(),
         "threshold": float(best_row.get("threshold", 0.0)),
         # None と数の混ざった列は float になり None が NaN になるため、NaN も null で書く（#1241）
         "stop_loss_pct": (

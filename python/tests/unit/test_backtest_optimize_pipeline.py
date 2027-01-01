@@ -482,11 +482,15 @@ class TestRunOptimizeBatch(unittest.TestCase):
         from datetime import datetime
 
         from src.backtest.optimizer import run_optimize_batch
+        from src.backtest.optimizer.code_version import optimize_code_version
         from src.domain.types import SymbolTask
 
         good_df = pd.DataFrame({"threshold": [0.02], "sharpe_ratio": [1.5]})
+        # 今と同じ版で最適化した行だけが skip_days の内で飛ばされる（#3941）
         mock_get.side_effect = lambda m, s: (
-            {"timestamp": datetime.now().isoformat()} if s in ("7203", "9984") else None
+            {"timestamp": datetime.now().isoformat(), "code_version": optimize_code_version()}
+            if s in ("7203", "9984")
+            else None
         )
         self.mock_features.side_effect = lambda market, symbol, **kwargs: (
             None if symbol == "VYLR" else pd.DataFrame({"y": [0.01]})
@@ -739,11 +743,15 @@ class TestRunOptimizeBatch(unittest.TestCase):
         from datetime import datetime
 
         from src.backtest.optimizer import run_optimize_batch
+        from src.backtest.optimizer.code_version import optimize_code_version
         from src.domain.types import SymbolTask
 
         df_a = pd.DataFrame({"threshold": [0.02], "sharpe_ratio": [1.5]})
+        # 今と同じ版で最適化した行だけが skip_days の内で飛ばされる（#3941）
         mock_get.side_effect = lambda m, s: (
-            {"timestamp": datetime.now().isoformat()} if s == "6758" else None
+            {"timestamp": datetime.now().isoformat(), "code_version": optimize_code_version()}
+            if s == "6758"
+            else None
         )
 
         def _run(market, symbol, **kwargs):

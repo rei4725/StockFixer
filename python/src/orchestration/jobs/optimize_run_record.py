@@ -76,6 +76,27 @@ def _backlog_by_market(tasks: list, skip_days: int) -> dict[str, dict[str, Any] 
     return backlog
 
 
+def _code_version_counts(tasks: list) -> dict[str, int] | None:
+    """対象の銘柄の行の版ごとの数（#3941）。読めなければ None（欠け）にする。"""
+    try:
+        from src.backtest.optimizer.batch import count_code_versions
+
+        return count_code_versions(tasks)
+    except Exception as e:
+        logger.error("週の最適化の記録: 版ごとの銘柄の数を数えられず: %s", e, exc_info=True)
+        return None
+
+
+def _current_code_version() -> str | None:
+    try:
+        from src.backtest.optimizer.code_version import optimize_code_version
+
+        return optimize_code_version()
+    except Exception as e:
+        logger.error("週の最適化の記録: 今のコードの版を測れず: %s", e, exc_info=True)
+        return None
+
+
 def _write(record: OptimizeRunRecord) -> bool:
     try:
         write_json_atomic(record.path, record.payload)
@@ -105,6 +126,10 @@ def start_optimize_run_record(
             "n_targets": len(tasks),
             "skip_days": skip_days,
             "backlog": _backlog_by_market(tasks, skip_days),
+            # 今の版と、始まりの時の対象の行の版ごとの数。終わりの数は finish で足す（#3941）
+            "code_version": _current_code_version(),
+            "code_versions_at_start": _code_version_counts(tasks),
+            "code_versions_at_finish": None,
             "finished_at": None,
             "totals": None,
             "by_market": None,
@@ -172,8 +197,12 @@ def finish_optimize_run_record(
     record: OptimizeRunRecord | None,
     results: list[dict[str, Any]],
     now: datetime | None = None,
+    tasks: list | None = None,
 ) -> str | None:
-    """終わりの時刻と数を同じファイルに書き足し、書いたパスを返す（失敗したら None）。"""
+    """終わりの時刻と数を同じファイルに書き足し、書いたパスを返す（失敗したら None）。
+
+    tasks を渡すと、終わりの時の対象の行の版ごとの数も書き足す（#3941）。
+    """
     if record is None:
         return None
     try:
@@ -182,6 +211,8 @@ def finish_optimize_run_record(
         record.payload["finished_at"] = isoformat_utc(finished)
         record.payload["totals"] = summary["totals"]
         record.payload["by_market"] = summary["by_market"]
+        if tasks is not None:
+            record.payload["code_versions_at_finish"] = _code_version_counts(tasks)
     except Exception as e:
         logger.error("週の最適化の回の終わりの記録を組めず: %s", e, exc_info=True)
         return None

@@ -74,7 +74,7 @@ def run_weekly_optimization():
                 )
             finally:
                 memory_tracer.stop()
-            finish_optimize_run_record(run_record, results)
+            finish_optimize_run_record(run_record, results, tasks=tasks)
     except Exception as e:
         # 全体が落ちた回は失敗と知らせたうえで投げ直し、run_job に error と記録させる（#973）
         logger.error("週次バックテスト最適化失敗: %s", e, exc_info=True)

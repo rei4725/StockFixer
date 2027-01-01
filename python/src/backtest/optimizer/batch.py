@@ -7,6 +7,12 @@
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
+from src.backtest.optimizer.code_version import (
+    is_other_version,
+    optimize_code_version,
+    row_version,
+    version_counts,
+)
 from src.backtest.optimizer.grid import run_optimization
 from src.backtest.optimizer.optuna_search import run_optuna_optimization
 from src.backtest.optimizer.persistence import (
@@ -32,9 +38,8 @@ def _task_market_symbol(task: Any) -> tuple[str, str]:
     return market, symbol
 
 
-def _last_optimized_at(market: str, symbol: str) -> datetime:
-    """最後に最適化した日時を返す。記録が無い・日時が読めない銘柄は最も古い日時とする。"""
-    existing = get_optimal_params(market, symbol)
+def _optimized_at(existing: Optional[dict[str, Any]]) -> datetime:
+    """行の最適化の日時を返す。行が無い・日時が読めない銘柄は最も古い日時とする。"""
     if not existing or not existing.get("timestamp"):
         return datetime.min
     try:
@@ -43,27 +48,44 @@ def _last_optimized_at(market: str, symbol: str) -> datetime:
         return datetime.min
 
 
-def _last_optimized_date(market: str, symbol: str) -> date:
-    """最後に最適化した日を返す。記録が無い・日時が読めない銘柄は最も古い日とする。"""
-    return _last_optimized_at(market, symbol).date()
+def count_code_versions(tasks: list) -> dict[str, int]:
+    """対象の銘柄の行の版ごとの数（版の無い行は unrecorded、行の無い銘柄は missing）。
+
+    market か symbol を読めない銘柄は行を引けないので missing に数える。
+
+    Raises:
+        OptimalParamsCorruptedError: 既存の結果が読めないとき
+    """
+    versions = []
+    for task in tasks:
+        try:
+            market, symbol = _task_market_symbol(task)
+        except (KeyError, TypeError):
+            versions.append(row_version(None))
+            continue
+        versions.append(row_version(get_optimal_params(market, symbol)))
+    return version_counts(versions)
 
 
 def count_optimization_backlog(tasks: list, skip_days: int) -> tuple[int, Optional[date]]:
     """run_optimize_batch の skip_days で飛ばされない銘柄の数と、その中の最も古い最適化の日を返す。
 
     記録の無い銘柄は数に入れ、最も古い日の比べには入れない（記録が1つも無ければ None）。
+    版が今と違う銘柄は skip_days の内でも数に入れる（#3941）。
     特徴量の無い銘柄（バッチは skipped で返す）も区別せず数えるので、数は上からの見込みである。
 
     Raises:
         OptimalParamsCorruptedError: 既存の結果が読めないとき
     """
     cutoff = datetime.now() - timedelta(days=skip_days)
+    current_version = optimize_code_version()
     remaining = 0
     oldest: Optional[datetime] = None
     for task in tasks:
         market, symbol = _task_market_symbol(task)
-        last_optimized = _last_optimized_at(market, symbol)
-        if last_optimized > cutoff:
+        existing = get_optimal_params(market, symbol)
+        last_optimized = _optimized_at(existing)
+        if last_optimized > cutoff and not is_other_version(existing, current_version):
             continue
         remaining += 1
         if last_optimized != datetime.min and (oldest is None or last_optimized < oldest):
@@ -71,8 +93,9 @@ def count_optimization_backlog(tasks: list, skip_days: int) -> tuple[int, Option
     return remaining, oldest.date() if oldest else None
 
 
-def _oldest_optimized_first(tasks: list) -> list:
-    """最後に最適化した日が古い銘柄から並べる。同じ日なら発注に使う jp を先にする（#1522）。
+def _oldest_optimized_first(tasks: list, current_version: str) -> list:
+    """版が今と違う銘柄を先に、その内で最後に最適化した日が古い銘柄から並べる。
+    同じ日なら発注に使う jp を先にする（#1522・#3941）。
 
     全銘柄に丸1日以上かかるため、毎週同じ先頭の銘柄から計算すると後ろの銘柄に届かない。
     同じ日で同じ市場の銘柄は渡された順のまま。既存の結果が読めないときは順を変えない
@@ -82,11 +105,12 @@ def _oldest_optimized_first(tasks: list) -> list:
     for task in tasks:
         market, symbol = _task_market_symbol(task)
         try:
-            last_optimized = _last_optimized_date(market, symbol)
+            existing = get_optimal_params(market, symbol)
         except OptimalParamsCorruptedError as e:
             logger.error(f"既存の最適パラメータが読めないため計算の順を変えません: {e}")
             return tasks
-        keyed.append(((last_optimized, market != "jp"), task))
+        same_version = not is_other_version(existing, current_version)
+        keyed.append(((same_version, _optimized_at(existing).date(), market != "jp"), task))
     keyed.sort(key=lambda item: item[0])
     return [task for _, task in keyed]
 
@@ -124,7 +148,8 @@ def run_optimize_batch(
     結果保存（逐次） — 計算が終わった銘柄から呼び出し側のスレッドで1件ずつ保存し、
     optimal_params.json の同時書き込み破損を防ぎつつ、中断時もそれまでの結果を残す
 
-    計算の順は、最後に最適化した日が古い銘柄から（同じ日なら jp を先に）とする（#1522）
+    計算の順は、版が今と違う銘柄を先に、その内で最後に最適化した日が古い銘柄から
+    （同じ日なら jp を先に）とする（#1522・#3941）。skip_days の内でも版の違う銘柄は飛ばさない
 
     source が file のとき、stock_features に行が無い銘柄は計算せず skipped で返す（#1579）
 
@@ -156,7 +181,8 @@ def run_optimize_batch(
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
-    symbols = _oldest_optimized_first(tasks)
+    current_version = optimize_code_version()
+    symbols = _oldest_optimized_first(tasks, current_version)
     if not symbols:
         logger.warning("対象銘柄がありません。")
         return []
@@ -166,7 +192,8 @@ def run_optimize_batch(
     def _optimize_task(task: Any) -> dict[str, Any]:
         market, symbol = _task_market_symbol(task)
 
-        # スキップ判定: 直近 skip_days 日以内に最適化済みならスキップ
+        # スキップ判定: 直近 skip_days 日以内に今と同じ版のコードで最適化済みならスキップ。
+        # 版の違う（版の無い）行は前のコードの値なので、日数の内でも計算し直す（#3941）
         if skip_days is not None:
             try:
                 existing = get_optimal_params(market, symbol)
@@ -174,7 +201,13 @@ def run_optimize_batch(
                 # 既存の結果が無いとみなして最適化・上書きすると、良い結果を消すため止める
                 logger.error(f"[{market}/{symbol}] 既存の最適パラメータが読めないため中止: {e}")
                 return {"market": market, "symbol": symbol, "status": "error", "error": str(e)}
-            if existing and existing.get("timestamp"):
+            if is_other_version(existing, current_version):
+                if existing:
+                    logger.info(
+                        f"[{market}/{symbol}] 版が今と違うため計算し直す"
+                        f"（{row_version(existing)} → {current_version}）"
+                    )
+            elif existing and existing.get("timestamp"):
                 try:
                     last_optimized = datetime.fromisoformat(existing["timestamp"])
                     if datetime.now() - last_optimized < timedelta(days=skip_days):

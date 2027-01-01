@@ -15,6 +15,8 @@ from src.orchestration.jobs.optimize_run_record import (
 )
 
 _BACKLOG = "src.backtest.optimizer.batch.count_optimization_backlog"
+_VERSIONS = "src.backtest.optimizer.batch.count_code_versions"
+_CURRENT = "src.backtest.optimizer.code_version.optimize_code_version"
 _START = datetime(2026, 12, 2, 12, 51, 0, tzinfo=timezone.utc)
 _END = datetime(2026, 12, 3, 3, 0, 0, tzinfo=timezone.utc)
 _TASKS = [
@@ -123,6 +125,39 @@ def test_finish_appends_counts_to_same_file(tmp_path):
             "error_symbols": ["VYLR"],
         },
     }
+
+
+def test_records_code_version_counts_at_start_and_finish(tmp_path):
+    """今の版と、始まりと終わりの対象の行の版ごとの数を残すこと（#3941）"""
+    counts = iter([{"unrecorded": 3}, {"aaaaaaaaaaaa": 2, "unrecorded": 1}])
+    with (
+        patch(_BACKLOG, return_value=(3, None)),
+        patch(_VERSIONS, side_effect=lambda tasks: next(counts)),
+        patch(_CURRENT, return_value="aaaaaaaaaaaa"),
+    ):
+        record = start_optimize_run_record(_TASKS, 6, out_dir=str(tmp_path), now=_START)
+        assert _read(record.path)["code_versions_at_finish"] is None
+        path = finish_optimize_run_record(record, [], now=_END, tasks=_TASKS)
+
+    data = _read(path)
+    assert data["code_version"] == "aaaaaaaaaaaa"
+    assert data["code_versions_at_start"] == {"unrecorded": 3}
+    assert data["code_versions_at_finish"] == {"aaaaaaaaaaaa": 2, "unrecorded": 1}
+
+
+def test_unreadable_code_version_counts_are_missing(tmp_path):
+    """版ごとの数を数えられない回も記録は書き、その欄を欠け（None）にすること（#3941）"""
+    with (
+        patch(_BACKLOG, return_value=(3, None)),
+        patch(_VERSIONS, side_effect=RuntimeError("optimal_params.json が読めない")),
+    ):
+        record = start_optimize_run_record(_TASKS, 6, out_dir=str(tmp_path), now=_START)
+        path = finish_optimize_run_record(record, [], now=_END, tasks=_TASKS)
+
+    data = _read(path)
+    assert data["code_versions_at_start"] is None
+    assert data["code_versions_at_finish"] is None
+    assert data["finished_at"] == "2026-12-03T03:00:00+00:00"
 
 
 def test_summarize_results_edges_keep_current_counts():
