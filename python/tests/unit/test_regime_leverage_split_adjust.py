@@ -176,8 +176,12 @@ class TestWeeklyCheckAdjustsForSplit(unittest.TestCase):
 
         self.assertIsNone(error)
         pre_split_exit = 500.0 * _RATE * (1 - REGIME_LEVERAGE_SLIPPAGE_PCT)
+        # 決済の手数料は分割の前後で同じ建玉のドル額から求め、上限の 16.5 ドル×145(#3940)
+        exit_commission_jpy = 16.5 * _RATE
         self.assertAlmostEqual(
-            decision.equity_now_jpy, compute_equity_now(snap, pre_split_exit, _NOW), places=6
+            decision.equity_now_jpy,
+            compute_equity_now(snap, pre_split_exit, _NOW) - exit_commission_jpy,
+            places=6,
         )
         mock_insert.assert_called_once_with(decision)
 

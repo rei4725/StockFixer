@@ -140,7 +140,8 @@ class TestDecideWeeklyExit(unittest.TestCase):
         # unrealized_pnl = (68,551.38 - 72,500.0) * 27 = -106,612.74
         # days_held = (2026-01-16 - 2026-01-02).days = 14
         # interest_accrued = 72,500.0 * 27 * 0.030 / 365 * 14 = 2,252.4657...
-        # equity = 1,000,000.0 - 106,612.74 - 2,252.4657... - 0.0 = 891,134.79
+        # 決済の手数料 = min(469.53 * 27 * 0.0033, 16.5) * 146.0 = 16.5 * 146.0 = 2,409.0(#3940)
+        # equity = 1,000,000.0 - 106,612.74 - 2,252.4657... - 0.0 - 2,409.0 = 888,725.79
         current_price_jpy = 470.0 * 146.0
         exit_price_jpy = current_price_jpy * (1 - 0.001)
         expected_unrealized = (exit_price_jpy - snap.entry_price_jpy) * snap.shares
@@ -151,9 +152,10 @@ class TestDecideWeeklyExit(unittest.TestCase):
             + expected_unrealized
             - expected_interest
             - snap.entry_commission_jpy
+            - 16.5 * 146.0
         )
         self.assertAlmostEqual(decision.equity_now_jpy, expected_equity, places=2)
-        self.assertAlmostEqual(decision.equity_now_jpy, 891134.79, places=2)
+        self.assertAlmostEqual(decision.equity_now_jpy, 888725.79, places=2)
 
 
 class TestComputeEquityNow(unittest.TestCase):
@@ -217,8 +219,9 @@ class TestDecideDailyCheck(unittest.TestCase):
         # exit_price_jpy = stop_price_jpy(70,000.0) * (1 - 0.001) = 69,930.0 (損切りのスリッページ)
         # unrealized_pnl = (69,930.0 - 72,500.0) * 27 = -69,390.0
         # interest_accrued = 482.6712...(上と同じ, days_held=3)
-        # equity = 1,000,000.0 - 69,390.0 - 482.6712... - 0.0 = 930,127.3288
-        self.assertAlmostEqual(decision.equity_now_jpy, 930127.3288, places=2)
+        # 決済の手数料 = min(69,930.0/145.0 * 27 * 0.0033, 16.5) * 145.0 = 2,392.5(#3940)
+        # equity = 1,000,000.0 - 69,390.0 - 482.6712... - 0.0 - 2,392.5 = 927,734.8288
+        self.assertAlmostEqual(decision.equity_now_jpy, 927734.8288, places=2)
 
     def test_margin_call_triggers_exit_before_stop_check(self):
         from src.trading.regime_leverage_strategy.service import decide_daily_check
@@ -274,12 +277,14 @@ class TestDecideDailyCheck(unittest.TestCase):
         # day_low_jpy = 200.0 * 145.0 = 29,000.0 (<= stop_price_jpy=50,000.0 も真だが、
         # margin_callが先にreturnするためinitial_stop分岐へは到達しないはず)
         # exit_price_jpy(margin_call) = 29,000.0 * (1 - 0.001) = 28,971.0
-        # equity = 1,000,000.0 + (28,971.0-72,500.0)*4,000 - interest - 0.0 = -173,187,506.8493
+        # 決済の手数料は上限の 16.5 * 145.0 = 2,392.5(#3940)
+        # equity = 1,000,000.0 + (28,971.0-72,500.0)*4,000 - interest - 0.0 - 2,392.5
+        #        = -173,189,899.3493
         # もしinitial_stopが誤って先に判定されると
         # exit_price_jpy = 50,000.0*(1-0.001) = 49,950.0 となり
-        # equity = -89,271,506.8493 という全く異なる値になるため、
+        # equity = -89,273,899.3493 という全く異なる値になるため、
         # この厳密値アサーションは優先順位バグを確実に検知できる
-        self.assertAlmostEqual(decision.equity_now_jpy, -173187506.8493, places=1)
+        self.assertAlmostEqual(decision.equity_now_jpy, -173189899.3493, places=1)
 
 
 @_AFTER_LAST_FIXTURE_BAR
@@ -1103,8 +1108,9 @@ class TestInitialStopFillsAtOpenWhenGapped(unittest.TestCase):
         self.assertEqual(decision.action, "exit")
         self.assertEqual(decision.reason, reason)
         # 2026-01-02 から 2026-07-16 までの保有日数は195日、スリッページは0.1%
+        # 決済の手数料は 27株では上限の 16.5 ドル、ドル円 146.0 で 2,409.0 円(#3940)
         interest = 72500.0 * 27 * 0.030 / 365 * 195
-        expected = 1_000_000.0 + (price_jpy * 0.999 - 72500.0) * 27 - interest
+        expected = 1_000_000.0 + (price_jpy * 0.999 - 72500.0) * 27 - interest - 2409.0
         self.assertAlmostEqual(decision.equity_now_jpy, expected, places=2)
 
     def test_open_below_stop_fills_at_open(self):
