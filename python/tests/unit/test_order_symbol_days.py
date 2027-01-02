@@ -286,6 +286,45 @@ def test_rule_correlation_excluded_lists_rows_and_null_not_counted():
     ]
 
 
+def test_morning_correlation_excluded_lists_rows_and_null_not_counted():
+    # 8:50 の相関ゲートから外した保有（#3945）。鍵は 16:30 と同じ、評価しなかった朝は null
+    records = [
+        {
+            "date": "2026-12-29",
+            "route": "0850",
+            "correlation_excluded_sells": None,
+            "correlation_excluded_pending_sells": None,
+        },
+        {
+            "date": "2026-12-30",
+            "route": "0850",
+            "stopped_buy_symbols": [{"symbol": "9766", "reason": "correlation_gate"}],
+            "correlation_excluded_sells": ["3659"],
+            "correlation_excluded_pending_sells": [],
+        },
+        {
+            "date": "2026-12-31",
+            "route": "0850",
+            "correlation_excluded_sells": ["3659"],
+            "correlation_excluded_pending_sells": ["9984"],
+        },
+    ]
+    df = build_order_symbol_days(records)
+    day30, day31 = "2026-12-30", "2026-12-31"
+    assert _rows(df) == {
+        ("0850", "stopped_buy", "9766"): (1, day30, day30, 1, "correlation_gate"),
+        # 12-29 の null は recorded_days に数えない（空のリストは数える）
+        ("0850", "correlation_excluded_sell", "3659"): (2, day30, day31, 2, None),
+        ("0850", "correlation_excluded_pending_sell", "9984"): (1, day31, day31, 2, None),
+    }
+    # 8:50 の並びの末尾（stopped_buy の後ろ）に、sell → pending_sell の順
+    assert list(df["kind"]) == [
+        "stopped_buy",
+        "correlation_excluded_sell",
+        "correlation_excluded_pending_sell",
+    ]
+
+
 def test_cli_markdown_and_csv(tmp_path, monkeypatch, capsys):
     import run_order_symbol_days as cli
 

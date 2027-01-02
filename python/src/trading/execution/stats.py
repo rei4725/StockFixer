@@ -48,6 +48,10 @@ class OrderExecutionStats(TypedDict):
     correlation_n_symbols: int | None
     # 相関ゲートの ENC を数えた銘柄（銘柄の順、#2594）。評価しなかった朝は None（#2835）
     correlation_symbols: list[str] | None
+    # 相関ゲートと業種の枠から外した保有（銘柄の順、#3945。16:30 と同じ鍵）。同じ回に成行で全株を
+    # 売った保有と、その前から全株に約定待ちの成行 SELL が付いた紙の保有。評価しなかった朝は None
+    correlation_excluded_sells: list[str] | None
+    correlation_excluded_pending_sells: list[str] | None
     n_held_symbols: int
     held_symbols_list: list[str]
     # SL/TP を評価できなかった保有。走査に入らなかった朝は None（#2846）
@@ -110,6 +114,8 @@ def _new_stats() -> OrderExecutionStats:
         "avg_correlation": None,
         "correlation_n_symbols": None,
         "correlation_symbols": None,
+        "correlation_excluded_sells": None,  # 相関ゲートを評価した朝だけ一覧にする（#3945）
+        "correlation_excluded_pending_sells": None,
         "n_held_symbols": 0,
         "held_symbols_list": [],
         "sl_tp_unevaluable_symbols": None,
