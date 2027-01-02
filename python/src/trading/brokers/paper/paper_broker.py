@@ -196,6 +196,14 @@ class PaperBroker(BrokerBase):
             "message": "paper order cancelled",
         }
 
+    def _raw_settle_bars(self, ticker: str) -> pd.DataFrame:
+        """約定と据え置きの確かめに使う、配当で調整しない足（分割の調整だけが入った値）
+
+        指値は注文の時の生の値段なので、権利落ちの朝に配当の分だけ低く直った前の日の足と
+        比べると、届いた売りが失効し、届いていない買いが約定する（#3955）。
+        """
+        return self._market_data.get_ohlcv(ticker, HELD_SETTLE_PERIOD, auto_adjust=False)
+
     def held_limit_reached(
         self,
         symbol: str,
@@ -214,7 +222,7 @@ class PaperBroker(BrokerBase):
         today は判定の日で、16:30 の道は翌日を渡して今日の引けた足で見る（#3049）。
         指値は 9:05 と同じく注文の後の分割で直し、直せないときは投げる（#3361）。
         """
-        hist = self._market_data.get_ohlcv(f"{symbol.replace('.T', '')}.T", HELD_SETTLE_PERIOD)
+        hist = self._raw_settle_bars(f"{symbol.replace('.T', '')}.T")
         if market != "us" and not hist.empty:
             limit_price = split_adjusted_limit(
                 self._market_data, symbol, limit_price, created_at, hist
@@ -267,7 +275,7 @@ class PaperBroker(BrokerBase):
         ) in rows:
             ticker = f"{symbol}.T"
             try:
-                hist = self._market_data.get_ohlcv(ticker, HELD_SETTLE_PERIOD)
+                hist = self._raw_settle_bars(ticker)
                 if hist.empty:
                     logger.warning(f"[paper] {symbol}: 株価取得失敗、スキップ")
                     note(so.PRICE_UNAVAILABLE, "株価取得失敗")

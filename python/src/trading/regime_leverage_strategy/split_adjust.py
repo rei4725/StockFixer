@@ -76,7 +76,12 @@ class _OnceMarketData(MarketDataPort):
     def get_splits(self, symbol: str) -> pd.Series | None:
         return self._once(("splits", symbol, ""), lambda: self._inner.get_splits(symbol))
 
-    def get_ohlcv(self, symbol: str, period: str) -> pd.DataFrame:
+    def get_ohlcv(self, symbol: str, period: str, auto_adjust: bool = True) -> pd.DataFrame:
+        if not auto_adjust:
+            return self._once(
+                ("ohlcv_raw", symbol, period),
+                lambda: self._inner.get_ohlcv(symbol, period, auto_adjust=False),
+            )
         return self._once(("ohlcv", symbol, period), lambda: self._inner.get_ohlcv(symbol, period))
 
     def get_stock_data(

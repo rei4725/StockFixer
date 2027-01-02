@@ -61,7 +61,7 @@ def _bar(day: str) -> pd.DataFrame:
     )
 
 
-def _ohlcv(ticker: str, period: str) -> pd.DataFrame:
+def _ohlcv(ticker: str, period: str, auto_adjust: bool = True) -> pd.DataFrame:
     if ticker == "9999.T":
         raise RuntimeError("yfinance down")
     if ticker == "6753.T":

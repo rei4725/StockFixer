@@ -37,8 +37,8 @@ class YFinanceMarketDataAdapter(MarketDataPort):
     ) -> pd.DataFrame:
         return self._source.get_forex_data(pair, start_date, end_date)
 
-    def get_ohlcv(self, symbol: str, period: str) -> pd.DataFrame:
-        return yf_client.download(symbol, period=period, interval="1d")
+    def get_ohlcv(self, symbol: str, period: str, auto_adjust: bool = True) -> pd.DataFrame:
+        return yf_client.download(symbol, period=period, interval="1d", auto_adjust=auto_adjust)
 
     def get_latest_price(self, symbol: str) -> float:
         df = yf_client.download(symbol, period="1d", interval="1d")
