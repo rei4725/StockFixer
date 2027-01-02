@@ -12,6 +12,7 @@
 - 同じ日に同じ銘柄が2度載っても1日と数える
 - 8:50 のゲートで止めた新規買い（stopped_buy、#3821）と、16:30 の相関ゲートから外した保有の
   3つの一覧（correlation_excluded_*、#3817・#3836）も読む（#3860）
+- 8:50 の相関ゲートから外した保有の2つの一覧（売り・約定待ちの売り）も同じ鍵で読む（#3945）
 """
 
 from typing import Any
@@ -33,6 +34,8 @@ SYMBOL_LISTS: dict[str, tuple[tuple[str, str], ...]] = {
         ("order_exception", "order_exception_symbols"),
         ("zero_qty", "zero_qty_symbols"),
         ("stopped_buy", "stopped_buy_symbols"),
+        ("correlation_excluded_sell", "correlation_excluded_sells"),
+        ("correlation_excluded_pending_sell", "correlation_excluded_pending_sells"),
     ),
     ROUTE_RULE: (
         ("unjudged_held", "unjudged_held_symbols"),
