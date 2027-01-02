@@ -17,10 +17,6 @@ from typing import Any, Callable, Optional, Sequence
 import pandas as pd
 
 from config.settings import PAPER_INITIAL_BALANCE
-from src.domain.business_days import (
-    count_business_days_behind,
-    count_us_business_days_behind,
-)
 from src.domain.ports import MarketDataPort
 from src.trading.paper_cash_events import (
     Deposit,
@@ -66,6 +62,12 @@ from src.trading.paper_weekly_backfill import (
     week_name,
     write_week_file_unless_worse,
 )
+from src.trading.paper_weekly_benchmark import (  # noqa: F401  前の import の道を残す（#3947）
+    _BENCHMARK_LOOKBACK_BDAYS,
+    BenchmarkFetcher,
+    _fetch_benchmark_return,
+    _reaches_week_end,
+)
 from src.trading.paper_weekly_code_version import paper_weekly_code_version, with_code_version
 from src.trading.paper_weekly_regime import (
     BENCHMARK_CURRENCY_KEY,
@@ -87,10 +89,6 @@ logger = get_logger(__name__)
 
 # 週の成績で市場ごとに比べるベンチマーク（#812）
 WEEKLY_BENCHMARKS = {"jp": "1306.T", "us": "^GSPC"}
-# ベンチマークの起点の終値を base_day からさかのぼって探す営業日の数（年末年始や大型連休の休場をまたぐ幅）
-_BENCHMARK_LOOKBACK_BDAYS = 10
-
-BenchmarkFetcher = Callable[[str, str, str], dict[str, Any]]
 
 
 def _daily_exposure(
@@ -189,76 +187,6 @@ def get_paper_equity_curve(days: int = 180) -> pd.Series:
         )
         return pd.Series(dtype=float)
     return equity
-
-
-def _reaches_week_end(result: dict[str, Any], end: str, market: Optional[str]) -> bool:
-    """取得の終わりの日が、end の前日以前の最後の営業日に届いていれば True（#3786）。
-
-    us は米国の休場日、jp は東証の休場日、ほかは土日だけを除いて数える。
-    結果に終わりの日が無ければ確かめず True。
-    """
-    last_day = result.get("end")
-    if last_day is None:
-        return True
-    week_end = pd.Timestamp(end).date() - timedelta(days=1)
-    last = pd.Timestamp(last_day).date()
-    if market == "us":
-        behind = count_us_business_days_behind(last, week_end)
-    else:
-        behind = count_business_days_behind(last, week_end, market)
-    if behind == 0:
-        return True
-    logger.warning(
-        "ベンチマークの終わりの日 %s が週の終わり %s の最後の営業日に届かないため null にする: %s",
-        last.isoformat(),
-        week_end.isoformat(),
-        result.get("ticker"),
-    )
-    return False
-
-
-def _fetch_benchmark_return(
-    fetcher: BenchmarkFetcher,
-    ticker: str,
-    base_day: pd.Timestamp,
-    end: str,
-    market: Optional[str] = None,
-) -> Optional[float]:
-    """base_day 以前の最後の終値から end の前日までのベンチマークの騰落率を返す。
-
-    紙の売買の評価額は base_day が休場なら前の営業日の終値で評価するため、ベンチマークも
-    同じ日の終値を起点にする（#1076）。fetcher は start より後の最初の行を起点にするので、
-    返った起点の日が start と一致するまで営業日を1日ずつさかのぼる。
-    取得できなければ None（週の道は止めない）。
-    取得の終わりの日が market の暦で週の最後の営業日より前なら、評価額と期間がずれるため
-    None にし、超過を欠けにする（#3786）。
-    """
-    for back in range(_BENCHMARK_LOOKBACK_BDAYS + 1):
-        start = (base_day - pd.offsets.BDay(back)).date().isoformat()
-        try:
-            result = fetcher(ticker, start, end)
-        except Exception:
-            logger.warning("ベンチマーク取得失敗のため null にする: %s", ticker, exc_info=True)
-            return None
-        value = result.get("total_return")
-        if value is None:
-            # 取得が空・行が2つ未満・取得の形の誤りは、fetcher が None を返すだけなので理由を残す（#919）
-            logger.warning(
-                "ベンチマークの騰落率が取れないため null にする: %s (%s〜%s の前日まで)",
-                ticker,
-                start,
-                end,
-            )
-            return None
-        first_day = result.get("start")
-        if first_day is None or pd.Timestamp(first_day) <= pd.Timestamp(start):
-            return float(value) if _reaches_week_end(result, end, market) else None
-    logger.warning(
-        "ベンチマークの起点の終値が %s 以前に見つからないため null にする: %s",
-        base_day.date().isoformat(),
-        ticker,
-    )
-    return None
 
 
 def compute_weekly_results(

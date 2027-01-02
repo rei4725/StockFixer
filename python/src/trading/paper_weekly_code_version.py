@@ -35,6 +35,7 @@ PAPER_WEEKLY_CODE_SCOPE: tuple[str, ...] = (
     "src/trading/paper_split_holdings.py",
     "src/trading/paper_weekly_allocation.py",
     "src/trading/paper_weekly_backfill.py",
+    "src/trading/paper_weekly_benchmark.py",
     "src/trading/paper_weekly_regime.py",
 )
 CODE_VERSION_KEY = "code_version"

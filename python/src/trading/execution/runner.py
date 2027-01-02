@@ -43,7 +43,12 @@ from src.utils.logger import get_logger
 from .corr_exits import exclude_exiting, pending_market_exits
 from .entry_gates import _block_entries, _evaluate_entry_gate
 from .freshness import _block_new_if_stale, _note_no_predictions
-from .gate_record import finish_order_run, note_corr_values, note_gate_values
+from .gate_record import (
+    finish_order_run,
+    note_corr_excluded,
+    note_corr_values,
+    note_gate_values,
+)
 from .order_stages import (
     OrderRunInputs,
     run_exit_sells,
@@ -165,7 +170,8 @@ def run_order_steps(
 
     # 同じ回に全株の売りを出した保有を外して相関を測る（#2396）。読めない日は今までどおり止める。
     # 紙では全株に約定待ちの成行 SELL が付いた保有も外す（16:30 の道 #3817 とそろえる、#3831）
-    kept = exclude_exiting(inputs.held_or_pending, exited | pending_market_exits(broker, pending))
+    pending_exits = pending_market_exits(broker, pending)
+    kept = exclude_exiting(inputs.held_or_pending, exited | pending_exits)
     if entry_error is None:
         try:
             inputs.corr_gate = evaluate_correlation_gate(
@@ -174,6 +180,7 @@ def run_order_steps(
                 window=CORRELATION_WINDOW_DAYS,
                 enc_threshold=CORRELATION_ENC_THRESHOLD,
             )
+            note_corr_excluded(stats, inputs.held_or_pending, exited, pending_exits)  # #3945
         except Exception as exc:
             logger.error("[exec] 相関ゲートに失敗。新規を止める", exc_info=True)
             entry_error = inputs.entry_error = exc

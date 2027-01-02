@@ -20,6 +20,7 @@ results/orders/rule/<JST の日付>.json（8:50 の記録を上書きしない�
 order_failure_count に写す（#2583。数え方は stats.order_failure_count の1か所）。
 8:50 の記録には出した注文の明細 placed_orders とその数も写す（#3436）。
 8:50 の記録には銘柄ごとの閾値の倍率の最小・最大・床と天井に張り付いた数・数えた数も写す（#3861）。
+8:50 の記録には相関ゲートと業種の枠から外した保有も 16:30 と同じ鍵で写す（#3945）。
 書き込みの失敗は ERROR のログで知らせ、発注は止めない。
 """
 
@@ -156,6 +157,28 @@ def note_corr_values(stats: OrderExecutionStats, corr_gate: CorrelationGateResul
     )
 
 
+def note_corr_excluded(
+    stats: OrderExecutionStats,
+    held_or_pending: Collection[str],
+    exited: Collection[str],
+    pending_exits: Collection[str],
+) -> None:
+    """相関ゲートと業種の枠から外した保有を stats とログに写す（#3945）。判定には使わない。
+
+    相関ゲートを評価できた朝だけ呼ぶ。この回に出した SL/TP の売りは約定待ちの読み取りにも
+    現れるので、exited に入る銘柄は約定待ちの欄に重ねて載せない。
+    """
+    held = set(held_or_pending)
+    sold = sorted(held & set(exited))
+    pending_sells = sorted((held & set(pending_exits)) - set(exited))
+    stats["correlation_excluded_sells"] = sold
+    stats["correlation_excluded_pending_sells"] = pending_sells
+    if sold or pending_sells:
+        logger.info(
+            "[exec] 相関ゲートから外す保有: 売り=%s 約定待ちの成行の売り=%s", sold, pending_sells
+        )
+
+
 def save_order_gate_record(
     stats: OrderExecutionStats,
     *,
@@ -188,6 +211,12 @@ def save_order_gate_record(
         # 相関ゲートが ENC を数えた銘柄（#2594。16:30 の #2595 と同じ鍵）。評価しなかった朝は null（#2835）
         corr_symbols = stats.get("correlation_symbols")
         payload["correlation_symbols"] = list(corr_symbols) if corr_symbols is not None else None
+        # 相関ゲートと業種の枠から外した保有（#3945。16:30 の #3817・#3836 と同じ鍵）。
+        # 評価しなかった朝は null にし、外さなかった朝の [] と分ける
+        payload["correlation_excluded_sells"] = stats.get("correlation_excluded_sells")
+        payload["correlation_excluded_pending_sells"] = stats.get(
+            "correlation_excluded_pending_sells"
+        )
         # skipped の理由ごとの数（#1765）。鍵は 16:30 の RuleGateRecord とそろえる。
         # 売りと新規の走査に入らなかった朝は3つを null にし、飛ばし0件の朝と分ける（#2908）
         unscanned = token_error is not None or stats.get("held_without_prediction_symbols") is None
