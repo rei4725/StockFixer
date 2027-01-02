@@ -119,7 +119,7 @@ def test_held_and_missing_limits_are_counted_apart():
         )
     full = _market_data([_SIGNAL_DAY_BAR, _INTRADAY_BAR]).get_ohlcv.return_value
     market_data = _market_data([_SIGNAL_DAY_BAR])
-    market_data.get_ohlcv.side_effect = lambda ticker, _period: (
+    market_data.get_ohlcv.side_effect = lambda ticker, _period, **_kwargs: (
         full if ticker == "7203.T" else pd.DataFrame()
     )
     with (

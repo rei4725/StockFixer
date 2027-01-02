@@ -159,6 +159,7 @@ class InMemoryMarketDataAdapter(MarketDataPort):
         self._stock_data: dict[tuple[str, str], pd.DataFrame] = {}
         self._forex_data: dict[str, pd.DataFrame] = {}
         self._ohlcv_data: dict[str, pd.DataFrame] = {}
+        self._raw_ohlcv_data: dict[str, pd.DataFrame] = {}
         self._latest_prices: dict[str, float] = {}
 
     def set_stock_data(self, symbol: str, market: str, df: pd.DataFrame) -> None:
@@ -167,8 +168,12 @@ class InMemoryMarketDataAdapter(MarketDataPort):
     def set_forex_data(self, pair: str, df: pd.DataFrame) -> None:
         self._forex_data[pair] = df
 
-    def set_ohlcv_data(self, symbol: str, df: pd.DataFrame) -> None:
+    def set_ohlcv_data(
+        self, symbol: str, df: pd.DataFrame, raw: Optional[pd.DataFrame] = None
+    ) -> None:
+        """足を仕込む。raw は配当で調整しない足で、渡さなければどちらの読みにも df を返す"""
         self._ohlcv_data[symbol] = df
+        self._raw_ohlcv_data[symbol] = df if raw is None else raw
 
     def set_latest_price(self, symbol: str, price: float) -> None:
         self._latest_prices[symbol] = price
@@ -190,7 +195,9 @@ class InMemoryMarketDataAdapter(MarketDataPort):
     ) -> pd.DataFrame:
         return self._forex_data.get(pair, pd.DataFrame())
 
-    def get_ohlcv(self, symbol: str, period: str) -> pd.DataFrame:
+    def get_ohlcv(self, symbol: str, period: str, auto_adjust: bool = True) -> pd.DataFrame:
+        if not auto_adjust and symbol in self._raw_ohlcv_data:
+            return self._raw_ohlcv_data[symbol]
         return self._ohlcv_data.get(symbol, pd.DataFrame())
 
     def get_latest_price(self, symbol: str) -> float:

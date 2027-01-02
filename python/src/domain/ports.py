@@ -230,8 +230,12 @@ class MarketDataPort(ABC):
         """為替レートデータを取得する"""
 
     @abstractmethod
-    def get_ohlcv(self, symbol: str, period: str) -> pd.DataFrame:
-        """OHLCV データを相対期間で取得する（例: "7d", "1mo"）"""
+    def get_ohlcv(self, symbol: str, period: str, auto_adjust: bool = True) -> pd.DataFrame:
+        """OHLCV データを相対期間で取得する（例: "7d", "1mo"）
+
+        auto_adjust が False なら、配当で調整しない四本値（分割の調整だけが入った値）を返す。
+        注文の時の生の値段と比べる読み手が使う（#3955）。
+        """
 
     @abstractmethod
     def get_latest_price(self, symbol: str) -> float:
